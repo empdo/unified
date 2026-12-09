@@ -29,6 +29,15 @@ type Config struct {
 	// Finished downloads stop seeding once they have uploaded this many times
 	// their size; 0 seeds for as long as unified runs.
 	SeedRatio float64 `toml:"seed_ratio"`
+	// While a seed's data is the same file as a library file, a hardlink that
+	// costs no extra space, it keeps seeding without limit.
+	SeedWhileInLibrary bool `toml:"seed_while_in_library"`
+	// Other seeds also stop after this many days of seeding; 0 sets no such
+	// limit.
+	SeedDays float64 `toml:"seed_days"`
+	// A seed is never stopped, by ratio or days, before it has seeded for this
+	// many hours; 0 sets no minimum.
+	MinSeedHours float64 `toml:"min_seed_hours"`
 	// Nothing new is downloaded when it would leave less than this much free
 	// space for downloads; 0 turns the check off.
 	MinFreeGB float64 `toml:"min_free_gb"`
@@ -303,6 +312,18 @@ listen_port = 42069
 # size. 0 keeps seeding for as long as unified runs.
 seed_ratio = 1.0
 
+# Keep seeding without limit while the seeded files are hardlinked into the
+# library, which costs no extra space. The ratio and days then apply only
+# once the download folder holds the only copy.
+seed_while_in_library = false
+
+# Also stop seeding after this many days. 0 sets no limit.
+seed_days = 0
+
+# Never stop seeding, by ratio or days, before this many hours of seeding.
+# 0 sets no minimum.
+min_seed_hours = 0
+
 # Don't start downloads that would leave less than this much free space (GB)
 # where downloads go. 0 turns the check off.
 min_free_gb = 20.0
@@ -509,6 +530,12 @@ func (c *Config) normalize() error {
 	}
 	if c.SeedRatio < 0 {
 		return fmt.Errorf("seed_ratio cannot be negative")
+	}
+	if c.SeedDays < 0 {
+		return fmt.Errorf("seed_days cannot be negative")
+	}
+	if c.MinSeedHours < 0 {
+		return fmt.Errorf("min_seed_hours cannot be negative")
 	}
 	if c.MinFreeGB < 0 {
 		return fmt.Errorf("min_free_gb cannot be negative")

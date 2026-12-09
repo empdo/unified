@@ -126,3 +126,96 @@ func TestResumeSeedsWithoutFiles(t *testing.T) {
 		t.Errorf("seeding again on the next start: %+v", seeds)
 	}
 }
+
+// seedingInLibrary resumes the seed of seedRunner at half its ratio, with the
+// seed ratio at 0.4 so that it is due to stop, and links the library file to
+// the download's file when link is set.
+func seedingInLibrary(t *testing.T, link bool) (*runner, store.Download) {
+	cfg, st, dl, file := seedRunner(t)
+	cfg.SeedRatio = 0.4
+	if link {
+		items, _ := st.ItemsOfDownload(dl.ID)
+		os.MkdirAll(filepath.Dir(items[0].Path), 0o755)
+		if err := os.Link(file, items[0].Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newSeedRunner(t, cfg, st)
+	if err := r.resumeSeeds(); err != nil {
+		t.Fatal(err)
+	}
+	<-r.seeding[dl.ID].t.GotInfo()
+	return r, dl
+}
+
+func TestSeedWhileInLibrary(t *testing.T) {
+	r, dl := seedingInLibrary(t, true)
+	r.cfg().SeedWhileInLibrary = true
+	r.stopSeeding()
+	if r.seeding[dl.ID] == nil {
+		t.Fatal("stopped seeding a file that is hardlinked into the library")
+	}
+	// The answer is kept for a minute, then checked again.
+	a := r.seeding[dl.ID]
+	items, _ := r.st.ItemsOfDownload(dl.ID)
+	os.Remove(items[0].Path)
+	r.stopSeeding()
+	if r.seeding[dl.ID] == nil {
+		t.Fatal("checked the library again within a minute")
+	}
+	a.inLibraryChecked = time.Now().Add(-2 * time.Minute)
+	r.stopSeeding()
+	if r.seeding[dl.ID] != nil {
+		t.Error("still seeding after the library file went")
+	}
+}
+
+func TestSeedWhileInLibraryOff(t *testing.T) {
+	r, dl := seedingInLibrary(t, true)
+	r.stopSeeding()
+	if r.seeding[dl.ID] != nil {
+		t.Error("kept seeding past the ratio with the option off")
+	}
+}
+
+func TestSeedWithoutHardlink(t *testing.T) {
+	r, dl := seedingInLibrary(t, false)
+	r.cfg().SeedWhileInLibrary = true
+	r.stopSeeding()
+	if r.seeding[dl.ID] != nil {
+		t.Error("kept seeding past the ratio without a library file")
+	}
+}
+
+func TestSeedDays(t *testing.T) {
+	r, dl := seedingInLibrary(t, false)
+	r.cfg().SeedRatio = 0
+	r.cfg().SeedDays = 2
+	a := r.seeding[dl.ID]
+	a.seedSince = time.Now().Add(-47 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[dl.ID] == nil {
+		t.Fatal("stopped before the days were up")
+	}
+	a.seedSince = time.Now().Add(-49 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[dl.ID] != nil {
+		t.Error("still seeding after the days were up")
+	}
+}
+
+func TestMinSeedHours(t *testing.T) {
+	r, dl := seedingInLibrary(t, false)
+	r.cfg().MinSeedHours = 10
+	a := r.seeding[dl.ID]
+	a.seedSince = time.Now().Add(-9 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[dl.ID] == nil {
+		t.Fatal("stopped by ratio before the minimum hours")
+	}
+	a.seedSince = time.Now().Add(-11 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[dl.ID] != nil {
+		t.Error("still seeding past the ratio after the minimum hours")
+	}
+}

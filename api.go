@@ -873,10 +873,13 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
 			PreferLanguages: nonNil(c.Quality.PreferLanguages), AvoidDubbed: c.Quality.AvoidDubbed,
 		},
-		"profiles":       profileViews(c.Profiles),
-		"seedRatio":      c.SeedRatio,
-		"minFreeGB":      c.MinFreeGB,
-		"downloadFolder": downloadFolderView{c.MaxDownloadGB, c.WaitWhenDownloadsFull},
+		"profiles":           profileViews(c.Profiles),
+		"seedRatio":          c.SeedRatio,
+		"seedWhileInLibrary": c.SeedWhileInLibrary,
+		"seedDays":           c.SeedDays,
+		"minSeedHours":       c.MinSeedHours,
+		"minFreeGB":          c.MinFreeGB,
+		"downloadFolder":     downloadFolderView{c.MaxDownloadGB, c.WaitWhenDownloadsFull},
 		"transfer": transferView{
 			c.MaxDownloadKBps, c.MaxUploadKBps, c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule,
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
@@ -924,6 +927,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		// nil leaves these as they are.
 		TraktClientID *string             `json:"traktClientId"`
 		SeedRatio     *float64            `json:"seedRatio"`
+		SeedInLibrary *bool               `json:"seedWhileInLibrary"`
+		SeedDays      *float64            `json:"seedDays"`
+		MinSeedHours  *float64            `json:"minSeedHours"`
 		MinFreeGB     *float64            `json:"minFreeGB"`
 		Folder        *downloadFolderView `json:"downloadFolder"`
 		NotifyURL     *string             `json:"notifyURL"`
@@ -991,6 +997,15 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.SeedRatio != nil {
 			c.SeedRatio = *req.SeedRatio
+		}
+		if req.SeedInLibrary != nil {
+			c.SeedWhileInLibrary = *req.SeedInLibrary
+		}
+		if req.SeedDays != nil {
+			c.SeedDays = *req.SeedDays
+		}
+		if req.MinSeedHours != nil {
+			c.MinSeedHours = *req.MinSeedHours
 		}
 		if req.MinFreeGB != nil {
 			c.MinFreeGB = *req.MinFreeGB

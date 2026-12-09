@@ -181,8 +181,13 @@ message when something is imported, a download fails, the VPN drops, or disk
 space runs low.
 
 Finished downloads keep seeding until they have uploaded `seed_ratio` times
-their size (0: no limit), also after a restart: `serve` seeds them again,
-counting what they uploaded before towards the ratio. A download whose files
+their size (0: no limit) or, with `seed_days` set, have seeded for that many
+days, also after a restart: `serve` seeds them again, counting what they
+uploaded before towards the ratio. With `seed_while_in_library` on, a download
+whose files are hardlinked into the library, so seeding costs no extra space,
+seeds without limit until that stops being true; the ratio and days then apply
+to the rest. `min_seed_hours` holds every download back from stopping, by ratio
+or days, before it has seeded that long. A download whose files
 are gone from the download folder stops seeding. Indexers,
 the TMDB key, quality rules and the password can be changed there and apply
 at once; saving rewrites the config file (without its comments).
