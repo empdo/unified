@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,8 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/downloads/{id}/fail", s.failDownload)
 	api.HandleFunc("GET /api/settings", s.settings)
 	api.HandleFunc("PUT /api/settings", s.saveSettings)
+	api.HandleFunc("GET /api/users", s.users)
+	api.HandleFunc("PUT /api/users/{id}", s.saveUser)
 	api.HandleFunc("POST /api/indexers/test", s.testIndexer)
 	api.HandleFunc("POST /api/notify/test", s.testNotify)
 	api.HandleFunc("POST /api/jellyfin/test", s.testJellyfin)
@@ -893,6 +896,9 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      live.Password != "",
 		"oidcIssuer":       oidcIssuer(live),
+		"requests": requestSettings{
+			c.Requests.MovieLimit, c.Requests.MovieDays, c.Requests.SeasonLimit, c.Requests.SeasonDays,
+		},
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
@@ -941,6 +947,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		Numbering     *string             `json:"episodeNumbering"`
 		Naming        *namingView         `json:"naming"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
+		Requests      *requestSettings    `json:"requests"`
 		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
@@ -1046,6 +1053,11 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if n := req.Naming; n != nil {
 			c.Naming = config.Naming(*n)
+		}
+		if rq := req.Requests; rq != nil {
+			c.Requests = config.Requests{
+				MovieLimit: rq.MovieLimit, MovieDays: rq.MovieDays, SeasonLimit: rq.SeasonLimit, SeasonDays: rq.SeasonDays,
+			}
 		}
 		if req.Numbering != nil {
 			c.EpisodeNumbering = *req.Numbering
@@ -1202,6 +1214,90 @@ func oidcIssuer(c *config.Config) string {
 		return c.OIDC.Issuer
 	}
 	return ""
+}
+
+// requestSettings are the request limits of people without limits of their
+// own; 0 is no limit.
+type requestSettings struct {
+	MovieLimit  int `json:"movieLimit"`
+	MovieDays   int `json:"movieDays"`
+	SeasonLimit int `json:"seasonLimit"`
+	SeasonDays  int `json:"seasonDays"`
+}
+
+// userView is a person who requests through the Seerr API, with the limits
+// that count for them and what they have used of them.
+type userView struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Admin bool   `json:"admin"`
+	// Own are the limits set for this person; null ones use the defaults.
+	Own store.Limits `json:"own"`
+	// Limits are the ones in effect, though admins have none.
+	Limits     requestSettings `json:"limits"`
+	MovieUsed  int             `json:"movieUsed"`
+	SeasonUsed int             `json:"seasonUsed"`
+}
+
+// users lists the people who signed in through the Seerr API.
+func (s *server) users(w http.ResponseWriter, r *http.Request) {
+	users, err := s.st.Users()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := []userView{}
+	for _, u := range users {
+		own, err := s.st.UserLimits(u.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		l := effectiveLimits(s.conf.Get().Requests, own)
+		movie, tv, err := s.quotasOf(u)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		out = append(out, userView{
+			ID: u.ID, Name: u.Name, Admin: u.Admin, Own: own,
+			Limits:    requestSettings{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays},
+			MovieUsed: movie.Used, SeasonUsed: tv.Used,
+		})
+	}
+	writeJSON(w, out)
+}
+
+// saveUser sets a person's own request limits; null ones use the defaults.
+func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var l store.Limits
+	if !readJSON(w, r, &l) {
+		return
+	}
+	for _, v := range []*int{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays} {
+		if v != nil && *v < 0 {
+			writeError(w, http.StatusBadRequest, errors.New("limits cannot be negative"))
+			return
+		}
+	}
+	for _, v := range []*int{l.MovieDays, l.SeasonDays} {
+		if v != nil && *v == 0 {
+			writeError(w, http.StatusBadRequest, errors.New("a window needs at least one day"))
+			return
+		}
+	}
+	if err := s.st.SetUserLimits(id, l); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, errors.New("no such user"))
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type subtitleSettings struct {

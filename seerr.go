@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -63,6 +64,7 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/jellyfin/quickconnect/authenticate", s.seerrQuickConnectDone)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.seerrSignOut)
 	mux.HandleFunc("GET /api/v1/auth/me", s.signedIn(s.seerrMe))
+	mux.HandleFunc("GET /api/v1/user/{id}/quota", s.signedIn(s.seerrQuota))
 	mux.HandleFunc("GET /api/v1/search", s.signedIn(s.seerrSearch))
 	mux.HandleFunc("GET /api/v1/movie/{id}", s.signedIn(s.seerrMovie))
 	mux.HandleFunc("GET /api/v1/tv/{id}", s.signedIn(s.seerrShow))
@@ -882,8 +884,15 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	// What was wanted or in the library before, to tell whether the request
 	// adds anything.
 	before := map[[2]int]bool{}
-	upgraded := 0
+	// Asked for in another profile, as 4K, a title in the library gets that
+	// profile, and what it has is replaced in its quality, as Seerr would add
+	// a 4K copy; its files stay until then. Worked out here, done only once
+	// the request is allowed.
+	var upgradeIDs []int64
+	upgradeSeasons := map[int]bool{}
+	existing := int64(0)
 	if id := s.st.MediaByTMDB(kind, req.MediaID); id != 0 {
+		existing = id
 		items, err := s.st.Items(id)
 		if err != nil {
 			seerrError(w, http.StatusInternalServerError, err.Error())
@@ -892,24 +901,12 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		for _, it := range items {
 			before[[2]int{it.Season, it.Episode}] = it.State != store.Ignored
 		}
-		// Asked for in another profile, as 4K: it gets that profile, and
-		// what it has is replaced in its quality, as Seerr would add a 4K
-		// copy. Its files stay until then.
 		if m, err := s.st.Media(id); err == nil && profile != "" && cfg.Profile(m.Profile).ID != profile {
-			if err := s.st.SetProfile(id, profile); err != nil {
-				seerrError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
 			m.Profile = profile
-			var ids []int64
 			for _, it := range upgradable(cfg, s.st, m, items) {
-				ids = append(ids, it.ID)
+				upgradeIDs = append(upgradeIDs, it.ID)
+				upgradeSeasons[it.Season] = true
 			}
-			if err := s.st.WantUpgrade(ids); err != nil {
-				seerrError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			upgraded = len(ids)
 		}
 	}
 	want := func(season, episode int) bool {
@@ -922,9 +919,28 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	// Seerr refuses a request that asks for nothing new before changing
 	// anything; here that is only known for titles already in the library.
-	if len(before) > 0 && kind == "movie" && before[[2]int{0, 0}] && upgraded == 0 {
+	if len(before) > 0 && kind == "movie" && before[[2]int{0, 0}] && len(upgradeIDs) == 0 {
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
+	}
+	if !u.Admin {
+		if msg, err := s.overQuota(u, kind, req.MediaID, all, seasons, before, len(upgradeSeasons)); err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		} else if msg != "" {
+			seerrError(w, http.StatusForbidden, msg)
+			return
+		}
+	}
+	if len(upgradeIDs) > 0 {
+		if err := s.st.SetProfile(existing, profile); err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := s.st.WantUpgrade(upgradeIDs); err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	id, _, _, err := addToLibrary(cfg, s.st, kind, pick, profile, want)
 	if err != nil {
@@ -947,18 +963,30 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 			added = append(added, it)
 		}
 	}
-	if len(added) == 0 && upgraded == 0 {
+	if len(added) == 0 && len(upgradeIDs) == 0 {
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
 	}
-	if upgraded > 0 {
+	if len(upgradeIDs) > 0 {
 		s.st.AddEvent(store.EventAdded, id, describe(m, nil),
-			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, upgraded))
+			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, len(upgradeIDs)))
 		s.run.logf("%s requested %s in %s", u.Name, m.Title, cfg.Profile(profile).Name)
 	}
 	if len(added) > 0 {
 		s.st.AddEvent(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
 		s.run.logf("%s requested %s", u.Name, describe(m, added))
+	}
+	// For quotas: a movie counts 1, a show the seasons added or upgraded.
+	count := 1
+	if kind == "show" {
+		distinct := maps.Clone(upgradeSeasons)
+		for _, it := range added {
+			distinct[it.Season] = true
+		}
+		count = len(distinct)
+	}
+	if err := s.st.LogRequest(u.ID, id, kind, count, time.Now()); err != nil {
+		s.run.logf("could not log the request of %s: %v", m.Title, err)
 	}
 	s.run.Wake()
 	s.writeRequest(w, http.StatusCreated, m)
@@ -1097,6 +1125,9 @@ func (s *server) requestOf(m store.Media, items []store.Item) (seerrRequestOut, 
 	if ok {
 		req.ProfileID = seerrProfileID(s.conf.Get(), m.Profile)
 		req.Is4k = s.is4K(m)
+		if u, found, err := s.st.Requester(m.ID); err == nil && found {
+			req.RequestedBy = newSeerrUser(u)
+		}
 	}
 	return req, ok
 }

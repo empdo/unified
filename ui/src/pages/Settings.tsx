@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type DownloadFolder, type Indexer, type JellyfinCheck, type Naming, type Profile, type Quality, type Settings, type Transfer } from '../api'
+import { api, type DownloadFolder, type Indexer, type JellyfinCheck, type Naming, type OwnLimits, type Profile, type Quality, type RequestLimits, type RequestUser, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
@@ -26,6 +26,7 @@ interface Form {
   episodeNumbering: 'tmdb' | 'tvdb'
   naming: Naming
   subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
+  requests: RequestLimits
   transfer: Transfer
   newPassword: string
   removePassword: boolean
@@ -50,6 +51,7 @@ const toForm = (s: Settings): Form => ({
   episodeNumbering: s.episodeNumbering,
   naming: s.naming,
   subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
+  requests: s.requests,
   transfer: s.transfer,
   newPassword: '',
   removePassword: false,
@@ -63,7 +65,7 @@ const TABS = [
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'seedWhileInLibrary', 'seedDays', 'minSeedHours', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord, after import', keys: ['notifyURL', 'onImportUrl'] },
-  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering', 'naming'] },
+  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering', 'naming', 'requests'] },
   { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
@@ -118,6 +120,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
   const updateTransfer = (change: Partial<Transfer>) => update({ transfer: { ...form.transfer, ...change } })
   const updateSubs = (change: Partial<Form['subtitles']>) => update({ subtitles: { ...form.subtitles, ...change } })
   const updateNaming = (change: Partial<Naming>) => update({ naming: { ...form.naming, ...change } })
+  const updateRequests = (change: Partial<RequestLimits>) => update({ requests: { ...form.requests, ...change } })
   const whole = (v: number) => Math.max(0, Math.round(v))
 
   const submit = async () => {
@@ -152,6 +155,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
           openSubtitlesUser: form.subtitles.openSubtitlesUser.trim(),
           subdlKey: form.subtitles.subdlKey.trim(),
         },
+        requests: form.requests,
         transfer: { ...form.transfer, altSchedule: form.transfer.altSchedule.trim() },
         password: form.removePassword ? '' : form.newPassword || undefined,
       }),
@@ -616,6 +620,47 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                 the app, enter this server's address where it asks for Seerr. Requests are on while a Jellyfin address is
                 set.
               </p>
+              <Field label="Movies" group help="How many movies each person may request within this many days. 0 is no limit.">
+                <span className="quota-inputs">
+                  <input
+                    type="number"
+                    min={0}
+                    aria-label="Movie limit"
+                    value={form.requests.movieLimit}
+                    onChange={(e) => updateRequests({ movieLimit: whole(Number(e.target.value)) })}
+                  />
+                  <span>per</span>
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="Movie window in days"
+                    value={form.requests.movieDays}
+                    onChange={(e) => updateRequests({ movieDays: Math.max(1, whole(Number(e.target.value))) })}
+                  />
+                  <span>days</span>
+                </span>
+              </Field>
+              <Field label="Seasons" group help="How many seasons of shows each person may request within this many days. 0 is no limit.">
+                <span className="quota-inputs">
+                  <input
+                    type="number"
+                    min={0}
+                    aria-label="Season limit"
+                    value={form.requests.seasonLimit}
+                    onChange={(e) => updateRequests({ seasonLimit: whole(Number(e.target.value)) })}
+                  />
+                  <span>per</span>
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="Season window in days"
+                    value={form.requests.seasonDays}
+                    onChange={(e) => updateRequests({ seasonDays: Math.max(1, whole(Number(e.target.value))) })}
+                  />
+                  <span>days</span>
+                </span>
+              </Field>
+              <UserLimits defaults={settings.data.requests} />
             </Section>
             </>
           )}
@@ -750,6 +795,94 @@ function Field(props: { label: string; help?: ReactNode; group?: boolean; childr
     </div>
   ) : (
     <label className="field">{body}</label>
+  )
+}
+
+/** The people who requested, with limits of their own that replace the defaults; blank uses the default. */
+function UserLimits({ defaults }: { defaults: RequestLimits }) {
+  const users = useData(api.users, [defaults])
+  if (users.error) return <Notice kind="error">{users.error}</Notice>
+  if (!users.data) return <Spinner label="Loading people…" />
+  if (users.data.length === 0) return <p className="muted small">Nobody has signed in through the Seerr API yet.</p>
+  return (
+    <div className="table-wrap">
+      <table className="releases user-limits">
+        <thead>
+          <tr>
+            <th>Person</th>
+            <th>Movies</th>
+            <th>Days</th>
+            <th>Seasons</th>
+            <th>Days</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {users.data.map((u) => (
+            <UserLimitsRow key={u.id} user={u} defaults={defaults} reload={users.reload} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+type OwnText = Record<keyof OwnLimits, string>
+
+const toText = (o: OwnLimits): OwnText => ({
+  movieLimit: o.movieLimit?.toString() ?? '',
+  movieDays: o.movieDays?.toString() ?? '',
+  seasonLimit: o.seasonLimit?.toString() ?? '',
+  seasonDays: o.seasonDays?.toString() ?? '',
+})
+
+function UserLimitsRow({ user, defaults, reload }: { user: RequestUser; defaults: RequestLimits; reload: () => void }) {
+  const [text, setText] = useState<OwnText>(toText(user.own))
+  const save = useAction()
+  const dirty = JSON.stringify(text) !== JSON.stringify(toText(user.own))
+  const number = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.round(Number(v))))
+  const field = (key: keyof OwnLimits, label: string, fallback: number) => (
+    <td>
+      <input
+        type="number"
+        min={key.endsWith('Days') ? 1 : 0}
+        aria-label={`${label} for ${user.name}`}
+        placeholder={String(fallback)}
+        disabled={user.admin && !key.endsWith('Days')}
+        value={text[key]}
+        onChange={(e) => setText({ ...text, [key]: e.target.value })}
+      />
+    </td>
+  )
+  const submit = async () => {
+    const own: OwnLimits = {
+      movieLimit: number(text.movieLimit),
+      movieDays: number(text.movieDays),
+      seasonLimit: number(text.seasonLimit),
+      seasonDays: number(text.seasonDays),
+    }
+    if (await save.run(() => api.saveUser(user.id, own))) reload()
+  }
+  return (
+    <tr>
+      <td>
+        <div className="release-name">{user.name}</div>
+        <div className="muted small">
+          {user.admin ? 'Admin, no limits. ' : ''}
+          Used {user.movieUsed} movies, {user.seasonUsed} seasons
+        </div>
+        {save.error && <div className="error small">{save.error}</div>}
+      </td>
+      {field('movieLimit', 'Movie limit', defaults.movieLimit)}
+      {field('movieDays', 'Movie days', defaults.movieDays)}
+      {field('seasonLimit', 'Season limit', defaults.seasonLimit)}
+      {field('seasonDays', 'Season days', defaults.seasonDays)}
+      <td>
+        <button type="button" className="button small" disabled={!dirty || save.busy} onClick={submit}>
+          Save
+        </button>
+      </td>
+    </tr>
   )
 }
 

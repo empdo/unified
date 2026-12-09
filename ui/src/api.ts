@@ -302,6 +302,34 @@ export interface SubtitleSettings {
   subdlKey: string
 }
 
+/** How much may be requested within a number of days; 0 is no limit. */
+export interface RequestLimits {
+  movieLimit: number
+  movieDays: number
+  seasonLimit: number
+  seasonDays: number
+}
+
+/** A person's own limits; null uses the default. */
+export interface OwnLimits {
+  movieLimit: number | null
+  movieDays: number | null
+  seasonLimit: number | null
+  seasonDays: number | null
+}
+
+/** Someone who signed in through the Seerr API, with what they may request and have. */
+export interface RequestUser {
+  id: number
+  name: string
+  admin: boolean
+  own: OwnLimits
+  /** The limits in effect, though admins have none. */
+  limits: RequestLimits
+  movieUsed: number
+  seasonUsed: number
+}
+
 export interface MediaDetail extends MediaSummary {
   movie?: Item
   seasons: { number: number; episodes: Item[] }[]
@@ -442,6 +470,8 @@ export interface Settings {
   episodeNumbering: 'tmdb' | 'tvdb'
   naming: Naming
   subtitles: SubtitleSettings
+  /** Limits for people without their own. */
+  requests: RequestLimits
   transfer: Transfer
   passwordSet: boolean
   passwordFromEnv: boolean
@@ -478,6 +508,7 @@ export interface SettingsUpdate {
   episodeNumbering: 'tmdb' | 'tvdb'
   naming: Naming
   subtitles: SubtitleSettings
+  requests: RequestLimits
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */
   password?: string
@@ -564,6 +595,8 @@ export const api = {
   failDownload: (id: number) => request<void>('POST', `api/downloads/${id}/fail`),
   settings: () => request<Settings>('GET', 'api/settings'),
   saveSettings: (s: SettingsUpdate) => request<void>('PUT', 'api/settings', s),
+  users: () => request<RequestUser[]>('GET', 'api/users'),
+  saveUser: (id: number, own: OwnLimits) => request<void>('PUT', `api/users/${id}`, own),
   testIndexer: (ix: Indexer) => request<{ ok: boolean; error?: string }>('POST', 'api/indexers/test', ix),
   storage: (fresh = false) => request<StorageReport>('GET', `api/storage${fresh ? '?fresh=1' : ''}`),
   testNotify: (url: string) => request<{ ok: boolean; error?: string }>('POST', 'api/notify/test', { url }),
