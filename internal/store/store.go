@@ -247,27 +247,43 @@ func (s *Store) UpsertItem(mediaID int64, season, episode int, title, airDate st
 	return err
 }
 
+// notWanted is the state of an item no longer wanted: in the library when it
+// has a file, as one wanted in better quality has, else ignored.
+const notWanted = `CASE WHEN path != '' THEN 'imported' ELSE 'ignored' END`
+
 // SetSeasonWanted wants every ignored episode of a season, or with want
 // false, stops wanting the ones not yet grabbed.
 func (s *Store) SetSeasonWanted(mediaID int64, season int, want bool) error {
-	from, to := Ignored, Wanted
-	if !want {
-		from, to = Wanted, Ignored
+	var err error
+	if want {
+		_, err = s.db.Exec(`UPDATE items SET state = 'wanted' WHERE media_id = ? AND season = ? AND state = 'ignored'`, mediaID, season)
+	} else {
+		_, err = s.db.Exec(`UPDATE items SET state = `+notWanted+` WHERE media_id = ? AND season = ? AND state = 'wanted'`, mediaID, season)
 	}
-	_, err := s.db.Exec(`UPDATE items SET state = ? WHERE media_id = ? AND season = ? AND state = ?`,
-		to, mediaID, season, from)
 	return err
 }
 
 // SetItemWanted wants an ignored item, or with want false, stops wanting it
 // if it has not been grabbed yet.
 func (s *Store) SetItemWanted(itemID int64, want bool) error {
-	from, to := Ignored, Wanted
-	if !want {
-		from, to = Wanted, Ignored
+	var err error
+	if want {
+		_, err = s.db.Exec(`UPDATE items SET state = 'wanted' WHERE id = ? AND state = 'ignored'`, itemID)
+	} else {
+		_, err = s.db.Exec(`UPDATE items SET state = `+notWanted+` WHERE id = ? AND state = 'wanted'`, itemID)
 	}
-	_, err := s.db.Exec(`UPDATE items SET state = ? WHERE id = ? AND state = ?`, to, itemID, from)
 	return err
+}
+
+// WantUpgrade wants items in the library again, for a release better than
+// their file. The file stays theirs until a better one is imported.
+func (s *Store) WantUpgrade(ids []int64) error {
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE items SET state = 'wanted' WHERE id = ? AND state = 'imported' AND path != ''`, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetScene records how releases name a show: other titles, and for each
@@ -361,6 +377,11 @@ func (s *Store) WantedItems() ([]Item, error) {
 	today := time.Now().Format("2006-01-02")
 	return s.queryItems(`state = 'wanted' AND (
 		(season = 0 AND episode = 0) OR (air_date != '' AND air_date <= ?))`, today)
+}
+
+// ItemsOfDownload lists the items a download brought, whatever their state.
+func (s *Store) ItemsOfDownload(downloadID int64) ([]Item, error) {
+	return s.queryItems(`download_id = ?`, downloadID)
 }
 
 func (s *Store) DownloadItems(downloadID int64) ([]Item, error) {

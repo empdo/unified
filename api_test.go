@@ -337,3 +337,68 @@ func TestProfilesAPI(t *testing.T) {
 		t.Errorf("after quality-only save %+v", s.conf.Get().Profiles)
 	}
 }
+
+func TestUpgradeAPI(t *testing.T) {
+	s, h := newTestServer(t, "")
+	c := s.conf.Get()
+	id, _ := s.st.AddMedia(store.Media{Kind: "movie", TMDBID: 1, Title: "Film", Year: 2020, Profile: "4k"})
+	s.st.UpsertItem(id, 0, 0, "Film", "", true)
+	items, _ := s.st.Items(id)
+	dl, _ := s.st.CreateDownload("hash", "Film.2020.1080p.WEB-DL.x264-GRP", "magnet:", []int64{items[0].ID})
+	file := filepath.Join(c.MoviesDir, "Film (2020)", "Film (2020).mkv")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte("x"), 0o644)
+	s.st.SetImported(items[0].ID, file)
+	s.st.FinishDownload(dl.ID)
+
+	var media struct {
+		Upgradable     map[string]int
+		BestResolution string
+		Movie          struct{ State, Path string }
+	}
+	get := func() {
+		media.Upgradable = nil
+		json.Unmarshal(do(h, "GET", "/api/media/"+itoa(id), "", "").Body.Bytes(), &media)
+	}
+	get()
+	if media.Upgradable["0"] != 1 || media.BestResolution != "2160p" {
+		t.Fatalf("upgradable %v, best %q", media.Upgradable, media.BestResolution)
+	}
+	var out struct{ Items int }
+	json.Unmarshal(do(h, "POST", "/api/media/"+itoa(id)+"/upgrade", "", "").Body.Bytes(), &out)
+	get()
+	if out.Items != 1 || media.Movie.State != "wanted" || media.Movie.Path != file {
+		t.Errorf("after upgrade: %d, %+v", out.Items, media.Movie)
+	}
+	// Under a 1080p profile, the 1080p file is as wanted.
+	s.st.SetItemWanted(items[0].ID, false)
+	s.st.SetProfile(id, "1080p")
+	get()
+	if media.Upgradable["0"] != 0 || media.Movie.State != "imported" {
+		t.Errorf("1080p profile: %v %+v", media.Upgradable, media.Movie)
+	}
+}
+
+func TestDebugMemory(t *testing.T) {
+	_, h := newTestServer(t, "")
+	var out map[string]any
+	w := do(h, "GET", "/api/debug/memory", "", "")
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if w.Code != 200 || out["goroutines"] == nil || out["goHeapInUseMB"] == nil {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestDownloadFolderSettings(t *testing.T) {
+	s, h := newTestServer(t, "")
+	body := `{"quality":{"resolutions":["1080p"]},"downloadFolder":{"maxGB":400,"wait":true}}`
+	if w := do(h, "PUT", "/api/settings", body, ""); w.Code != 204 {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	if c := s.conf.Get(); c.MaxDownloadGB != 400 || !c.WaitWhenDownloadsFull {
+		t.Errorf("saved %v %v", c.MaxDownloadGB, c.WaitWhenDownloadsFull)
+	}
+	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p"]},"downloadFolder":{"maxGB":-1}}`, ""); w.Code != 400 {
+		t.Errorf("negative limit: %d", w.Code)
+	}
+}

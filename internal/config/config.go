@@ -31,6 +31,13 @@ type Config struct {
 	// Nothing new is downloaded when it would leave less than this much free
 	// space for downloads; 0 turns the check off.
 	MinFreeGB float64 `toml:"min_free_gb"`
+	// The most the download folder may hold, in GB; 0 is no limit. Meant for
+	// downloads on an SSD and the library on an HDD: unified makes room by
+	// stopping seeding early, with the most uploaded first, and deletes a
+	// download's copy once it no longer seeds. With WaitWhenDownloadsFull,
+	// new downloads wait for room instead.
+	MaxDownloadGB         float64 `toml:"max_download_gb"`
+	WaitWhenDownloadsFull bool    `toml:"wait_when_downloads_full"`
 	// Where to send notifications: an ntfy topic URL, a Discord webhook, or
 	// any URL that takes a plain text POST. Empty sends none.
 	NotifyURL string `toml:"notify_url"`
@@ -229,6 +236,14 @@ seed_ratio = 1.0
 # where downloads go. 0 turns the check off.
 min_free_gb = 20.0
 
+# With downloads on an SSD and the library on an HDD: the most the download
+# folder may hold, in GB (0 is no limit). Finished downloads are copied to the
+# library, seed from the SSD, and their copy there is deleted once they stop.
+# To make room for a new download, seeding stops early, the most uploaded
+# first, unless wait_when_downloads_full is true; then the download waits.
+max_download_gb = 0.0
+wait_when_downloads_full = false
+
 # Speed limits for all torrents together, in KiB/s (1000 is about 8 Mbit/s).
 # 0 is no limit. A full upload is what makes the rest of the network slow, so
 # a limit somewhat below your connection's upload speed helps most.
@@ -404,6 +419,9 @@ func (c *Config) normalize() error {
 	}
 	if c.MinFreeGB < 0 {
 		return fmt.Errorf("min_free_gb cannot be negative")
+	}
+	if c.MaxDownloadGB < 0 {
+		return fmt.Errorf("max_download_gb cannot be negative")
 	}
 	for name, v := range map[string]int{
 		"max_download_kbps": c.MaxDownloadKBps, "max_upload_kbps": c.MaxUploadKBps,

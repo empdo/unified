@@ -22,6 +22,10 @@ const (
 	idLanguageIET = 0x22B59D
 	idForced      = 0x55AA
 	idHI          = 0x55AB
+	idVideo       = 0xE0
+	idPixelWidth  = 0xB0
+	idPixelHeight = 0xBA
+	trackVideo    = 0x01
 	trackSubtitle = 0x11
 )
 
@@ -32,43 +36,57 @@ const unknownSize = -1
 // Embedded lists the subtitle tracks inside an MKV file. Other formats have
 // none it can read, and give nil.
 func Embedded(path string) ([]Track, error) {
+	info, err := Probe(path)
+	return info.Subtitles, err
+}
+
+// Info is what Probe reads from a video file.
+type Info struct {
+	Subtitles []Track
+	// The first video track's size in pixels; 0 when unknown.
+	Width, Height int
+}
+
+// Probe reads an MKV file's tracks: its subtitles and its video's size.
+// Other formats give nothing.
+func Probe(path string) (Info, error) {
 	if !strings.EqualFold(strings.TrimPrefix(extOf(path), "."), "mkv") {
-		return nil, nil
+		return Info{}, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return Info{}, err
 	}
 	defer f.Close()
 	r := &ebml{r: bufio.NewReaderSize(f, 64<<10), f: f}
 
 	id, size, err := r.header()
 	if err != nil || id != idEBML {
-		return nil, errors.New("not a Matroska file")
+		return Info{}, errors.New("not a Matroska file")
 	}
 	if err := r.skip(size); err != nil {
-		return nil, err
+		return Info{}, err
 	}
 	if id, _, err = r.header(); err != nil || id != idSegment {
-		return nil, errors.New("no Matroska segment")
+		return Info{}, errors.New("no Matroska segment")
 	}
 	// The tracks come before the first cluster of video data.
 	for {
 		id, size, err := r.header()
 		if err != nil {
-			return nil, err
+			return Info{}, err
 		}
 		switch id {
 		case idTracks:
 			return r.tracks(size)
 		case idCluster:
-			return nil, errors.New("no track list before the video data")
+			return Info{}, errors.New("no track list before the video data")
 		}
 		if size == unknownSize {
-			return nil, errors.New("element of unknown size")
+			return Info{}, errors.New("element of unknown size")
 		}
 		if err := r.skip(size); err != nil {
-			return nil, err
+			return Info{}, err
 		}
 	}
 }
@@ -172,9 +190,9 @@ func uintOf(b []byte) uint64 {
 	return v
 }
 
-func (e *ebml) tracks(size int64) ([]Track, error) {
+func (e *ebml) tracks(size int64) (Info, error) {
 	end := e.pos + size
-	var out []Track
+	var out Info
 	for size == unknownSize || e.pos < end {
 		id, n, err := e.header()
 		if err != nil {
@@ -192,20 +210,31 @@ func (e *ebml) tracks(size int64) ([]Track, error) {
 			}
 			continue
 		}
-		t, sub, err := e.track(n)
+		t, err := e.track(n)
 		if err != nil {
 			return out, err
 		}
-		if sub {
-			out = append(out, t)
+		switch t.kind {
+		case trackSubtitle:
+			out.Subtitles = append(out.Subtitles, t.Track)
+		case trackVideo:
+			if out.Width == 0 {
+				out.Width, out.Height = t.width, t.height
+			}
 		}
 	}
 	return out, nil
 }
 
-func (e *ebml) track(size int64) (t Track, subtitle bool, err error) {
+type trackEntry struct {
+	Track
+	kind          uint64
+	width, height int
+}
+
+func (e *ebml) track(size int64) (t trackEntry, err error) {
 	if size < 0 {
-		return t, false, errors.New("track of unknown size")
+		return t, errors.New("track of unknown size")
 	}
 	end := e.pos + size
 	// Matroska's default language is English.
@@ -213,17 +242,21 @@ func (e *ebml) track(size int64) (t Track, subtitle bool, err error) {
 	for e.pos < end {
 		id, n, err := e.header()
 		if err != nil {
-			return t, false, err
+			return t, err
 		}
 		switch id {
+		case idVideo:
+			if t.width, t.height, err = e.videoSize(n); err != nil {
+				return t, err
+			}
 		case idTrackType, idLanguage, idLanguageIET, idForced, idHI:
 			b, err := e.read(n)
 			if err != nil {
-				return t, false, err
+				return t, err
 			}
 			switch id {
 			case idTrackType:
-				subtitle = uintOf(b) == trackSubtitle
+				t.kind = uintOf(b)
 			case idLanguage:
 				lang = strings.TrimRight(string(b), "\x00")
 			case idLanguageIET:
@@ -235,7 +268,7 @@ func (e *ebml) track(size int64) (t Track, subtitle bool, err error) {
 			}
 		default:
 			if err := e.skip(n); err != nil {
-				return t, false, err
+				return t, err
 			}
 		}
 	}
@@ -243,5 +276,54 @@ func (e *ebml) track(size int64) (t Track, subtitle bool, err error) {
 		lang, _, _ = strings.Cut(ietf, "-")
 	}
 	t.Language = importer.LanguageCode(lang)
-	return t, subtitle, nil
+	return t, nil
+}
+
+// videoSize reads the width and height out of a track's video settings.
+func (e *ebml) videoSize(size int64) (width, height int, err error) {
+	if size < 0 {
+		return 0, 0, errors.New("video settings of unknown size")
+	}
+	end := e.pos + size
+	for e.pos < end {
+		id, n, err := e.header()
+		if err != nil {
+			return 0, 0, err
+		}
+		if id == idPixelWidth || id == idPixelHeight {
+			b, err := e.read(n)
+			if err != nil {
+				return 0, 0, err
+			}
+			if id == idPixelWidth {
+				width = int(uintOf(b))
+			} else {
+				height = int(uintOf(b))
+			}
+			continue
+		}
+		if err := e.skip(n); err != nil {
+			return 0, 0, err
+		}
+	}
+	return width, height, nil
+}
+
+// Resolution is the resolution a video's width stands for, as release
+// names write it: "2160p", "1080p" ... Width tells it, as films are often
+// cropped to less than the full height. "" when the width is unknown.
+func Resolution(width int) string {
+	switch {
+	case width <= 0:
+		return ""
+	case width >= 3200:
+		return "2160p"
+	case width >= 1700:
+		return "1080p"
+	case width >= 1100:
+		return "720p"
+	case width >= 900:
+		return "576p"
+	}
+	return "480p"
 }

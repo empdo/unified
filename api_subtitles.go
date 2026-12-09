@@ -21,7 +21,8 @@ type subtitleView struct {
 }
 
 func (s *server) subtitleView(it store.Item) *subtitleView {
-	if it.State != store.Imported || it.Path == "" {
+	// In the library, also while wanted in better quality.
+	if it.Path == "" {
 		return nil
 	}
 	v := &subtitleView{Tracks: s.subs.Have(it), Missing: s.subs.Missing(it)}
@@ -45,7 +46,7 @@ func (s *server) subtitleItem(w http.ResponseWriter, r *http.Request) (store.Med
 		writeError(w, http.StatusNotFound, errors.New("no such movie or episode"))
 		return store.Media{}, store.Item{}, false
 	}
-	if it.State != store.Imported || it.Path == "" {
+	if it.Path == "" {
 		writeError(w, http.StatusConflict, errors.New("it is not in the library yet"))
 		return store.Media{}, store.Item{}, false
 	}

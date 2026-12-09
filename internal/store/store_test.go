@@ -110,3 +110,31 @@ func TestLastEvents(t *testing.T) {
 		t.Errorf("events from the future: %v", got)
 	}
 }
+
+func TestWantUpgrade(t *testing.T) {
+	s := open(t)
+	id, _ := s.AddMedia(Media{Kind: "show", TMDBID: 1, Title: "Show"})
+	s.UpsertItem(id, 1, 1, "", "", true)
+	s.UpsertItem(id, 1, 2, "", "", true)
+	items, _ := s.Items(id)
+	s.SetImported(items[0].ID, "/tv/Show/S01E01.mkv")
+
+	if err := s.WantUpgrade([]int64{items[0].ID, items[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := s.Item(items[0].ID)
+	if it.State != Wanted || it.Path == "" {
+		t.Errorf("upgrading: %+v", it)
+	}
+	// Stopping keeps the file in the library; the other is not wanted.
+	s.SetSeasonWanted(id, 1, false)
+	got, _ := s.Items(id)
+	if got[0].State != Imported || got[1].State != Ignored {
+		t.Errorf("after stopping: %s %s", got[0].State, got[1].State)
+	}
+	s.WantUpgrade([]int64{items[0].ID})
+	s.SetItemWanted(items[0].ID, false)
+	if it, _ := s.Item(items[0].ID); it.State != Imported {
+		t.Errorf("after stopping one: %s", it.State)
+	}
+}

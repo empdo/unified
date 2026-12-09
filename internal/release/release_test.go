@@ -228,3 +228,29 @@ func TestSourceAndHDRRules(t *testing.T) {
 		t.Errorf("order %v, want %v", order, want)
 	}
 }
+
+func TestUpgradeOnlyBetter(t *testing.T) {
+	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, MinSeeders: 1}
+	rels := []torznab.Release{
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.HDR.x265-A", Seeders: 10, Size: gb},
+		{Title: "Dune.Part.Two.2024.1080p.WEB-DL.x265-B", Seeders: 10, Size: gb},
+	}
+	verdicts := func(w Want) map[string]string {
+		out := map[string]string{}
+		for _, c := range Rank(q, w, rels, nil) {
+			out[c.Info.Group] = c.Reject
+		}
+		return out
+	}
+	// Has 1080p: only 2160p is better.
+	got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: "1080p"})
+	if got["A"] != "" || !strings.Contains(got["B"], "not better than the 1080p") {
+		t.Errorf("upgrade from 1080p: %v", got)
+	}
+	// Has 2160p under a profile without it, as when moving to a smaller
+	// one: anything the profile accepts.
+	q.Resolutions = []string{"1080p", "720p"}
+	if got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: "2160p"}); got["B"] != "" {
+		t.Errorf("down from 2160p: %v", got)
+	}
+}

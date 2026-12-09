@@ -363,10 +363,12 @@ func mediaStatus(m store.Media, items []store.Item) (status int, seasons []seerr
 			bySeason[it.Season] = t
 			order = append(order, it.Season)
 		}
-		switch it.State {
-		case store.Imported:
+		// A file in the library counts, also while a better one is wanted.
+		if it.State == store.Imported || it.Path != "" {
 			t.imported++
 			continue
+		}
+		switch it.State {
 		case store.Wanted, store.Downloading:
 			t.active++
 		}

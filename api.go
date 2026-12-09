@@ -9,8 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,6 +109,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("DELETE /api/media/{id}/files", s.deleteFiles)
 	api.HandleFunc("POST /api/media/{id}/seasons/{season}", s.wantSeason)
 	api.HandleFunc("PUT /api/media/{id}/profile", s.setProfile)
+	api.HandleFunc("POST /api/media/{id}/upgrade", s.upgradeMedia)
 	api.HandleFunc("GET /api/profiles", s.profiles)
 	api.HandleFunc("DELETE /api/media/{id}/seasons/{season}/files", s.deleteSeasonFiles)
 	api.HandleFunc("POST /api/media/{id}/seasons/{season}/cancel", s.cancelSeason)
@@ -128,6 +134,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/jellyfin/test", s.testJellyfin)
 	api.HandleFunc("GET /api/storage", s.storage)
 	api.HandleFunc("GET /api/debug/peers", s.debugPeers)
+	api.HandleFunc("GET /api/debug/memory", s.debugMemory)
 	api.HandleFunc("GET /api/history", s.history)
 	api.HandleFunc("GET /api/frontpage", s.frontPage)
 	api.HandleFunc("POST /api/scan", s.scan)
@@ -393,7 +400,18 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		// The latest search for its missing subtitles, while running and a
 		// while after.
 		SubtitleJob *subtitleJob `json:"subtitleJob"`
-	}{mediaView: v, Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id)}
+		// Files in the library not in the resolution its profile prefers
+		// most, which Upgrade would replace, by season (0 for a movie).
+		Upgradable     map[int]int `json:"upgradable"`
+		BestResolution string      `json:"bestResolution"`
+	}{mediaView: v, Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id), Upgradable: map[int]int{}}
+	cfg := s.conf.Get()
+	if top := cfg.Profile(m.Profile).Resolutions; len(top) > 0 {
+		out.BestResolution = top[0]
+	}
+	for _, it := range upgradable(cfg, s.st, m, items) {
+		out.Upgradable[it.Season]++
+	}
 	searches := s.run.Searches()
 	for _, it := range items {
 		iv := itemView{ID: it.ID, Season: it.Season, Episode: it.Episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
@@ -817,9 +835,10 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			Resolutions: nonNil(c.Quality.Resolutions), PreferCodecs: nonNil(c.Quality.PreferCodecs),
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
 		},
-		"profiles":  profileViews(c.Profiles),
-		"seedRatio": c.SeedRatio,
-		"minFreeGB": c.MinFreeGB,
+		"profiles":       profileViews(c.Profiles),
+		"seedRatio":      c.SeedRatio,
+		"minFreeGB":      c.MinFreeGB,
+		"downloadFolder": downloadFolderView{c.MaxDownloadGB, c.WaitWhenDownloadsFull},
 		"transfer": transferView{
 			c.MaxDownloadKBps, c.MaxUploadKBps, c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule,
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
@@ -863,14 +882,15 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		Indexers []indexerView `json:"indexers"`
 		Quality  qualityView   `json:"quality"`
 		// nil leaves these as they are.
-		TraktClientID *string           `json:"traktClientId"`
-		SeedRatio     *float64          `json:"seedRatio"`
-		MinFreeGB     *float64          `json:"minFreeGB"`
-		NotifyURL     *string           `json:"notifyURL"`
-		JellyfinURL   *string           `json:"jellyfinUrl"`
-		JellyfinKey   *string           `json:"jellyfinApiKey"`
-		Subtitles     *subtitleSettings `json:"subtitles"`
-		Transfer      *transferView     `json:"transfer"`
+		TraktClientID *string             `json:"traktClientId"`
+		SeedRatio     *float64            `json:"seedRatio"`
+		MinFreeGB     *float64            `json:"minFreeGB"`
+		Folder        *downloadFolderView `json:"downloadFolder"`
+		NotifyURL     *string             `json:"notifyURL"`
+		JellyfinURL   *string             `json:"jellyfinUrl"`
+		JellyfinKey   *string             `json:"jellyfinApiKey"`
+		Subtitles     *subtitleSettings   `json:"subtitles"`
+		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
 		// nil leaves the profiles as they are, but for the default one's
@@ -917,6 +937,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.MinFreeGB != nil {
 			c.MinFreeGB = *req.MinFreeGB
+		}
+		if f := req.Folder; f != nil {
+			c.MaxDownloadGB, c.WaitWhenDownloadsFull = f.MaxGB, f.Wait
 		}
 		if req.NotifyURL != nil {
 			c.NotifyURL = *req.NotifyURL
@@ -1166,4 +1189,121 @@ func (s *server) setProfile(w http.ResponseWriter, r *http.Request) {
 	s.run.logf("%s now uses the %s quality profile", m.Title, s.conf.Get().Profile(req.Profile).Name)
 	s.run.Wake()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// upgradeMedia wants the movie, or a show's episodes (?season=2 for one
+// season), again where their files are not in the resolution the profile
+// prefers most. Their files stay until better ones are imported.
+func (s *server) upgradeMedia(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	m, err := s.st.Media(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, errors.New("not in the library"))
+		return
+	}
+	items, err := s.st.Items(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	season := r.FormValue("season")
+	var ids []int64
+	for _, it := range upgradable(s.conf.Get(), s.st, m, items) {
+		if season == "" || strconv.Itoa(it.Season) == season {
+			ids = append(ids, it.ID)
+		}
+	}
+	if err := s.st.WantUpgrade(ids); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(ids) > 0 {
+		s.run.logf("%s: looking for better quality for %d files", m.Title, len(ids))
+		s.run.Wake()
+	}
+	writeJSON(w, map[string]int{"items": len(ids)})
+}
+
+// debugMemory tells where unified's memory goes: the Go heap, the process
+// as the kernel counts it (anonymous memory, and files mapped such as the
+// program itself), and the container's file cache, which docker stats
+// partly counts though the kernel frees it when memory runs short.
+func (s *server) debugMemory(w http.ResponseWriter, r *http.Request) {
+	const mb = 1 << 20
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	st := s.run.Snapshot()
+	peers := 0
+	for _, p := range slices.Concat(st.Active, st.Seeding) {
+		peers += p.Peers
+	}
+	limit := debug.SetMemoryLimit(-1)
+	if limit == math.MaxInt64 {
+		limit = 0
+	}
+	out := map[string]any{
+		"goHeapInUseMB":       ms.HeapInuse / mb,
+		"goHeapIdleMB":        (ms.HeapIdle - ms.HeapReleased) / mb,
+		"goStacksMB":          ms.StackInuse / mb,
+		"goTotalFromOSMB":     ms.Sys / mb,
+		"goMemoryLimitMB":     limit / mb,
+		"goroutines":          runtime.NumGoroutine(),
+		"torrentsDownloading": len(st.Active),
+		"torrentsSeeding":     len(st.Seeding),
+		"peerConnections":     peers,
+	}
+	// Linux only; elsewhere these are left out.
+	if b, err := os.ReadFile("/proc/self/status"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			k, v, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			if kb, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64); err == nil {
+				switch k {
+				case "VmRSS":
+					out["processRSSMB"] = kb / 1024
+				case "RssAnon":
+					out["processAnonMB"] = kb / 1024
+				case "RssFile":
+					out["processMappedFilesMB"] = kb / 1024
+				}
+			}
+		}
+	}
+	// The memory group unified runs in: its container, or outside one its
+	// service, not the whole machine.
+	group := ""
+	if b, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			if p, ok := strings.CutPrefix(line, "0::"); ok {
+				group = strings.TrimSpace(p)
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", group, "memory.stat")); err == nil && group != "" {
+		for _, line := range strings.Split(string(b), "\n") {
+			k, v, _ := strings.Cut(line, " ")
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				switch k {
+				case "anon":
+					out["groupAnonMB"] = n / mb
+				case "file":
+					out["groupFileCacheMB"] = n / mb
+				}
+			}
+		}
+	}
+	writeJSON(w, out)
+}
+
+// downloadFolderView is the limit on the download folder, for a download
+// folder on its own disk.
+type downloadFolderView struct {
+	MaxGB float64 `json:"maxGB"` // 0 is no limit
+	// Let new downloads wait for room rather than stop seeding early.
+	Wait bool `json:"wait"`
 }

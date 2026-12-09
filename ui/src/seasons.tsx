@@ -6,6 +6,7 @@ import { ItemStatus } from './itemstate'
 import { useAction } from './hooks'
 import { href } from './router'
 import { SubtitleChips } from './subtitles'
+import { UpgradeButton } from './upgrade'
 
 type Season = MediaDetail['seasons'][number]
 
@@ -126,6 +127,7 @@ function SeasonPanel(props: {
           <a className="button" href={href(`/releases?media=${media.id}&season=${season.number}`)}>
             Season releases
           </a>
+          {(media.upgradable[season.number] ?? 0) > 0 && <UpgradeButton media={media} reload={reload} season={season.number} />}
           {findSubtitles && lackingSubs > 0 && (
             <button className="button" disabled={subtitlesBusy} onClick={() => findSubtitles(season.number)}>
               Find subtitles ({plural(lackingSubs, 'episode')})
@@ -186,7 +188,7 @@ function SeasonPanel(props: {
               )}
               {e.state === 'wanted' && (
                 <button className="button small" disabled={action.busy} onClick={() => setEpisode(e, false)}>
-                  <Busy on={doing(`ep${e.id}`)}>Stop wanting</Busy>
+                  <Busy on={doing(`ep${e.id}`)}>{e.path ? 'Keep this file' : 'Stop wanting'}</Busy>
                 </button>
               )}
               {(e.state === 'imported' || e.state === 'downloading') && (

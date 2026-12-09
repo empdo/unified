@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type Indexer, type JellyfinCheck, type Profile, type Quality, type Settings, type Transfer } from '../api'
+import { api, type DownloadFolder, type Indexer, type JellyfinCheck, type Profile, type Quality, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
@@ -15,6 +15,7 @@ interface Form {
   profiles: Profile[]
   seedRatio: number
   minFreeGB: number
+  downloadFolder: DownloadFolder
   notifyURL: string
   jellyfinUrl: string
   jellyfinApiKey: string
@@ -32,6 +33,7 @@ const toForm = (s: Settings): Form => ({
   profiles: s.profiles,
   seedRatio: s.seedRatio,
   minFreeGB: s.minFreeGB,
+  downloadFolder: s.downloadFolder,
   notifyURL: s.notifyURL,
   jellyfinUrl: s.jellyfinUrl,
   jellyfinApiKey: s.jellyfinApiKey,
@@ -46,7 +48,7 @@ const toForm = (s: Settings): Form => ({
 const TABS = [
   { id: 'sources', label: 'Sources', hint: 'Indexers, TMDB, Trakt', keys: ['indexers', 'tmdbKey', 'traktClientId'] },
   { id: 'quality', label: 'Quality', hint: 'Profiles, codecs, sizes', keys: ['quality', 'profiles'] },
-  { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB'] },
+  { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
   { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey'] },
@@ -120,6 +122,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         profiles: form.profiles.map((p) => ({ ...p, name: p.name.trim() })),
         seedRatio: form.seedRatio,
         minFreeGB: form.minFreeGB,
+        downloadFolder: form.downloadFolder,
         notifyURL: form.notifyURL.trim(),
         jellyfinUrl: form.jellyfinUrl.trim(),
         jellyfinApiKey: form.jellyfinApiKey.trim(),
@@ -354,6 +357,24 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               >
                 <NumberInput value={form.minFreeGB} step={5} onChange={(minFreeGB) => update({ minFreeGB })} />
               </Field>
+              <Field
+                label="Download folder limit (GB)"
+                help="For downloads on their own disk, such as an SSD with the library on an HDD: finished downloads are copied to the library, seed from the download folder, and their copy there is deleted when they stop seeding. Room for new downloads is made by stopping seeding early, the most uploaded first. 0 is no limit."
+              >
+                <NumberInput
+                  value={form.downloadFolder.maxGB}
+                  step={50}
+                  onChange={(maxGB) => update({ downloadFolder: { ...form.downloadFolder, maxGB } })}
+                />
+              </Field>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={form.downloadFolder.wait}
+                  onChange={(e) => update({ downloadFolder: { ...form.downloadFolder, wait: e.target.checked } })}
+                />
+                When it is full, let new downloads wait instead of stopping seeding early (for private trackers with ratio rules)
+              </label>
             </Section>
             </>
           )}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, type FolderUsage } from '../api'
-import { Notice, Spinner } from '../components'
+import { Notice, ProgressBar, Spinner } from '../components'
 import { DiskWarning } from '../disk'
 import { bytes, plural } from '../format'
 import { useAction, useData } from '../hooks'
@@ -34,9 +34,20 @@ export default function StoragePage() {
             ) : (
               <>Free space is not checked before downloading. </>
             )}
-            <a href={href('/settings')}>Change this in Settings</a>. Measured at{' '}
+            {r.disk.downloadLimit ? (
+              <>The download folder may hold {bytes(r.disk.downloadLimit)}. </>
+            ) : null}
+            <a href={href('/settings/downloads')}>Change this in Settings</a>. Measured at{' '}
             {new Date(r.measuredAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.
           </p>
+          {r.disk.downloadLimit ? (
+            <div className="download-limit">
+              <div className="small">
+                Download folder: <strong>{bytes(r.disk.downloadUsed ?? 0)}</strong> of {bytes(r.disk.downloadLimit)}
+              </div>
+              <ProgressBar percent={Math.min(((r.disk.downloadUsed ?? 0) / r.disk.downloadLimit) * 100, 100)} />
+            </div>
+          ) : null}
           <div className="folders">
             {r.folders.map((f) => (
               <Folder key={f.label} folder={f} />

@@ -128,3 +128,18 @@ func Measure(ctx context.Context, dir string) (Folder, error) {
 	})
 	return f, err
 }
+
+// SameDisk reports whether two paths are on the same filesystem, where
+// files can be hardlinked rather than copied. When it can't tell, as on
+// systems without device numbers, it says yes: callers keep files then.
+func SameDisk(a, b string) bool {
+	_, _, devA, errA := stat(existing(a))
+	_, _, devB, errB := stat(existing(b))
+	return errA != nil || errB != nil || devA == devB
+}
+
+// Allocated is the space a file takes on disk.
+func Allocated(fi os.FileInfo) uint64 {
+	size, _ := allocated(fi)
+	return size
+}

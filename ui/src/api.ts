@@ -54,6 +54,9 @@ export interface DiskStatus {
   minFree: number
   /** New downloads are held back for lack of space. */
   low: boolean
+  /** With a limit on the download folder: the limit, and what it holds, in bytes. */
+  downloadLimit?: number
+  downloadUsed?: number
   error?: string
 }
 
@@ -301,6 +304,10 @@ export interface MediaDetail extends MediaSummary {
   seasons: { number: number; episodes: Item[] }[]
   /** The latest search for its missing subtitles, while running and a while after. */
   subtitleJob: SubtitleJob | null
+  /** Files in the library not in the resolution its profile prefers most, by season (0 for a movie). */
+  upgradable: Record<number, number>
+  /** The resolution its profile prefers most. */
+  bestResolution: string
 }
 
 /** A search for missing subtitles of a movie, a show, a season or one episode. */
@@ -399,6 +406,7 @@ export interface Settings {
   seedRatio: number
   /** 0 turns the free space check off. */
   minFreeGB: number
+  downloadFolder: DownloadFolder
   notifyURL: string
   /** Jellyfin server whose users may request through the Seerr API; empty: off. */
   jellyfinUrl: string
@@ -430,6 +438,7 @@ export interface SettingsUpdate {
   quality: Quality
   seedRatio: number
   minFreeGB: number
+  downloadFolder: DownloadFolder
   notifyURL: string
   jellyfinUrl: string
   jellyfinApiKey: string
@@ -493,6 +502,9 @@ export const api = {
     request<{ id: number }>('POST', 'api/media', { kind, tmdbId, wantAll, profile }),
   profiles: () => request<Profile[]>('GET', 'api/profiles'),
   setProfile: (mediaId: number, profile: string) => request<void>('PUT', `api/media/${mediaId}/profile`, { profile }),
+  /** Wants files in the library again in the profile's best resolution; they stay until replaced. */
+  upgradeMedia: (mediaId: number, season?: number) =>
+    request<{ items: number }>('POST', `api/media/${mediaId}/upgrade?${q({ season })}`),
   /** Removes from the library; with deleteFiles its files are deleted too. */
   removeMedia: (id: number, deleteFiles: boolean) =>
     request<void>('DELETE', `api/media/${id}${deleteFiles ? '?files=1' : ''}`),
@@ -546,4 +558,12 @@ export interface JellyfinCheck {
   /** Jellyfin's folder for unified's movies, or shows; empty when it can't tell. */
   movies: string
   tv: string
+}
+
+/** A limit on the download folder, as when it is on an SSD and the library on an HDD. */
+export interface DownloadFolder {
+  /** GB; 0 is no limit. */
+  maxGB: number
+  /** When full, new downloads wait rather than seeding stopping early. */
+  wait: boolean
 }

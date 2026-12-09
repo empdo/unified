@@ -73,6 +73,8 @@ type activeDownload struct {
 	downBefore, upBefore int64
 	// A seed added back after a restart, whose files are yet to be checked.
 	resumed bool
+	// Finished, its files being placed into the library.
+	importing bool
 }
 
 // transferred is the torrent data the download has downloaded and uploaded,
@@ -169,6 +171,11 @@ type runner struct {
 	fails   chan int64
 	grabs   chan grabRequest
 	removes chan removeRequest
+	imports chan importDone
+	// The download folder's size when last measured, for its limit; only
+	// the loop goroutine uses these.
+	folderUsed   uint64
+	folderUsedAt time.Time
 
 	mu        sync.Mutex
 	snapshot  []Progress
@@ -247,8 +254,11 @@ type DiskStatus struct {
 	// The space kept free; 0 when not checked.
 	MinFree uint64 `json:"minFree"`
 	// Low is set while new downloads are held back for lack of space.
-	Low   bool   `json:"low"`
-	Error string `json:"error,omitempty"`
+	Low bool `json:"low"`
+	// With a limit on the download folder: the limit, and what it holds.
+	DownloadLimit uint64 `json:"downloadLimit,omitempty"`
+	DownloadUsed  uint64 `json:"downloadUsed,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 func newRunner(ctx context.Context, cfg func() *config.Config, st *store.Store) (*runner, error) {
@@ -267,6 +277,7 @@ func newRunner(ctx context.Context, cfg func() *config.Config, st *store.Store) 
 		fails:     make(chan int64, 16),
 		grabs:     make(chan grabRequest),
 		removes:   make(chan removeRequest),
+		imports:   make(chan importDone),
 	}
 	if vpn, _ := eng.VPN(); vpn != "" {
 		r.vpn = vpn
@@ -665,6 +676,9 @@ func (r *runner) checkDisk() bool {
 		}),
 		MinFree: r.minFree(),
 	}
+	if limit := r.downloadLimit(); limit > 0 {
+		d.DownloadLimit, d.DownloadUsed = limit, r.downloadFolderUsed()
+	}
 	avail, err := r.available()
 	if err != nil {
 		d.Error = err.Error()
@@ -807,6 +821,18 @@ func (r *runner) loop(keepRunning bool) error {
 		case req := <-r.removes:
 			req.reply <- r.remove(req)
 			continue
+		case d := <-r.imports:
+			// One removed meanwhile is left as the removal left it.
+			if r.active[d.a.dl.ID] != d.a {
+				r.logf("[%d] imported after being removed; leaving it", d.a.dl.ID)
+				continue
+			}
+			delete(r.active, d.a.dl.ID)
+			if err := r.finishImport(d); err != nil {
+				return err
+			}
+			pending = true
+			continue
 		case <-tick.C:
 		}
 		if !up {
@@ -900,7 +926,9 @@ func (r *runner) stopSeeding() {
 			_, up := a.transferred()
 			r.record(store.EventSeeded, a.mediaID, r.mediaTitle(a.mediaID, a.dl.Name),
 				fmt.Sprintf("%s: uploaded %s, ratio %.2f", a.dl.Name, engine.Size(up), ratio))
+			files := r.torrentFiles(a)
 			r.stopSeed(a)
+			r.dropCopy(a.dl, files)
 		}
 	}
 }
@@ -991,6 +1019,9 @@ func (r *runner) publish() {
 		p := Progress{
 			ID: a.dl.ID, MediaID: a.mediaID, Name: a.dl.Name,
 			Status: engine.Status(a.t), Peers: a.t.Stats().ActivePeers,
+		}
+		if a.importing {
+			p.Status = "importing"
 		}
 		p.UTP, p.TCP, _ = engine.Conns(a.t)
 		p.Seeders, p.Known, p.Best = engine.Swarm(a.t)
@@ -1202,7 +1233,9 @@ func (r *runner) grabWanted() error {
 			return err
 		}
 		if !m.IsShow() {
-			if !r.grab(m, items, sceneWant(m, nil, 0, 0)) {
+			w := sceneWant(m, nil, 0, 0)
+			w.Have = haveResolution(r.st, items)
+			if !r.grab(m, items, w) {
 				r.exhausted[items[0].ID] = true
 			}
 			continue
@@ -1212,6 +1245,7 @@ func (r *runner) grabWanted() error {
 			return err
 		}
 		pack := sceneWant(m, all, k.season, 0)
+		pack.Have = haveResolution(r.st, items)
 		if len(items) > 1 && len(items) == pack.Count {
 			if r.grab(m, items, pack) {
 				continue
@@ -1227,7 +1261,9 @@ func (r *runner) grabWanted() error {
 				continue
 			}
 			season, episode := it.Scene()
-			if !r.grab(m, []store.Item{it}, sceneWant(m, all, season, episode)) {
+			w := sceneWant(m, all, season, episode)
+			w.Have = haveResolution(r.st, []store.Item{it})
+			if !r.grab(m, []store.Item{it}, w) {
 				r.exhausted[it.ID] = true
 			}
 		}
@@ -1269,13 +1305,14 @@ func (r *runner) grab(m store.Media, items []store.Item, w release.Want) (ok boo
 	for i, it := range items {
 		ids[i] = it.ID
 	}
-	attempts, tooBig := 0, 0
+	attempts, tooBig, full := 0, 0, false
 	for _, c := range cands {
 		if c.Reject != "" || attempts == maxAttempts {
 			break
 		}
-		if !r.fits(c.Size) {
+		if ok, why := r.fits(c.Size); !ok {
 			tooBig++
+			full = full || why == "folder"
 			continue
 		}
 		attempts++
@@ -1289,7 +1326,10 @@ func (r *runner) grab(m store.Media, items []store.Item, w release.Want) (ok boo
 			fmt.Sprintf("%s (%s, %d seeders, from %s)", c.Title, engine.Size(c.Size), c.Seeders, c.Indexer))
 		return true
 	}
-	if tooBig > 0 {
+	if tooBig > 0 && full {
+		note = "The download folder is full"
+		r.logf("  %d acceptable releases don't fit in the download folder's %s", tooBig, engine.Size(int64(r.downloadLimit())))
+	} else if tooBig > 0 {
 		note = "Releases found would leave too little free space"
 		r.logf("  %d acceptable releases would leave less than %s free", tooBig, engine.Size(int64(r.minFree())))
 	} else {
@@ -1330,20 +1370,32 @@ func (r *runner) start(ids []int64, title, link string, size int64) (store.Downl
 }
 
 // fits reports whether a download of size bytes leaves the space to keep
-// free. Unknown sizes and space are given the benefit of the doubt.
-func (r *runner) fits(size int64) bool {
-	minFree := r.minFree()
-	if minFree == 0 || size <= 0 {
-		return true
+// free, and fits within the download folder's limit, making room there
+// when it can; if not, it says why. Unknown sizes and space are given the
+// benefit of the doubt.
+func (r *runner) fits(size int64) (bool, string) {
+	if size <= 0 {
+		return true, ""
 	}
-	avail, err := r.available()
-	return err != nil || avail >= minFree && avail-minFree >= uint64(size)
+	if minFree := r.minFree(); minFree > 0 {
+		avail, err := r.available()
+		if err == nil && (avail < minFree || avail-minFree < uint64(size)) {
+			return false, "free"
+		}
+	}
+	if !r.fitsDownloadFolder(uint64(size)) {
+		return false, "folder"
+	}
+	return true, ""
 }
 
 // step advances one download and reports whether it left the active set.
 func (r *runner) step(a *activeDownload) (finished bool, err error) {
 	if r.printProgress {
 		fmt.Printf("[%d] %-50s %s\n", a.dl.ID, clip(a.dl.Name, 50), engine.Status(a.t))
+	}
+	if a.importing {
+		return false, nil
 	}
 	if !engine.HasInfo(a.t) {
 		if time.Since(a.added) > metadataTimeout {
@@ -1362,7 +1414,7 @@ func (r *runner) step(a *activeDownload) (finished bool, err error) {
 		a.seedSeen = time.Now()
 	}
 	if a.t.Complete().Bool() {
-		return true, r.finish(a)
+		return r.startImport(a)
 	}
 	if at, why := giveUpAt(a.progress, a.seedSeen, a.lastDone); time.Now().After(at) {
 		return true, r.fail(a, why)
@@ -1394,23 +1446,52 @@ func (r *runner) fail(a *activeDownload, why string) error {
 
 // finish imports a completed download. The torrent stays in the client so it
 // keeps seeding until it reaches the seed ratio, or unified stops.
-func (r *runner) finish(a *activeDownload) error {
+// startImport starts placing a finished download's files into the library,
+// in the background, as copying to another disk can take minutes. The
+// download keeps its slot, shown as importing, until finishImport. It
+// reports whether the download is done already, having nothing to import.
+func (r *runner) startImport(a *activeDownload) (bool, error) {
 	items, err := r.st.DownloadItems(a.dl.ID)
 	if err != nil {
-		return err
+		return true, err
 	}
 	if len(items) == 0 {
-		return r.done(a)
+		return true, r.done(a)
 	}
 	m, err := r.st.Media(items[0].MediaID)
 	if err != nil {
-		return err
+		return true, err
 	}
 	var files []importer.File
 	for _, f := range a.t.Files() {
 		files = append(files, importer.File{Path: f.Path(), Size: f.Length()})
 	}
-	results, err := importer.Import(r.cfg(), m, items, a.t.Name(), files)
+	cfg, name := r.cfg(), a.t.Name()
+	a.importing = true
+	go func() {
+		results, err := importer.Import(cfg, m, items, name, files)
+		select {
+		case r.imports <- importDone{a, m, items, results, err}:
+		case <-r.ctx.Done():
+		}
+	}()
+	return false, nil
+}
+
+// importDone is a finished import, for the loop to record.
+type importDone struct {
+	a       *activeDownload
+	m       store.Media
+	items   []store.Item
+	results []importer.Result
+	err     error
+}
+
+// finishImport records an import: the items in the library, the files they
+// replaced gone, and the download seeding, or failed when none of its files
+// was wanted.
+func (r *runner) finishImport(d importDone) error {
+	a, m, items, results, err := d.a, d.m, d.items, d.results, d.err
 	var imported []store.Item
 	var dests []string
 	for _, res := range results {
@@ -1418,6 +1499,17 @@ func (r *runner) finish(a *activeDownload) error {
 			return err
 		}
 		dests = append(dests, res.Dest)
+		// An upgrade under another name, as .mkv for .mp4: the old file goes.
+		for _, it := range items {
+			if it.ID == res.ItemID && it.Path != "" && it.Path != res.Dest {
+				if err := importer.RemoveReplaced(r.cfg(), it.Path); err != nil {
+					r.logf("[%d] could not delete the replaced %s: %v", a.dl.ID, it.Path, err)
+				} else {
+					r.logf("[%d] replaced %s", a.dl.ID, it.Path)
+					dests = append(dests, it.Path)
+				}
+			}
+		}
 		r.logf("[%d] imported %s", a.dl.ID, res.Dest)
 		for _, it := range items {
 			if it.ID == res.ItemID {

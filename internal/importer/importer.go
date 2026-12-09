@@ -313,6 +313,20 @@ func link(src, dst string) error {
 	return os.Rename(tmp, dst)
 }
 
+// RemoveReplaced deletes a library file another has replaced, with its
+// subtitles. Its copy in the download folder, which may still seed, stays.
+func RemoveReplaced(cfg *config.Config, path string) error {
+	if within(path, []string{cfg.MoviesDir, cfg.TVDir}) == "" {
+		return fmt.Errorf("%s is not in the library folders", path)
+	}
+	for _, p := range append(sidecars(path), path) {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // Delete removes library files, with their subtitles, and the download
 // directory copies they were linked from, so the space is freed, along with
 // downloads (files of torrents still in the client) given separately.

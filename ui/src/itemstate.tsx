@@ -11,6 +11,7 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: 
  * Pass the download to show its progress.
  */
 export function ItemStatus({ item, download: p }: { item: Item; download?: Progress }) {
+  if (item.state === 'wanted' && item.path) return <UpgradeStatus item={item} />
   if (item.state === 'wanted') return <WantedStatus item={item} />
   if (item.state !== 'downloading' || !p) return <StateBadge state={item.state} />
   if (p.position) {
@@ -39,6 +40,18 @@ export function ItemStatus({ item, download: p }: { item: Item; download?: Progr
     <Status title={p.name} badge={<StateBadge state="downloading" label={`Downloading ${Math.floor(p.percent)}%`} />}>
       <ProgressBar percent={p.percent} />
       {detail}
+    </Status>
+  )
+}
+
+/** In the library, while a release in better quality is looked for. */
+function UpgradeStatus({ item }: { item: Item }) {
+  const s = item.search
+  const how =
+    s?.state === 'searching' ? 'searching…' : s?.state === 'notFound' ? `${s.note ?? 'nothing better yet'} · ${time(s.at)}` : 'waiting to search'
+  return (
+    <Status title={s?.note} badge={<StateBadge state="imported" />}>
+      Better quality wanted: {how}
     </Status>
   )
 }

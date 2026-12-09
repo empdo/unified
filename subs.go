@@ -165,7 +165,7 @@ func fileGone(m store.Media, it store.Item) string {
 // Missing lists the wanted languages a movie or episode has no subtitle in.
 // A file that is gone needs none.
 func (s *subtitler) Missing(it store.Item) []string {
-	if it.State != store.Imported || it.Path == "" {
+	if it.Path == "" {
 		return nil
 	}
 	if _, err := os.Stat(it.Path); err != nil {

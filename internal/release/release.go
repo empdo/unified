@@ -90,6 +90,10 @@ type Want struct {
 	Season  int
 	Episode int
 	Count   int
+	// The resolution of the file it has already, when one in better quality
+	// is wanted: only releases of a more preferred resolution are taken.
+	// "" when it has none, or its resolution is unknown.
+	Have string
 }
 
 // Query is the text sent to the indexers.
@@ -198,6 +202,17 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 			return "unknown resolution", 0
 		}
 		return "resolution " + in.Resolution + " not accepted", 0
+	}
+	if w.Have != "" {
+		have := -1
+		for i, res := range q.Resolutions {
+			if strings.EqualFold(res, w.Have) {
+				have = len(q.Resolutions) - i
+			}
+		}
+		if rank <= have {
+			return "not better than the " + w.Have + " file you have", 0
+		}
 	}
 
 	limit := q.MaxMovieGB

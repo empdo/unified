@@ -122,6 +122,13 @@ or change it on its page; a change applies to what it downloads from then on.
 Profiles are edited under Settings → Quality, or as `[[profile]]` blocks in the
 config. Preferred codecs and the minimum seeders apply to every profile.
 
+Files already in the library can move to a profile's quality too: next to
+the profile, and per season, "Replace … with 2160p" wants them again. Only a
+release in a more preferred resolution than the file's is taken (the file's
+resolution comes from the release it was, else from an MKV's video track),
+and the file stays until the better one is imported. "Keep this file" stops
+looking.
+
 Through the Seerr API, `profileId` in a request picks a profile (numbered from
 1, as `/api/v1/service/radarr/0` lists them) and `is4k` the first one
 preferring 2160p.
@@ -177,6 +184,29 @@ the address Vite prints; API calls are forwarded to the running server.
 `unified run` exits when all downloads are imported; `unified run --seed` keeps
 seeding until Ctrl-C, picking up what was seeding before. Interrupted
 downloads resume on the next run.
+
+## Memory
+
+`/api/debug/memory` (behind the login) tells where unified's memory goes:
+the Go heap, the process's own memory, and its container's file cache, which
+`docker stats` partly counts though the kernel frees it when memory runs
+short, with the torrents and peer connections running.
+
+## Downloads on an SSD, the library on an HDD
+
+Put `download_dir` on the SSD and the movie and TV folders on the HDD.
+Finished downloads are then copied to the library, in the background (shown
+as importing), and seed from the SSD; once one stops seeding its copy there is
+deleted, as the library has the file. With one disk for both, files are
+hardlinked instead and nothing is deleted.
+
+`max_download_gb` (Settings → Downloads) limits what the download folder
+holds. When a new download would not fit, unified makes room: first the
+copies of downloads that no longer seed, then by stopping seeding early, the
+most uploaded first. It stops nothing when that would not make enough room.
+With `wait_when_downloads_full`, as private trackers' ratio rules may call
+for, new downloads wait for room instead. The Storage page shows the
+folder's use against its limit.
 
 ## Sharing the network
 
@@ -253,6 +283,7 @@ The image builds for amd64 and arm64:
     scan.go                taking files already in the library folders into the library
     lists.go               following Trakt and TMDB lists
     queue.go               download and seeding slots, speed limits, connections
+    storage.go             the download folder's limit, and its copies
     indexers.go            backing off indexers that fail
     api.go, api_library.go JSON API for the web UI, and serving the built app
     seerr.go               Seerr-compatible API for requests from apps

@@ -41,6 +41,7 @@ export function ProgressBar({ percent }: { percent: number }) {
 
 /** One line describing a download's progress. */
 export function progressText(p: Progress): string {
+  if (p.status === 'importing') return `Downloaded · copying ${bytes(p.total)} into the library…`
   if (!p.hasInfo) return `Fetching metadata · ${p.peers} peers`
   return [`${p.percent.toFixed(1)}%`, `${bytes(p.done)} of ${bytes(p.total)}`, rate(p.rate), peersText(p)]
     .filter(Boolean)
@@ -58,6 +59,7 @@ export function peersText(p: Progress): string {
  * connected to: whether it is the swarm, or peers that won't send.
  */
 export function stuckReason(p: Progress): string | undefined {
+  if (p.status === 'importing') return undefined
   if (!p.hasInfo || p.done > 0) return undefined
   const minutes = p.started ? (Date.now() - Date.parse(p.started)) / 60000 : 0
   if (minutes < 1) return undefined

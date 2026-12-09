@@ -61,7 +61,7 @@ func TestEmbedded(t *testing.T) {
 		el(0x114D9B74, make([]byte, 100)), // seek head
 		el(0x1549A966, make([]byte, 100)), // segment info
 		el(idTracks,
-			track(1),
+			track(1, el(idVideo, el(idPixelWidth, []byte{0x07, 0x80}), el(idPixelHeight, []byte{0x03, 0x20}))), // 1920×800
 			track(trackSubtitle, el(idLanguage, []byte("swe"))),
 			track(trackSubtitle), // no language: English
 			track(trackSubtitle, el(idLanguage, []byte("und")), el(idLanguageIET, []byte("da-DK")), el(idHI, []byte{1})),
@@ -79,6 +79,15 @@ func TestEmbedded(t *testing.T) {
 	want := []Track{{Language: "sv"}, {Language: "en"}, {Language: "da", HI: true}, {Language: "no", Forced: true}}
 	if !slices.Equal(got, want) {
 		t.Errorf("Embedded = %+v, want %+v", got, want)
+	}
+	info, _ := Probe(path)
+	if info.Width != 1920 || info.Height != 800 || Resolution(info.Width) != "1080p" {
+		t.Errorf("video %dx%d", info.Width, info.Height)
+	}
+	for w, want := range map[int]string{3840: "2160p", 1920: "1080p", 1280: "720p", 1024: "576p", 720: "480p", 0: ""} {
+		if got := Resolution(w); got != want {
+			t.Errorf("Resolution(%d) = %q, want %q", w, got, want)
+		}
 	}
 	if tracks, err := Embedded(filepath.Join(t.TempDir(), "x.mp4")); tracks != nil || err != nil {
 		t.Errorf("mp4: %v %v", tracks, err)

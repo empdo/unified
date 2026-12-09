@@ -195,3 +195,32 @@ func TestSubtitleName(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveReplaced(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	old := filepath.Join(cfg.MoviesDir, "Film (2020)", "Film (2020).mp4")
+	seed := filepath.Join(cfg.DownloadDir, "Film.2020.720p", "film.mp4")
+	for _, p := range []string{old, seed} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+	}
+	os.WriteFile(seed, []byte("video"), 0o644)
+	os.Link(seed, old)
+	os.WriteFile(filepath.Join(filepath.Dir(old), "Film (2020).sv.srt"), nil, 0o644)
+	os.WriteFile(filepath.Join(filepath.Dir(old), "Film (2020).mkv"), nil, 0o644) // the new one
+
+	if err := RemoveReplaced(cfg, old); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]bool{
+		old: false, filepath.Join(filepath.Dir(old), "Film (2020).sv.srt"): false,
+		filepath.Join(filepath.Dir(old), "Film (2020).mkv"): true, seed: true,
+	} {
+		if _, err := os.Stat(p); (err == nil) != want {
+			t.Errorf("%s exists: %v, want %v", p, err == nil, want)
+		}
+	}
+	if err := RemoveReplaced(cfg, seed); err == nil {
+		t.Error("removed a file outside the library")
+	}
+}

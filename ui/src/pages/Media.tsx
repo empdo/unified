@@ -9,6 +9,7 @@ import { ShowSeasons } from '../seasons'
 import { useActiveByMedia } from '../status'
 import { MediaHistory } from './History'
 import { SubtitleChips, SubtitleProgress, useSubtitleJob } from '../subtitles'
+import { UpgradeButton } from '../upgrade'
 
 export default function MediaPage({ id }: { id: number }) {
   const media = useData(() => api.media(id), [id], 5000)
@@ -188,7 +189,7 @@ function ProfileSelect({ media: m, reload }: { media: MediaDetail; reload: () =>
           ))}
         </select>
       </label>
-      <span className="small muted">Applies to what it downloads from now on.</span>
+      <UpgradeButton media={m} reload={reload} />
       {action.error && <span className="error-text">{action.error}</span>}
     </div>
   )
@@ -214,7 +215,7 @@ function MovieWantButton({ media, item }: { media: { reload: () => void }; item:
       disabled={action.busy}
       onClick={() => action.run(() => api.wantItem(item.id, want)).then(media.reload)}
     >
-      <Busy on={action.busy}>{want ? 'Download' : 'Stop wanting'}</Busy>
+      <Busy on={action.busy}>{want ? 'Download' : item.path ? 'Keep this file' : 'Stop wanting'}</Busy>
     </button>
   )
 }
