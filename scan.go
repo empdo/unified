@@ -292,7 +292,7 @@ func importOne(cfg *config.Config, st *store.Store, c scanChoice, wantMissing bo
 	if err != nil {
 		return res, err
 	}
-	for it, f := range matchFiles(m, items, files) {
+	for it, f := range matchFiles(m, items, files, cfg.EpisodeNumbering) {
 		if it.State == store.Downloading || it.Path == f.Path {
 			continue
 		}
@@ -324,7 +324,7 @@ func importOne(cfg *config.Config, st *store.Store, c scanChoice, wantMissing bo
 // largest file, episodes by season and episode. Files are numbered as TMDB
 // numbers episodes, as media servers name them, or failing that as releases
 // do.
-func matchFiles(m store.Media, items []store.Item, files []scanFile) map[store.Item]scanFile {
+func matchFiles(m store.Media, items []store.Item, files []scanFile, numbering string) map[store.Item]scanFile {
 	out := map[store.Item]scanFile{}
 	if !m.IsShow() {
 		if len(items) == 0 {
@@ -339,10 +339,14 @@ func matchFiles(m store.Media, items []store.Item, files []scanFile) map[store.I
 		out[items[0]] = largest
 		return out
 	}
-	byTMDB, byScene := map[[2]int]store.Item{}, map[[2]int]store.Item{}
+	// Files may be numbered as TMDB, TVDB (as Jellyfin with its plugin)
+	// or releases number episodes.
+	byTMDB, byTVDB, byScene := map[[2]int]store.Item{}, map[[2]int]store.Item{}, map[[2]int]store.Item{}
 	for _, it := range items {
 		byTMDB[[2]int{it.Season, it.Episode}] = it
-		s, e := it.Scene()
+		s, e := it.TVDB()
+		byTVDB[[2]int{s, e}] = it
+		s, e = it.Scene()
 		byScene[[2]int{s, e}] = it
 	}
 	for _, f := range files {
@@ -350,7 +354,15 @@ func matchFiles(m store.Media, items []store.Item, files []scanFile) map[store.I
 			continue
 		}
 		k := [2]int{f.Season, f.Episode}
-		it, ok := byTMDB[k]
+		// The numbering files are named by comes first.
+		first, second := byTMDB, byTVDB
+		if numbering == "tvdb" {
+			first, second = byTVDB, byTMDB
+		}
+		it, ok := first[k]
+		if !ok {
+			it, ok = second[k]
+		}
 		if !ok {
 			it, ok = byScene[k]
 		}

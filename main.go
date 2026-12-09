@@ -268,35 +268,37 @@ func refreshScene(cfg *config.Config, st *store.Store, m store.Media) error {
 	if err != nil {
 		return err
 	}
-	return st.SetScene(m.ID, names, sceneNumbers(items, maps))
+	scene, tvdbNumbers := sceneNumbers(items, maps)
+	return st.SetScene(m.ID, names, scene, tvdbNumbers)
 }
 
-// sceneNumbers maps a show's TMDB episodes, by season and episode, to the
-// numbering releases use, leaving out those that are numbered the same.
-// TheXEM is keyed by TVDB numbering. When TMDB numbers the show the same way
-// that is used directly; otherwise (TMDB often keeps episodes in one season
-// that TVDB splits) episodes are paired up by their order in the show.
-func sceneNumbers(items []store.Item, maps []xem.Mapping) map[[2]int][2]int {
+// sceneNumbers matches a show's TMDB episodes to TheXEM's mapping, and
+// returns for those numbered otherwise the numbering releases use (scene)
+// and TheTVDB's, keyed by TMDB season and episode. The mapping's episodes
+// are matched by TVDB numbering when TMDB has the same, else by their order
+// in the whole show (absolute numbering), as TMDB often keeps anime in one
+// long season that TVDB splits.
+func sceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]int][2]int) {
 	tmdbHas := map[[2]int]bool{}
 	for _, it := range items {
 		tmdbHas[[2]int{it.Season, it.Episode}] = true
 	}
-	byTVDB := map[[2]int]xem.Episode{}
-	byAbsolute := map[int]xem.Episode{}
+	byTVDB := map[[2]int]xem.Mapping{}
+	byAbsolute := map[int]xem.Mapping{}
 	sameNumbering := true
 	for _, mp := range maps {
 		k := [2]int{mp.TVDB.Season, mp.TVDB.Episode}
 		if k[0] == 0 {
 			continue // specials
 		}
-		byTVDB[k] = mp.Scene
+		byTVDB[k] = mp
 		if mp.TVDB.Absolute > 0 {
-			byAbsolute[mp.TVDB.Absolute] = mp.Scene
+			byAbsolute[mp.TVDB.Absolute] = mp
 		}
 		sameNumbering = sameNumbering && tmdbHas[k]
 	}
 
-	out := map[[2]int][2]int{}
+	scene, tvdb = map[[2]int][2]int{}, map[[2]int][2]int{}
 	absolute := 0
 	for _, it := range items { // ordered by season and episode
 		if it.Season == 0 {
@@ -304,15 +306,21 @@ func sceneNumbers(items []store.Item, maps []xem.Mapping) map[[2]int][2]int {
 		}
 		absolute++
 		k := [2]int{it.Season, it.Episode}
-		scene, ok := byTVDB[k]
+		mp, ok := byTVDB[k]
 		if !sameNumbering {
-			scene, ok = byAbsolute[absolute]
+			mp, ok = byAbsolute[absolute]
 		}
-		if ok && scene.Episode > 0 && (scene.Season != it.Season || scene.Episode != it.Episode) {
-			out[k] = [2]int{scene.Season, scene.Episode}
+		if !ok {
+			continue
+		}
+		if s := mp.Scene; s.Episode > 0 && (s.Season != it.Season || s.Episode != it.Episode) {
+			scene[k] = [2]int{s.Season, s.Episode}
+		}
+		if t := mp.TVDB; t.Episode > 0 && (t.Season != it.Season || t.Episode != it.Episode) {
+			tvdb[k] = [2]int{t.Season, t.Episode}
 		}
 	}
-	return out
+	return scene, tvdb
 }
 
 func cmdList(st *store.Store, args []string) error {
@@ -379,9 +387,11 @@ func wantFor(st *store.Store, m store.Media, season, episode int) (release.Want,
 	if err != nil {
 		return release.Want{}, err
 	}
+	// The season and episode are as the web UI shows them, in TheTVDB's
+	// numbering.
 	sceneSeason, sceneEpisode := season, episode
 	for _, it := range items {
-		if it.Season == season && (episode == 0 || it.Episode == episode) {
+		if s, e := it.TVDB(); s == season && (episode == 0 || e == episode) {
 			sceneSeason, sceneEpisode = it.Scene()
 			break
 		}

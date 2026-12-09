@@ -226,16 +226,47 @@ func TestRemoveReplaced(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
+	const mb = 1 << 20
 	for want, files := range map[string][]File{
-		"":                      {{Path: "Film.2020.1080p/Film.2020.1080p.mkv"}, {Path: "Film.2020.1080p/Sample/sample.mkv"}, {Path: "Film.2020.1080p/film.nfo"}},
-		"program or script":     {{Path: "Film.2020.1080p/Film.2020.1080p.mkv"}, {Path: "Film.2020.1080p/Codec Setup.exe"}},
-		"program or script (Fi": {{Path: "Film.2020.1080p.mp4.lnk"}},
-		"no video file":         {{Path: "Film.2020.1080p/film.rar"}, {Path: "Film.2020.1080p/film.r00"}, {Path: "readme.txt"}},
-		"only a sample":         {{Path: "Film/Film-sample.mkv"}},
+		"": {{Path: "Film.2020.1080p/Film.2020.1080p.mkv", Size: 4000 * mb}, {Path: "Film.2020.1080p/Sample/sample.mkv", Size: 30 * mb}, {Path: "Film.2020.1080p/film.nfo", Size: 1000}},
+		// Old RARBG releases: a tiny marker program beside the real film.
+		"dressed up":     {{Path: "Film.2020.1080p.mkv.exe", Size: 3 * mb}},
+		"program (Codec": {{Path: "Film/Film.2020.1080p.mkv", Size: 4000 * mb}, {Path: "Film/Codec Setup.exe", Size: 8 * mb}},
+		"no video file":  {{Path: "Film/film.rar", Size: 900 * mb}, {Path: "Film/film.r00", Size: 900 * mb}, {Path: "readme.txt", Size: 100}},
+		"only a sample":  {{Path: "Film/Film-sample.mkv", Size: 30 * mb}},
 	} {
 		got := Check(files)
 		if want == "" && got != "" || want != "" && !strings.Contains(got, want) {
 			t.Errorf("Check(%v) = %q, want %q", files, got, want)
 		}
+	}
+	rarbg := []File{{Path: "Film.2020.1080p.BluRay.x264-RARBG/Film.2020.1080p.BluRay.x264-RARBG.mp4", Size: 2000 * mb},
+		{Path: "Film.2020.1080p.BluRay.x264-RARBG/RARBG_DO_NOT_MIRROR.exe", Size: 99}, {Path: "Film.2020.1080p.BluRay.x264-RARBG/RARBG.txt", Size: 30}}
+	if got := Check(rarbg); got != "" {
+		t.Errorf("an old RARBG release: %q", got)
+	}
+	// A "film" of a few megabytes that wants a codec.
+	if got := Check([]File{{Path: "Film.2020.1080p/Film.2020.1080p.wmv", Size: 2 * mb}}); !strings.Contains(got, "no video") {
+		t.Errorf("a tiny video: %q", got)
+	}
+}
+
+func TestDestinationNumbering(t *testing.T) {
+	cfg := &config.Config{TVDir: "/tv"}
+	m := store.Media{Kind: "show", Title: "Frieren", Year: 2023}
+	it := store.Item{Season: 1, Episode: 29, TVDBSeason: 2, TVDBEpisode: 1, Title: "Journey"}
+	for numbering, want := range map[string]string{
+		"tmdb": "/tv/Frieren (2023)/Season 01/Frieren - S01E29 - Journey.mkv",
+		"tvdb": "/tv/Frieren (2023)/Season 02/Frieren - S02E01 - Journey.mkv",
+	} {
+		cfg.EpisodeNumbering = numbering
+		if got := destination(cfg, m, it, ".mkv"); got != want {
+			t.Errorf("%s: %s, want %s", numbering, got, want)
+		}
+	}
+	// Numbered alike: the same either way.
+	cfg.EpisodeNumbering = "tvdb"
+	if got := destination(cfg, m, store.Item{Season: 1, Episode: 3}, ".mkv"); got != "/tv/Frieren (2023)/Season 01/Frieren - S01E03.mkv" {
+		t.Errorf("alike: %s", got)
 	}
 }

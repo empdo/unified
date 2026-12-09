@@ -44,21 +44,39 @@ var dangerousExts = map[string]bool{
 	".jar": true, ".apk": true, ".dmg": true, ".app": true, ".hta": true, ".cpl": true, ".reg": true,
 }
 
-// Check tells why a torrent's files are not a film or episodes worth
-// downloading, or "" when they are: a program or script among them, as
-// fake releases have, or no video but samples, as with only archives.
+// Smallest real programs, and videos: a fake's "codec" installer is
+// bigger, its "film" smaller. Old RARBG releases carry a harmless marker
+// program of a few hundred bytes, which a real release may have.
+const (
+	bigProgram = 1 << 20
+	tinyVideo  = 20 << 20
+)
+
+// Check tells why a torrent's files are a fake rather than a film or
+// episodes, or "" when they look real: a program dressed up as a video
+// ("Film.mkv.exe"), a real program such as a "codec" installer, or no video
+// of any size but samples, as with only archives. Unified never runs what
+// it downloads; it is the fake it should not wait for.
 func Check(files []File) string {
 	videos, samples := 0, 0
 	for _, f := range files {
-		ext := strings.ToLower(filepath.Ext(f.Path))
+		base := strings.ToLower(filepath.Base(f.Path))
+		ext := filepath.Ext(base)
 		if dangerousExts[ext] {
-			return "it contains a program or script (" + filepath.Base(f.Path) + ")"
+			if videoExts[filepath.Ext(strings.TrimSuffix(base, ext))] {
+				return "a program dressed up as a video (" + filepath.Base(f.Path) + ")"
+			}
+			if f.Size >= bigProgram {
+				return "it contains a program (" + filepath.Base(f.Path) + ")"
+			}
+			continue
 		}
 		if videoExts[ext] {
-			if IsVideo(f.Path) {
-				videos++
-			} else {
+			switch {
+			case !IsVideo(f.Path):
 				samples++
+			case f.Size >= tinyVideo || f.Size == 0:
+				videos++
 			}
 		}
 	}
@@ -295,11 +313,15 @@ func destination(cfg *config.Config, m store.Media, it store.Item, ext string) s
 	if !m.IsShow() {
 		return filepath.Join(cfg.MoviesDir, name, name+ext)
 	}
-	file := fmt.Sprintf("%s - S%02dE%02d", clean(m.Title), it.Season, it.Episode)
+	season, episode := it.Season, it.Episode
+	if cfg.EpisodeNumbering == "tvdb" {
+		season, episode = it.TVDB()
+	}
+	file := fmt.Sprintf("%s - S%02dE%02d", clean(m.Title), season, episode)
 	if t := clean(it.Title); t != "" {
 		file += " - " + t
 	}
-	return filepath.Join(cfg.TVDir, name, fmt.Sprintf("Season %02d", it.Season), file+ext)
+	return filepath.Join(cfg.TVDir, name, fmt.Sprintf("Season %02d", season), file+ext)
 }
 
 // clean removes characters that are invalid or awkward in file names.

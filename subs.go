@@ -176,9 +176,12 @@ func (s *subtitler) Missing(it store.Item) []string {
 
 // query describes a movie or episode to the sites.
 func (s *subtitler) query(m store.Media, it store.Item, langs []string) subtitles.Query {
+	// Searched by IMDb's numbering, which splits anime into seasons as
+	// TVDB does where TMDB keeps one long season.
+	season, number := it.TVDB()
 	q := subtitles.Query{
 		Episode: m.IsShow(), Title: m.Title, Year: m.Year, TMDBID: m.TMDBID,
-		Season: it.Season, Number: it.Episode, Languages: langs,
+		Season: season, Number: number, Languages: langs,
 	}
 	key := fmt.Sprintf("%s:%d", m.Kind, m.TMDBID)
 	s.mu.Lock()

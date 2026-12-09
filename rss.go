@@ -16,7 +16,9 @@ import (
 )
 
 const (
-	rssInterval = 15 * time.Minute
+	// Feeds are short (some indexers give only their 20 newest releases),
+	// so they are read often: each is one request.
+	rssInterval = 5 * time.Minute
 	// How long after a download finished a PROPER of it still replaces it.
 	properWindow = 14 * 24 * time.Hour
 )
@@ -57,6 +59,7 @@ func (r *runner) checkRSS() {
 			r.logf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
 			continue
 		}
+		r.noteFeedGap(ix.Name, rels)
 		f.rels = append(f.rels, rels...)
 	}
 	for _, rel := range f.rels {
@@ -183,4 +186,26 @@ func (r *runner) replaceWithPropers(f feed) error {
 		}
 	}
 	return nil
+}
+
+// noteFeedGap remembers what an indexer's feed held, and says when none of
+// it is left in the next: more was published in between than the feed
+// holds, and some of it was not seen. The regular search finds what is
+// wanted of that later. Said at most once an hour per indexer.
+func (r *runner) noteFeedGap(indexer string, rels []torznab.Release) {
+	if r.feedSeen == nil {
+		r.feedSeen, r.feedGapSaid = map[string]map[string]bool{}, map[string]time.Time{}
+	}
+	prev, now := r.feedSeen[indexer], map[string]bool{}
+	overlap := false
+	for _, rel := range rels {
+		now[rel.Title] = true
+		overlap = overlap || prev[rel.Title]
+	}
+	if len(prev) > 0 && len(rels) > 0 && !overlap && time.Since(r.feedGapSaid[indexer]) > time.Hour {
+		r.feedGapSaid[indexer] = time.Now()
+		r.logf("rss: %s published more than its feed holds (%d) since the last look; the regular search finds what was missed",
+			indexer, len(rels))
+	}
+	r.feedSeen[indexer] = now
 }

@@ -9,9 +9,9 @@ and a hardlinking importer, with a terminal interface and a web UI.
     ./unified serve                      # http://127.0.0.1:8080
     ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; set password in the config
 
-`serve` keeps running: it downloads, imports and seeds. Every 15 minutes it
-reads each indexer's RSS feed, its newest releases, and grabs from it what
-is wanted; every 3 hours, and when something is added, it searches for
+`serve` keeps running: it downloads, imports and seeds. Every 5 minutes it
+reads each indexer's RSS feed, its newest releases (often only the last 20),
+and grabs from it what is wanted; every 3 hours, and when something is added, it searches for
 everything still missing (including newly aired episodes). Don't run
 `unified run` at the same time.
 
@@ -145,6 +145,19 @@ looking.
 Through the Seerr API, `profileId` in a request picks a profile (numbered from
 1, as `/api/v1/service/radarr/0` lists them) and `is4k` the first one
 preferring 2160p.
+
+### Seasons as TheTVDB has them
+
+TMDB keeps much anime in one long season that TheTVDB, and releases, split:
+Frieren is one season of 38 episodes on TMDB, two of 28 and 10 on TheTVDB.
+TheXEM, which unified already asks how releases number a show's episodes,
+also has TheTVDB's numbering, so no TheTVDB account is needed. Show pages
+group episodes into TheTVDB's seasons, with TMDB's number beside those that
+differ, and per season actions follow those seasons. How episode files are
+named is a setting (Settings → Jellyfin, `episode_numbering`): `tmdb`
+(Show - S01E29), as Jellyfin numbers episodes by default, or `tvdb`
+(Show - S02E01), for Jellyfin with its TheTVDB plugin. Shows TheXEM does not
+know are numbered alike on both.
 
 ### Movies and shows you already have
 

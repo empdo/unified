@@ -122,9 +122,9 @@ func TestMakeRoomInDownloadFolder(t *testing.T) {
 	}
 }
 
-// The import of a finished download runs beside the loop, and its result
-// comes back to it: the item in the library, the download seeding.
-func TestImportInBackground(t *testing.T) {
+// importing has seedRunner's movie downloaded, not yet imported, and its
+// import started in the background.
+func importing(t *testing.T) (*runner, *activeDownload, store.Item) {
 	cfg, st, dl, _ := seedRunner(t)
 	// Not finished yet: its item is still downloading.
 	items, _ := st.ItemsOfDownload(dl.ID)
@@ -144,10 +144,27 @@ func TestImportInBackground(t *testing.T) {
 	<-tor.GotInfo()
 	a := &activeDownload{dl: dl, mediaID: items[0].MediaID, t: tor, added: time.Now(), maxConns: -1}
 	r.active[dl.ID] = a
-
 	if done, err := r.startImport(a); done || err != nil || !a.importing {
 		t.Fatalf("start: done %v, err %v, importing %v", done, err, a.importing)
 	}
+	return r, a, items[0]
+}
+
+func (r *runner) awaitImport(t *testing.T) importDone {
+	t.Helper()
+	select {
+	case d := <-r.imports:
+		return d
+	case <-time.After(5 * time.Second):
+		t.Fatal("no import result")
+	}
+	return importDone{}
+}
+
+// The import of a finished download runs beside the loop, and its result
+// comes back to it: the item in the library, the download seeding.
+func TestImportInBackground(t *testing.T) {
+	r, a, item := importing(t)
 	// While it imports, the loop moves on and shows it as importing.
 	if done, _ := r.step(a); done {
 		t.Fatal("stepped past an import")
@@ -156,18 +173,45 @@ func TestImportInBackground(t *testing.T) {
 	if st := r.Snapshot(); len(st.Active) != 1 || st.Active[0].Status != "importing" {
 		t.Errorf("status %+v", st.Active)
 	}
-	var d importDone
-	select {
-	case d = <-r.imports:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no import result")
-	}
-	delete(r.active, dl.ID)
+	d := r.awaitImport(t)
+	delete(r.active, a.dl.ID)
 	if err := r.finishImport(d); err != nil {
 		t.Fatal(err)
 	}
-	it, _ := st.Item(items[0].ID)
-	if it.State != store.Imported || !exists(it.Path) || r.seeding[dl.ID] == nil {
-		t.Errorf("after import: %+v, seeding %v", it, r.seeding[dl.ID] != nil)
+	it, _ := r.st.Item(item.ID)
+	if it.State != store.Imported || !exists(it.Path) || r.seeding[a.dl.ID] == nil {
+		t.Errorf("after import: %+v, seeding %v", it, r.seeding[a.dl.ID] != nil)
+	}
+}
+
+// Cancelled while being copied: what was copied goes again, and the
+// download is not counted as failed.
+func TestImportCancelledMeanwhile(t *testing.T) {
+	r, a, item := importing(t)
+	d := r.awaitImport(t)
+	r.st.CancelItems([]int64{item.ID})
+	delete(r.active, a.dl.ID)
+	if err := r.finishImport(d); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := r.st.Item(item.ID)
+	if it.State != store.Ignored || exists(d.results[0].Dest) {
+		t.Errorf("after cancelling: %+v, copied file left: %v", it, exists(d.results[0].Dest))
+	}
+	if r.st.Blocked(a.dl.Name) {
+		t.Error("blocklisted, as though it had failed")
+	}
+}
+
+// Removed while being copied: the loop drops the result, and what was
+// copied goes.
+func TestImportRemovedMeanwhile(t *testing.T) {
+	r, a, item := importing(t)
+	d := r.awaitImport(t)
+	r.st.RemoveMedia(item.MediaID)
+	delete(r.active, a.dl.ID) // as remove does
+	r.stillAwaited(d)
+	if exists(d.results[0].Dest) {
+		t.Error("the copy of a removed movie is left in the library")
 	}
 }

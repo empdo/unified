@@ -176,6 +176,30 @@ func (r *runner) startImport(a *activeDownload) (bool, error) {
 	return false, nil
 }
 
+// stillAwaited keeps the results of an import whose items still await this
+// download: not removed, cancelled or given another download while it was
+// copied. The files placed for the others are deleted again, unless one is
+// an item's file now, as when an upgrade was called off under the same name.
+func (r *runner) stillAwaited(d importDone) []importer.Result {
+	var keep []importer.Result
+	for _, res := range d.results {
+		cur, err := r.st.Item(res.ItemID)
+		if err == nil && cur.State == store.Downloading && cur.Download.Valid && cur.Download.Int64 == d.a.dl.ID {
+			keep = append(keep, res)
+			continue
+		}
+		if err == nil && cur.Path == res.Dest {
+			continue
+		}
+		if err := importer.RemoveReplaced(r.cfg(), res.Dest); err != nil {
+			r.logf("[%d] could not delete %s, no longer wanted: %v", d.a.dl.ID, res.Dest, err)
+		} else {
+			r.logf("[%d] deleted %s again: it was cancelled or removed while being copied", d.a.dl.ID, res.Dest)
+		}
+	}
+	return keep
+}
+
 // importDone is a finished import, for the loop to record.
 type importDone struct {
 	a       *activeDownload
@@ -189,7 +213,12 @@ type importDone struct {
 // replaced gone, and the download seeding, or failed when none of its files
 // was wanted.
 func (r *runner) finishImport(d importDone) error {
-	a, m, items, results, err := d.a, d.m, d.items, d.results, d.err
+	a, m, items, results, err := d.a, d.m, d.items, r.stillAwaited(d), d.err
+	if len(d.results) > 0 && len(results) == 0 && err == nil {
+		// All it brought was cancelled meanwhile: it is not a failure.
+		r.logf("[%d] imported, but nothing of it is wanted any more", a.dl.ID)
+		return r.done(a)
+	}
 	var imported []store.Item
 	var dests []string
 	for _, res := range results {

@@ -402,3 +402,57 @@ func TestDownloadFolderSettings(t *testing.T) {
 		t.Errorf("negative limit: %d", w.Code)
 	}
 }
+
+// Frieren: one season of 38 episodes on TMDB, two of 28 and 10 on TVDB.
+func TestSeasonsAsTVDB(t *testing.T) {
+	s, h := newTestServer(t, "")
+	id, _ := s.st.AddMedia(store.Media{Kind: "show", TMDBID: 209867, Title: "Frieren", Year: 2023})
+	tvdb := map[[2]int][2]int{}
+	for e := 1; e <= 38; e++ {
+		s.st.UpsertItem(id, 1, e, "", "2023-09-29", false)
+		if e > 28 {
+			tvdb[[2]int{1, e}] = [2]int{2, e - 28}
+		}
+	}
+	s.st.SetScene(id, nil, nil, tvdb)
+
+	var media struct {
+		Seasons []struct {
+			Number   int
+			Episodes []struct {
+				Season, Episode int
+				TMDB            string
+			}
+		}
+	}
+	json.Unmarshal(do(h, "GET", "/api/media/"+itoa(id), "", "").Body.Bytes(), &media)
+	if len(media.Seasons) != 2 || len(media.Seasons[0].Episodes) != 28 || len(media.Seasons[1].Episodes) != 10 {
+		t.Fatalf("seasons %+v", media.Seasons)
+	}
+	if e := media.Seasons[1].Episodes[0]; e.Season != 2 || e.Episode != 1 || e.TMDB != "S01E29" {
+		t.Errorf("first of season 2: %+v", e)
+	}
+	if e := media.Seasons[0].Episodes[0]; e.TMDB != "" {
+		t.Errorf("an episode numbered alike shows a TMDB number: %+v", e)
+	}
+
+	// Wanting season 2 wants what the page shows as season 2.
+	if w := do(h, "POST", "/api/media/"+itoa(id)+"/seasons/2", `{"want":true}`, ""); w.Code != 204 {
+		t.Fatalf("want season: %d %s", w.Code, w.Body)
+	}
+	items, _ := s.st.Items(id)
+	for _, it := range items {
+		if (it.State == store.Wanted) != (it.Episode > 28) {
+			t.Errorf("TMDB episode %d: %s", it.Episode, it.State)
+		}
+	}
+
+	// The setting for file names.
+	body := `{"quality":{"resolutions":["1080p"]},"episodeNumbering":"tvdb"}`
+	if w := do(h, "PUT", "/api/settings", body, ""); w.Code != 204 || s.conf.Get().EpisodeNumbering != "tvdb" {
+		t.Errorf("save tvdb: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p"]},"episodeNumbering":"anidb"}`, ""); w.Code != 400 {
+		t.Errorf("unknown numbering: %d", w.Code)
+	}
+}

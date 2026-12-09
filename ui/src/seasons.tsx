@@ -171,7 +171,10 @@ function SeasonPanel(props: {
       <ul className="episodes">
         {season.episodes.map((e) => (
           <li key={e.id} className="episode">
-            <span className="ep-code">{episodeCode(e.season, e.episode)}</span>
+            <span className="ep-code" title={e.tmdb ? `${e.tmdb} on TMDB` : undefined}>
+              {episodeCode(e.season, e.episode)}
+              {e.tmdb && <span className="ep-tmdb">TMDB {e.tmdb}</span>}
+            </span>
             <span className="ep-title">{e.title || <span className="muted">Title not announced</span>}</span>
             <span className="ep-date">{airDate(e.airDate) || 'Date TBA'}</span>
             <span className="ep-state">

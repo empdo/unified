@@ -15,6 +15,7 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/store"
+	"unified/internal/torznab"
 )
 
 // magnet makes a magnet link with a made-up info hash.
@@ -202,5 +203,29 @@ func TestUpgradeUntil(t *testing.T) {
 	}
 	if it, _ = r.st.Item(items[0].ID); it.State != store.Imported || it.Upgrade {
 		t.Errorf("after settling: %+v", it)
+	}
+}
+
+func TestFeedGap(t *testing.T) {
+	r := loopRunner(t)
+	var said []string
+	feed := func(names ...string) []torznab.Release {
+		var out []torznab.Release
+		for _, n := range names {
+			out = append(out, torznab.Release{Title: n})
+		}
+		return out
+	}
+	r.noteFeedGap("ix", feed("a", "b"))
+	r.noteFeedGap("ix", feed("b", "c")) // overlaps: nothing missed
+	r.noteFeedGap("ix", feed("x", "y")) // none left: some missed
+	r.noteFeedGap("ix", feed("p", "q")) // again, but told within the hour
+	for _, l := range r.Snapshot().Log {
+		if strings.Contains(l, "published more than its feed holds") {
+			said = append(said, l)
+		}
+	}
+	if len(said) != 1 {
+		t.Errorf("told %d times: %v", len(said), said)
 	}
 }

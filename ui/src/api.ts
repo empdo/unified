@@ -233,8 +233,11 @@ export interface MediaSummary {
 
 export interface Item {
   id: number
+  /** In TheTVDB's numbering, which splits into seasons what TMDB keeps in one. */
   season: number
   episode: number
+  /** TMDB's numbering, "S01E29", when it differs. */
+  tmdb?: string
   title: string
   airDate: string
   state: ItemState
@@ -420,6 +423,8 @@ export interface Settings {
   jellyfinUrl: string
   /** Lets unified tell Jellyfin about new and deleted files; empty: it doesn't. */
   jellyfinApiKey: string
+  /** How episode files are numbered: as TMDB (Jellyfin's default) or TheTVDB. */
+  episodeNumbering: 'tmdb' | 'tvdb'
   subtitles: SubtitleSettings
   transfer: Transfer
   passwordSet: boolean
@@ -450,6 +455,7 @@ export interface SettingsUpdate {
   notifyURL: string
   jellyfinUrl: string
   jellyfinApiKey: string
+  episodeNumbering: 'tmdb' | 'tvdb'
   subtitles: SubtitleSettings
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */

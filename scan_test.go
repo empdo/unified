@@ -66,7 +66,7 @@ func TestScanFolders(t *testing.T) {
 	// The show's files go to its episodes; the extra matches nothing.
 	m := store.Media{Kind: "show", Title: "Severance", Year: 2022}
 	items := []store.Item{{ID: 1, Season: 1, Episode: 1}, {ID: 2, Season: 1, Episode: 2}, {ID: 3, Season: 1, Episode: 3}}
-	matched := matchFiles(m, items, files[show.Path])
+	matched := matchFiles(m, items, files[show.Path], "tmdb")
 	if len(matched) != 2 || filepath.Base(matched[items[1]].Path) != "Severance - S01E02.mkv" {
 		t.Errorf("matched %+v", matched)
 	}

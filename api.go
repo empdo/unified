@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -356,9 +357,13 @@ func (s *server) library(w http.ResponseWriter, r *http.Request) {
 }
 
 type itemView struct {
-	ID      int64  `json:"id"`
-	Season  int    `json:"season"`
-	Episode int    `json:"episode"`
+	ID int64 `json:"id"`
+	// In TheTVDB's numbering, which splits into seasons what TMDB keeps in
+	// one, as for much anime; TMDB's when they don't differ.
+	Season  int `json:"season"`
+	Episode int `json:"episode"`
+	// TMDB's numbering, "S01E29", when it differs.
+	TMDB    string `json:"tmdb,omitempty"`
 	Title   string `json:"title"`
 	AirDate string `json:"airDate"`
 	State   string `json:"state"`
@@ -414,7 +419,11 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	}
 	searches := s.run.Searches()
 	for _, it := range items {
-		iv := itemView{ID: it.ID, Season: it.Season, Episode: it.Episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
+		season, episode := it.TVDB()
+		iv := itemView{ID: it.ID, Season: season, Episode: episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
+		if season != it.Season || episode != it.Episode {
+			iv.TMDB = fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
+		}
 		if it.State == store.Downloading {
 			iv.DownloadID = it.Download.Int64
 		}
@@ -426,11 +435,17 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 			out.Movie = &iv
 			break
 		}
-		if n := len(out.Seasons); n == 0 || out.Seasons[n-1].Number != it.Season {
-			out.Seasons = append(out.Seasons, seasonView{Number: it.Season})
+		i := slices.IndexFunc(out.Seasons, func(sv seasonView) bool { return sv.Number == season })
+		if i < 0 {
+			i = len(out.Seasons)
+			out.Seasons = append(out.Seasons, seasonView{Number: season})
 		}
-		last := &out.Seasons[len(out.Seasons)-1]
-		last.Episodes = append(last.Episodes, iv)
+		out.Seasons[i].Episodes = append(out.Seasons[i].Episodes, iv)
+	}
+	// In order, should TVDB's numbering not follow TMDB's.
+	sort.Slice(out.Seasons, func(i, j int) bool { return out.Seasons[i].Number < out.Seasons[j].Number })
+	for _, sv := range out.Seasons {
+		sort.SliceStable(sv.Episodes, func(i, j int) bool { return sv.Episodes[i].Episode < sv.Episodes[j].Episode })
 	}
 	writeJSON(w, out)
 }
@@ -518,7 +533,7 @@ func (s *server) deleteSeasonFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	var ids []int64
 	for _, it := range items {
-		if it.Season == int(season) {
+		if inSeason(it, int(season)) {
 			ids = append(ids, it.ID)
 		}
 	}
@@ -551,12 +566,12 @@ func (s *server) cancelSeason(w http.ResponseWriter, r *http.Request) {
 	}
 	var downloading []int64
 	for _, it := range items {
-		if it.Season == int(season) && it.State == store.Downloading {
+		if inSeason(it, int(season)) && it.State == store.Downloading {
 			downloading = append(downloading, it.ID)
 		}
 	}
 	// First, so nothing new is grabbed for the season meanwhile.
-	if err := s.st.SetSeasonWanted(id, int(season), false); err != nil {
+	if err := s.setSeasonWanted(items, int(season), false); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -603,7 +618,12 @@ func (s *server) wantSeason(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if err := s.st.SetSeasonWanted(id, int(season), req.Want); err != nil {
+	items, err := s.st.Items(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := s.setSeasonWanted(items, int(season), req.Want); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -859,11 +879,12 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			c.MaxDownloadKBps, c.MaxUploadKBps, c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule,
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
 		},
-		"notifyURL":      c.NotifyURL,
-		"jellyfinUrl":    c.JellyfinURL,
-		"jellyfinApiKey": c.JellyfinAPIKey,
-		"passwordSet":    live.Password != "",
-		"oidcIssuer":     oidcIssuer(live),
+		"notifyURL":        c.NotifyURL,
+		"jellyfinUrl":      c.JellyfinURL,
+		"jellyfinApiKey":   c.JellyfinAPIKey,
+		"episodeNumbering": c.EpisodeNumbering,
+		"passwordSet":      live.Password != "",
+		"oidcIssuer":       oidcIssuer(live),
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
@@ -905,6 +926,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyURL     *string             `json:"notifyURL"`
 		JellyfinURL   *string             `json:"jellyfinUrl"`
 		JellyfinKey   *string             `json:"jellyfinApiKey"`
+		Numbering     *string             `json:"episodeNumbering"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
 		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
@@ -989,6 +1011,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 				OpenSubtitlesUser: strings.TrimSpace(sub.OpenSubtitlesUser), OpenSubtitlesPassword: sub.OpenSubtitlesPassword,
 				SubdlKey: strings.TrimSpace(sub.SubdlKey),
 			}
+		}
+		if req.Numbering != nil {
+			c.EpisodeNumbering = *req.Numbering
 		}
 		if req.JellyfinKey != nil {
 			c.JellyfinAPIKey = strings.TrimSpace(*req.JellyfinKey)
@@ -1241,7 +1266,7 @@ func (s *server) upgradeMedia(w http.ResponseWriter, r *http.Request) {
 	season := r.FormValue("season")
 	var ids []int64
 	for _, it := range upgradable(s.conf.Get(), s.st, m, items) {
-		if season == "" || strconv.Itoa(it.Season) == season {
+		if n, err := strconv.Atoi(season); season == "" || err == nil && inSeason(it, n) {
 			ids = append(ids, it.ID)
 		}
 	}
@@ -1335,4 +1360,24 @@ type downloadFolderView struct {
 	MaxGB float64 `json:"maxGB"` // 0 is no limit
 	// Let new downloads wait for room rather than stop seeding early.
 	Wait bool `json:"wait"`
+}
+
+// inSeason reports whether an item is in a season as the web UI shows
+// seasons: by TheTVDB's numbering, which splits what TMDB keeps in one.
+func inSeason(it store.Item, season int) bool {
+	s, _ := it.TVDB()
+	return s == season
+}
+
+// setSeasonWanted wants the ignored episodes of a season as the web UI shows
+// it, or with want false, stops wanting those not yet grabbed.
+func (s *server) setSeasonWanted(items []store.Item, season int, want bool) error {
+	for _, it := range items {
+		if inSeason(it, season) {
+			if err := s.st.SetItemWanted(it.ID, want); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

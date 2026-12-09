@@ -19,6 +19,7 @@ interface Form {
   notifyURL: string
   jellyfinUrl: string
   jellyfinApiKey: string
+  episodeNumbering: 'tmdb' | 'tvdb'
   subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
   transfer: Transfer
   newPassword: string
@@ -37,6 +38,7 @@ const toForm = (s: Settings): Form => ({
   notifyURL: s.notifyURL,
   jellyfinUrl: s.jellyfinUrl,
   jellyfinApiKey: s.jellyfinApiKey,
+  episodeNumbering: s.episodeNumbering,
   subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
   transfer: s.transfer,
   newPassword: '',
@@ -51,7 +53,7 @@ const TABS = [
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
-  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey'] },
+  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering'] },
   { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
@@ -126,6 +128,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         notifyURL: form.notifyURL.trim(),
         jellyfinUrl: form.jellyfinUrl.trim(),
         jellyfinApiKey: form.jellyfinApiKey.trim(),
+        episodeNumbering: form.episodeNumbering,
         subtitles: {
           ...form.subtitles,
           languages: form.subtitles.languages.split(/[\s,]+/).filter(Boolean),
@@ -502,6 +505,24 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
             </Section>
 
             <Section
+              title="Episode file names"
+              hint="Much anime is one long season on TMDB and split into seasons on TheTVDB: Frieren's 29th episode is S01E29 on one and S02E01 on the other. Files must be numbered as your Jellyfin numbers episodes, or it matches them to the wrong ones. Unified shows seasons the TheTVDB way either way."
+            >
+              <Field
+                label="Number episode files as"
+                help="Changing it applies to files imported from then on; files already in the library keep their names."
+              >
+                <select
+                  value={form.episodeNumbering}
+                  onChange={(e) => update({ episodeNumbering: e.target.value as 'tmdb' | 'tvdb' })}
+                >
+                  <option value="tmdb">TMDB: Show - S01E29 (Jellyfin's default)</option>
+                  <option value="tvdb">TheTVDB: Show - S02E01 (Jellyfin with the TheTVDB plugin)</option>
+                </select>
+              </Field>
+            </Section>
+
+            <Section
               title="Requests"
               hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
             >
@@ -656,7 +677,12 @@ function SecretInput(props: { label: string; value: string; onChange: (v: string
         type={shown ? 'text' : 'password'}
         aria-label={label}
         value={value}
-        autoComplete="off"
+        // A key, not this site's password: browsers and password managers
+        // should neither fill it in nor offer to save it.
+        autoComplete="new-password"
+        data-1p-ignore=""
+        data-lpignore="true"
+        data-bwignore=""
         spellCheck={false}
         onChange={(e) => onChange(e.target.value)}
       />

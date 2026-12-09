@@ -1045,3 +1045,4 @@ table { width: 100%; border-collapse: collapse; }
 .profile-select { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .profile-select label { display: flex; align-items: center; gap: 8px; }
 .download-limit { display: flex; flex-direction: column; gap: 6px; max-width: 520px; margin-bottom: 20px; }
+.ep-tmdb { display: block; font: 400 11px var(--sans); color: var(--muted); letter-spacing: 0; white-space: nowrap; }

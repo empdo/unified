@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS items (
 	scene_episode INTEGER NOT NULL DEFAULT 0,
 	-- 1 while wanted again for a release better than its file.
 	upgrade INTEGER NOT NULL DEFAULT 0,
+	-- The numbering TheTVDB uses, when it differs from TMDB's; 0 otherwise.
+	tvdb_season  INTEGER NOT NULL DEFAULT 0,
+	tvdb_episode INTEGER NOT NULL DEFAULT 0,
 	UNIQUE (media_id, season, episode)
 );
 CREATE TABLE IF NOT EXISTS downloads (
@@ -130,6 +133,19 @@ type Item struct {
 	SceneEpisode int
 	// Wanted again, while its file stays, for a better release.
 	Upgrade bool
+	// The numbering TheTVDB uses when it differs from TMDB's, as for much
+	// anime, which TMDB keeps in one long season; see TVDB.
+	TVDBSeason  int
+	TVDBEpisode int
+}
+
+// TVDB returns the season and episode TheTVDB, and Jellyfin with its TVDB
+// metadata, numbers the item by: TMDB's unless they differ.
+func (i Item) TVDB() (season, episode int) {
+	if i.TVDBSeason == 0 && i.TVDBEpisode == 0 {
+		return i.Season, i.Episode
+	}
+	return i.TVDBSeason, i.TVDBEpisode
 }
 
 // Scene returns the season and episode releases use for the item, which are
@@ -191,6 +207,8 @@ func migrate(db *sql.DB) error {
 		{"downloads", "seeding", `INTEGER NOT NULL DEFAULT 0`},
 		{"downloads", "finished_at", `TEXT NOT NULL DEFAULT ''`},
 		{"items", "upgrade", `INTEGER NOT NULL DEFAULT 0`},
+		{"items", "tvdb_season", `INTEGER NOT NULL DEFAULT 0`},
+		{"items", "tvdb_episode", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.col).Scan(&n); err != nil {
@@ -298,9 +316,9 @@ func (s *Store) WantUpgrade(ids []int64) error {
 }
 
 // SetScene records how releases name a show: other titles, and for each
-// episode (keyed by TMDB season and episode) the scene numbering. Episodes
-// left out of numbers lose any earlier mapping.
-func (s *Store) SetScene(mediaID int64, aliases []string, numbers map[[2]int][2]int) error {
+// episode (keyed by TMDB season and episode) the scene numbering, and
+// TheTVDB's. Episodes left out of the maps lose any earlier numbering.
+func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]int][2]int) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -309,8 +327,14 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers map[[2]int][2]
 	if _, err := tx.Exec(`UPDATE media SET aliases = ? WHERE id = ?`, strings.Join(aliases, "\n"), mediaID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE items SET scene_season = 0, scene_episode = 0 WHERE media_id = ?`, mediaID); err != nil {
+	if _, err := tx.Exec(`UPDATE items SET scene_season = 0, scene_episode = 0, tvdb_season = 0, tvdb_episode = 0 WHERE media_id = ?`, mediaID); err != nil {
 		return err
+	}
+	for tmdb, n := range tvdb {
+		if _, err := tx.Exec(`UPDATE items SET tvdb_season = ?, tvdb_episode = ? WHERE media_id = ? AND season = ? AND episode = ?`,
+			n[0], n[1], mediaID, tmdb[0], tmdb[1]); err != nil {
+			return err
+		}
 	}
 	for tmdb, scene := range numbers {
 		if _, err := tx.Exec(`UPDATE items SET scene_season = ?, scene_episode = ? WHERE media_id = ? AND season = ? AND episode = ?`,
@@ -359,7 +383,7 @@ func (s *Store) RemoveMedia(id int64) error {
 	return err
 }
 
-const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade`
+const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode`
 
 func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY media_id, season, episode`, args...)
@@ -370,7 +394,7 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	var out []Item
 	for rows.Next() {
 		var i Item
-		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade); err != nil {
+		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode); err != nil {
 			return nil, err
 		}
 		out = append(out, i)

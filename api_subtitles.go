@@ -191,8 +191,9 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 	}
 	var lacking []store.Item
 	for _, it := range items {
+		shown, _ := it.TVDB() // the season as the page shows it
 		switch {
-		case season != "" && strconv.Itoa(it.Season) != season,
+		case season != "" && strconv.Itoa(shown) != season,
 			item != "" && strconv.FormatInt(it.ID, 10) != item:
 			continue
 		}

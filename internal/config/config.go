@@ -67,6 +67,10 @@ type Config struct {
 	// about new and deleted files and subtitles. Empty leaves Jellyfin to
 	// find them by its own scans.
 	JellyfinAPIKey string `toml:"jellyfin_api_key"`
+	// How episode files are numbered: "tmdb", as Jellyfin does by default,
+	// or "tvdb", as with Jellyfin's TheTVDB plugin. They differ for much
+	// anime, which TMDB keeps in one long season and TVDB splits.
+	EpisodeNumbering string `toml:"episode_numbering"`
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
 	// it replaces the password.
 	OIDC      OIDC      `toml:"oidc"`
@@ -296,6 +300,10 @@ jellyfin_url = "http://jellyfin:8096"
 # An API key from Jellyfin (Dashboard → API Keys), so new movies, episodes and
 # subtitles show up in Jellyfin at once, without waiting for its next scan.
 jellyfin_api_key = ""
+# How episode files are named: "tmdb" (Show - S01E29), as Jellyfin numbers
+# episodes by default, or "tvdb" (Show - S02E01), as with Jellyfin's TheTVDB
+# plugin. They differ for much anime, which TMDB keeps in one long season.
+episode_numbering = "tmdb"
 
 # Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
 # Authentik, Keycloak...) instead of the password, which then no longer works.
@@ -437,6 +445,13 @@ func (c *Config) normalize() error {
 	}
 	if c.MaxDownloadGB < 0 {
 		return fmt.Errorf("max_download_gb cannot be negative")
+	}
+	switch c.EpisodeNumbering {
+	case "":
+		c.EpisodeNumbering = "tmdb"
+	case "tmdb", "tvdb":
+	default:
+		return fmt.Errorf("episode_numbering must be \"tmdb\" or \"tvdb\"")
 	}
 	for name, v := range map[string]int{
 		"max_download_kbps": c.MaxDownloadKBps, "max_upload_kbps": c.MaxUploadKBps,

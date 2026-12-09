@@ -130,6 +130,10 @@ type runner struct {
 	grabs   chan grabRequest
 	removes chan removeRequest
 	imports chan importDone
+	// The releases each indexer's RSS feed held when last read, and when a
+	// gap in it was last told; only the loop goroutine uses these.
+	feedSeen    map[string]map[string]bool
+	feedGapSaid map[string]time.Time
 	// The download folder's size when last measured, for its limit; only
 	// the loop goroutine uses these.
 	folderUsed   uint64
@@ -341,7 +345,7 @@ func (r *runner) loop(keepRunning bool) error {
 		case d := <-r.imports:
 			// One removed meanwhile is left as the removal left it.
 			if r.active[d.a.dl.ID] != d.a {
-				r.logf("[%d] imported after being removed; leaving it", d.a.dl.ID)
+				r.stillAwaited(d) // only to delete what was copied for nothing
 				continue
 			}
 			delete(r.active, d.a.dl.ID)
