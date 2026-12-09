@@ -1027,3 +1027,5 @@ table { width: 100%; border-collapse: collapse; }
 .subs-other { display: flex; gap: 6px; align-items: center; }
 .subs-other input { width: 7.5em; }
 .subs-started { flex-basis: 100%; margin: 0; }
+.jellyfin-test { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.jellyfin-test > .small { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }

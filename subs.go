@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,8 @@ type subtitler struct {
 	cfg  func() *config.Config
 	st   *store.Store
 	logf func(format string, args ...any)
+	// Told the subtitle files saved, for Jellyfin; it must not block.
+	changed func(paths []string)
 
 	mu sync.Mutex
 	// Sites out of downloads, until when.
@@ -247,6 +250,9 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 	file, err := subtitles.Save(it.Path, r.Language, r.HI, name, data)
 	if err != nil {
 		return "", err
+	}
+	if s.changed != nil {
+		s.changed([]string{filepath.Join(filepath.Dir(it.Path), file)})
 	}
 	title := describe(m, []store.Item{it})
 	s.logf("subtitles: saved %s for %s from %s", file, title, r.Provider)

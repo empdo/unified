@@ -45,8 +45,9 @@ type server struct {
 
 	// The last storage report; walking the library takes a moment.
 	// Sign-ins to the web UI with OIDC.
-	oidc oidcAuth
-	subs *subtitler
+	oidc  oidcAuth
+	subs  *subtitler
+	jelly *jellyfinSync
 
 	storageMu   sync.Mutex
 	storageAt   time.Time
@@ -75,8 +76,10 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 		return err
 	}
 	defer r.Close()
-	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.logf)}
+	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.logf), jelly: newJellyfinSync(conf.Get, r.logf)}
 	r.imported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
+	r.changed = s.jelly.Changed
+	s.subs.changed = s.jelly.Changed
 	srv := &http.Server{Handler: s.routes()}
 	go srv.Serve(ln)
 	go s.fillArt(ctx)
@@ -119,6 +122,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("PUT /api/settings", s.saveSettings)
 	api.HandleFunc("POST /api/indexers/test", s.testIndexer)
 	api.HandleFunc("POST /api/notify/test", s.testNotify)
+	api.HandleFunc("POST /api/jellyfin/test", s.testJellyfin)
 	api.HandleFunc("GET /api/storage", s.storage)
 	api.HandleFunc("GET /api/debug/peers", s.debugPeers)
 	api.HandleFunc("GET /api/history", s.history)
@@ -803,10 +807,11 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			c.MaxDownloadKBps, c.MaxUploadKBps, c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule,
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
 		},
-		"notifyURL":   c.NotifyURL,
-		"jellyfinUrl": c.JellyfinURL,
-		"passwordSet": live.Password != "",
-		"oidcIssuer":  oidcIssuer(live),
+		"notifyURL":      c.NotifyURL,
+		"jellyfinUrl":    c.JellyfinURL,
+		"jellyfinApiKey": c.JellyfinAPIKey,
+		"passwordSet":    live.Password != "",
+		"oidcIssuer":     oidcIssuer(live),
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
@@ -846,6 +851,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		MinFreeGB     *float64          `json:"minFreeGB"`
 		NotifyURL     *string           `json:"notifyURL"`
 		JellyfinURL   *string           `json:"jellyfinUrl"`
+		JellyfinKey   *string           `json:"jellyfinApiKey"`
 		Subtitles     *subtitleSettings `json:"subtitles"`
 		Transfer      *transferView     `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
@@ -897,6 +903,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 				OpenSubtitlesUser: strings.TrimSpace(sub.OpenSubtitlesUser), OpenSubtitlesPassword: sub.OpenSubtitlesPassword,
 				SubdlKey: strings.TrimSpace(sub.SubdlKey),
 			}
+		}
+		if req.JellyfinKey != nil {
+			c.JellyfinAPIKey = strings.TrimSpace(*req.JellyfinKey)
 		}
 		if req.JellyfinURL != nil {
 			u := strings.TrimRight(strings.TrimSpace(*req.JellyfinURL), "/")
@@ -1053,4 +1062,21 @@ type subtitleSettings struct {
 	OpenSubtitlesUser     string   `json:"openSubtitlesUser"`
 	OpenSubtitlesPassword string   `json:"openSubtitlesPassword"`
 	SubdlKey              string   `json:"subdlKey"`
+}
+
+// testJellyfin checks a Jellyfin address and API key, as entered in the
+// settings, and says where Jellyfin has unified's folders.
+func (s *server) testJellyfin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL    string `json:"url"`
+		APIKey string `json:"apiKey"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.URL) == "" || strings.TrimSpace(req.APIKey) == "" {
+		writeError(w, http.StatusBadRequest, errors.New("enter the Jellyfin address and an API key"))
+		return
+	}
+	writeJSON(w, checkJellyfin(s.conf.Get(), strings.TrimRight(strings.TrimSpace(req.URL), "/"), strings.TrimSpace(req.APIKey)))
 }

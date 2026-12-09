@@ -366,6 +366,8 @@ export interface Settings {
   notifyURL: string
   /** Jellyfin server whose users may request through the Seerr API; empty: off. */
   jellyfinUrl: string
+  /** Lets unified tell Jellyfin about new and deleted files; empty: it doesn't. */
+  jellyfinApiKey: string
   subtitles: SubtitleSettings
   transfer: Transfer
   passwordSet: boolean
@@ -393,6 +395,7 @@ export interface SettingsUpdate {
   minFreeGB: number
   notifyURL: string
   jellyfinUrl: string
+  jellyfinApiKey: string
   subtitles: SubtitleSettings
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */
@@ -475,6 +478,7 @@ export const api = {
   testIndexer: (ix: Indexer) => request<{ ok: boolean; error?: string }>('POST', 'api/indexers/test', ix),
   storage: (fresh = false) => request<StorageReport>('GET', `api/storage${fresh ? '?fresh=1' : ''}`),
   testNotify: (url: string) => request<{ ok: boolean; error?: string }>('POST', 'api/notify/test', { url }),
+  testJellyfin: (url: string, apiKey: string) => request<JellyfinCheck>('POST', 'api/jellyfin/test', { url, apiKey }),
   frontPage: () => request<FrontStory[]>('GET', 'api/frontpage'),
   history: (p: { media?: number; before?: number; events?: string; limit?: number }) =>
     request<{ events: HistoryEvent[]; more: boolean }>('GET', `api/history?${q(p)}`),
@@ -489,4 +493,15 @@ export const api = {
     request<SyncResult>('POST', 'api/lists', { kind, source, want }),
   removeList: (id: number) => request<void>('DELETE', `api/lists/${id}`),
   syncList: (id: number) => request<SyncResult>('POST', `api/lists/${id}/sync`),
+}
+
+/** Whether a Jellyfin address and API key work, and where Jellyfin has unified's folders. */
+export interface JellyfinCheck {
+  ok: boolean
+  error?: string
+  server?: string
+  version?: string
+  /** Jellyfin's folder for unified's movies, or shows; empty when it can't tell. */
+  movies: string
+  tv: string
 }

@@ -43,13 +43,17 @@ func authHeader(token string) string {
 }
 
 func (c *Client) post(path, token string, body, out any) error {
+	return c.do("POST", path, token, body, out)
+}
+
+func (c *Client) do(method, path, token string, body, out any) error {
 	var buf bytes.Buffer
 	if body != nil {
 		if err := json.NewEncoder(&buf).Encode(body); err != nil {
 			return err
 		}
 	}
-	req, err := http.NewRequest("POST", c.Base+path, &buf)
+	req, err := http.NewRequest(method, c.Base+path, &buf)
 	if err != nil {
 		return err
 	}
@@ -123,4 +127,51 @@ func (c *Client) QuickConnectUser(secret string) (User, error) {
 		return User{}, err
 	}
 	return c.finish(r), nil
+}
+
+// With an API key (Dashboard → API Keys), unified tells Jellyfin about files
+// it adds, changes and deletes, so they show up without waiting for a scan.
+
+// ServerInfo checks an API key, and names the server and its version.
+func (c *Client) ServerInfo(apiKey string) (name, version string, err error) {
+	var info struct {
+		ServerName string `json:"ServerName"`
+		Version    string `json:"Version"`
+	}
+	err = c.do("GET", "/System/Info", apiKey, nil, &info)
+	return info.ServerName, info.Version, err
+}
+
+// Library is one of Jellyfin's libraries, with its folders as Jellyfin sees
+// them. CollectionType is "movies", "tvshows", ... or "" for mixed content.
+type Library struct {
+	Name           string   `json:"Name"`
+	CollectionType string   `json:"CollectionType"`
+	Locations      []string `json:"Locations"`
+}
+
+func (c *Client) Libraries(apiKey string) ([]Library, error) {
+	var libs []Library
+	err := c.do("GET", "/Library/VirtualFolders", apiKey, nil, &libs)
+	return libs, err
+}
+
+// MediaUpdated tells Jellyfin that files changed in these folders, given as
+// Jellyfin sees them, so it scans just those.
+func (c *Client) MediaUpdated(apiKey string, paths []string) error {
+	type update struct {
+		Path       string `json:"Path"`
+		UpdateType string `json:"UpdateType"`
+	}
+	var updates []update
+	for _, p := range paths {
+		updates = append(updates, update{p, "Modified"})
+	}
+	return c.do("POST", "/Library/Media/Updated", apiKey, map[string]any{"Updates": updates}, nil)
+}
+
+// RefreshLibrary has Jellyfin scan every library, for when it is not known
+// where in them a change is.
+func (c *Client) RefreshLibrary(apiKey string) error {
+	return c.do("POST", "/Library/Refresh", apiKey, nil, nil)
 }

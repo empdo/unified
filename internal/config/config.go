@@ -55,6 +55,10 @@ type Config struct {
 	// apps made for Seerr (mako, Streamyfin) can request movies and shows
 	// from unified, signing in with their Jellyfin account.
 	JellyfinURL string `toml:"jellyfin_url"`
+	// An API key from Jellyfin (Dashboard → API Keys), so unified can tell it
+	// about new and deleted files and subtitles. Empty leaves Jellyfin to
+	// find them by its own scans.
+	JellyfinAPIKey string `toml:"jellyfin_api_key"`
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
 	// it replaces the password.
 	OIDC      OIDC      `toml:"oidc"`
@@ -196,6 +200,9 @@ password = ""
 # server. They sign in with their account on this Jellyfin server. Empty
 # turns it off.
 jellyfin_url = "http://jellyfin:8096"
+# An API key from Jellyfin (Dashboard → API Keys), so new movies, episodes and
+# subtitles show up in Jellyfin at once, without waiting for its next scan.
+jellyfin_api_key = ""
 
 # Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
 # Authentik, Keycloak...) instead of the password, which then no longer works.

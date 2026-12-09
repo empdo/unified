@@ -133,10 +133,12 @@ func (s *server) deleteSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("no such subtitle file"))
 		return
 	}
-	if err := os.Remove(filepath.Join(filepath.Dir(it.Path), name)); err != nil {
+	file := filepath.Join(filepath.Dir(it.Path), name)
+	if err := os.Remove(file); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.jelly.Changed([]string{file})
 	s.run.logf("subtitles: deleted %s", name)
 	s.st.AddEvent(store.EventDeleted, m.ID, describe(m, []store.Item{it}), name)
 	w.WriteHeader(http.StatusNoContent)

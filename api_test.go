@@ -41,6 +41,8 @@ password = "` + password + `"
 	t.Cleanup(func() { st.Close() })
 	s := &server{conf: conf, st: st, run: &runner{wake: make(chan struct{}, 1)}}
 	s.subs = newSubtitler(conf.Get, st, s.run.logf)
+	s.jelly = newJellyfinSync(conf.Get, s.run.logf)
+	s.subs.changed = s.jelly.Changed
 	return s, s.routes()
 }
 

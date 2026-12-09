@@ -161,6 +161,9 @@ type runner struct {
 	// Told the movies and episodes just imported, for their subtitles; it
 	// must not block.
 	imported func(items []int64)
+	// Told the library files added or deleted, for Jellyfin; it must not
+	// block.
+	changed func(paths []string)
 
 	wake    chan struct{}
 	fails   chan int64
@@ -439,6 +442,7 @@ func (r *runner) remove(req removeRequest) error {
 		}
 		// Whatever could not be deleted, nothing should be downloaded again.
 		deleteErr := importer.Delete(r.cfg(), library, downloaded)
+		r.reportChanged(library)
 		if err := r.st.ClearItems(m.ID); err != nil {
 			return err
 		}
@@ -572,6 +576,7 @@ func (r *runner) removeItems(req removeRequest) error {
 		return nil
 	}
 	deleteErr := importer.Delete(r.cfg(), library, downloaded)
+	r.reportChanged(library)
 	// Whatever could not be deleted, nothing should be downloaded again.
 	if err := r.st.ClearItemsByID(req.items); err != nil {
 		return err
@@ -1407,10 +1412,12 @@ func (r *runner) finish(a *activeDownload) error {
 	}
 	results, err := importer.Import(r.cfg(), m, items, a.t.Name(), files)
 	var imported []store.Item
+	var dests []string
 	for _, res := range results {
 		if err := r.st.SetImported(res.ItemID, res.Dest); err != nil {
 			return err
 		}
+		dests = append(dests, res.Dest)
 		r.logf("[%d] imported %s", a.dl.ID, res.Dest)
 		for _, it := range items {
 			if it.ID == res.ItemID {
@@ -1419,6 +1426,7 @@ func (r *runner) finish(a *activeDownload) error {
 			}
 		}
 	}
+	r.reportChanged(dests)
 	if len(imported) > 0 {
 		r.notify("Imported", describe(m, imported)+" is in your library.")
 		if r.imported != nil {
@@ -1460,6 +1468,13 @@ func (r *runner) done(a *activeDownload) error {
 	a.seedSince, a.paused = time.Now(), false
 	r.seeding[a.dl.ID] = a
 	return nil
+}
+
+// reportChanged passes on library files that were added or deleted.
+func (r *runner) reportChanged(paths []string) {
+	if r.changed != nil && len(paths) > 0 {
+		r.changed(paths)
+	}
 }
 
 // record adds an event to the history.

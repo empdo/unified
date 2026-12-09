@@ -75,7 +75,7 @@ unified can't tell the address it is opened at, behind some proxies, set
 
 unified answers the part of Seerr's API that apps use to search and request,
 so an app made for Seerr or Jellyseerr can request from unified directly.
-Set `jellyfin_url` (Settings → Requests) to your Jellyfin server, then in the
+Set `jellyfin_url` (Settings → Jellyfin) to your Jellyfin server, then in the
 app enter unified's address (`http://host:8080`) where it asks for Seerr, or
 put it in the Streamyfin plugin's Seerr URL. People sign in with their
 Jellyfin account, by password or Quick Connect, as with Seerr.
@@ -88,6 +88,18 @@ withdraw a request, which stops its downloads and removes it from the library
 if nothing of it is there yet. Specials and 4K requests aren't supported.
 
 This API does not use the web UI's password; without `jellyfin_url` it is off.
+
+### Jellyfin library updates
+
+With a Jellyfin API key (Jellyfin: Dashboard → API Keys; unified: Settings →
+Jellyfin), unified tells Jellyfin about the movies, episodes and subtitles it
+adds and the files it deletes, so they show up at once rather than at
+Jellyfin's next scan. Jellyfin often sees the files under other paths than
+unified does, inside its own container: unified matches its movie and TV
+folders to Jellyfin's movie and show libraries (the only one of its kind, or
+the one with the same folder name) and has Jellyfin scan just the changed
+folder. When it can't tell where a change is, Jellyfin scans all its
+libraries. Test, next to the key, shows what it found.
 
 ### Movies and shows you already have
 
@@ -220,6 +232,7 @@ The image builds for amd64 and arm64:
     api.go, api_library.go JSON API for the web UI, and serving the built app
     seerr.go               Seerr-compatible API for requests from apps
     oidc.go                signing in to the web UI with OpenID Connect
+    jellyfin_sync.go       telling Jellyfin about changed files
     subs.go                finding subtitles for the library
     ui/                    the web UI (React, TypeScript, Vite)
     Dockerfile, docker/    container image and its startup script

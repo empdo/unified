@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type Indexer, type Quality, type Settings, type Transfer } from '../api'
+import { api, type Indexer, type JellyfinCheck, type Quality, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
@@ -16,6 +16,7 @@ interface Form {
   minFreeGB: number
   notifyURL: string
   jellyfinUrl: string
+  jellyfinApiKey: string
   subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
   transfer: Transfer
   newPassword: string
@@ -31,6 +32,7 @@ const toForm = (s: Settings): Form => ({
   minFreeGB: s.minFreeGB,
   notifyURL: s.notifyURL,
   jellyfinUrl: s.jellyfinUrl,
+  jellyfinApiKey: s.jellyfinApiKey,
   subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
   transfer: s.transfer,
   newPassword: '',
@@ -45,7 +47,8 @@ const TABS = [
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
-  { id: 'access', label: 'Access', hint: 'Requests, login', keys: ['jellyfinUrl', 'newPassword', 'removePassword'] },
+  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey'] },
+  { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
 
@@ -111,6 +114,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         minFreeGB: form.minFreeGB,
         notifyURL: form.notifyURL.trim(),
         jellyfinUrl: form.jellyfinUrl.trim(),
+        jellyfinApiKey: form.jellyfinApiKey.trim(),
         subtitles: {
           ...form.subtitles,
           languages: form.subtitles.languages.split(/[\s,]+/).filter(Boolean),
@@ -404,23 +408,41 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
             </Section>
             </>
           )}
-          {tab.id === 'access' && (
+          {tab.id === 'jellyfin' && (
             <>
+            <Section title="Jellyfin server" hint="Where unified reaches Jellyfin.">
+              <Field
+                label="Address"
+                help="Use an address unified reaches directly, such as http://192.168.1.10:8096 or http://jellyfin:8096, rather than a public domain. Empty turns requests off."
+              >
+                <input type="url" value={form.jellyfinUrl} onChange={(e) => update({ jellyfinUrl: e.target.value })} />
+              </Field>
+            </Section>
+
+            <Section
+              title="Library updates"
+              hint="With an API key, unified tells Jellyfin about new movies and episodes, subtitles and deleted files, so they show up at once instead of at Jellyfin's next scan."
+            >
+              <Field label="API key" help="Make one in Jellyfin under Dashboard → API Keys. Empty leaves Jellyfin to find changes itself." group>
+                <SecretInput label="Jellyfin API key" value={form.jellyfinApiKey} onChange={(v) => update({ jellyfinApiKey: v })} />
+              </Field>
+              <JellyfinTest url={form.jellyfinUrl.trim()} apiKey={form.jellyfinApiKey.trim()} />
+            </Section>
+
             <Section
               title="Requests"
               hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
             >
-              <Field
-                label="Jellyfin server"
-                help="Its users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Use an address unified reaches directly, such as http://192.168.1.10:8096 or http://jellyfin:8096, rather than a public domain. In the app, enter this server's address where it asks for Seerr. Empty turns requests off."
-              >
-                <input
-                  type="url"
-                  value={form.jellyfinUrl}
-                  onChange={(e) => update({ jellyfinUrl: e.target.value })}
-                />
-              </Field>
+              <p className="small">
+                Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. In
+                the app, enter this server's address where it asks for Seerr. Requests are on while a Jellyfin address is
+                set.
+              </p>
             </Section>
+            </>
+          )}
+          {tab.id === 'login' && (
+            <>
 
             <Section
               title="Login"
@@ -701,6 +723,44 @@ function ResolutionList({ value, onChange }: { value: string[]; onChange: (v: st
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Checks the Jellyfin address and API key as entered, and shows where Jellyfin has unified's folders. */
+function JellyfinTest({ url, apiKey }: { url: string; apiKey: string }) {
+  const test = useAction()
+  const [result, setResult] = useState<JellyfinCheck>()
+  const run = () => {
+    setResult(undefined)
+    test.run(async () => setResult(await api.testJellyfin(url, apiKey)))
+  }
+  const folder = (what: string, path: string) =>
+    path ? (
+      <>
+        {what} are at <code>{path}</code> in Jellyfin.
+      </>
+    ) : (
+      <>No Jellyfin library matches unified's {what.toLowerCase()} folder; Jellyfin scans all libraries for those.</>
+    )
+  return (
+    <div className="jellyfin-test">
+      <button type="button" className="button small" onClick={run} disabled={test.busy || !url || !apiKey}>
+        {test.busy ? 'Testing…' : 'Test'}
+      </button>
+      {test.error && <span className="error-text">{test.error}</span>}
+      {result &&
+        (result.ok ? (
+          <div className="small">
+            <span className="ok">
+              Connected to {result.server || 'Jellyfin'} {result.version}
+            </span>
+            <div>{folder('Movies', result.movies)}</div>
+            <div>{folder('Shows', result.tv)}</div>
+          </div>
+        ) : (
+          <span className="error-text">{result.error}</span>
+        ))}
     </div>
   )
 }
