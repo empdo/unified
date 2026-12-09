@@ -382,6 +382,10 @@ export interface Profile {
   maxEpisodeGB: number
   /** A resolution to keep looking for after one less preferred was downloaded; empty: none. */
   upgradeUntil: string
+  /** Replace a WEB file of the preferred resolution with a BluRay release. */
+  upgradeToBluRay: boolean
+  /** Replace a file without HDR with an HDR release of its resolution. */
+  upgradeToHDR: boolean
 }
 
 export interface Quality {

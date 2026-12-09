@@ -180,7 +180,7 @@ func (r *runner) grabWanted() error {
 		}
 		if !m.IsShow() {
 			w := sceneWant(m, nil, 0, 0)
-			w.Have = haveResolution(r.st, items)
+			w.Have = haveOf(r.st, items)
 			if !r.grab(m, items, w) {
 				r.exhausted[items[0].ID] = true
 			}
@@ -191,7 +191,7 @@ func (r *runner) grabWanted() error {
 			return err
 		}
 		pack := sceneWant(m, all, g.season, 0)
-		pack.Have = haveResolution(r.st, items)
+		pack.Have = haveOf(r.st, items)
 		if len(items) > 1 && len(items) == pack.Count {
 			if r.grab(m, items, pack) {
 				continue
@@ -208,7 +208,7 @@ func (r *runner) grabWanted() error {
 			}
 			season, episode := it.Scene()
 			w := sceneWant(m, all, season, episode)
-			w.Have = haveResolution(r.st, []store.Item{it})
+			w.Have = haveOf(r.st, []store.Item{it})
 			if !r.grab(m, []store.Item{it}, w) {
 				r.exhausted[it.ID] = true
 			}

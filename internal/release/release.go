@@ -125,10 +125,54 @@ type Want struct {
 	Season  int
 	Episode int
 	Count   int
-	// The resolution of the file it has already, when one in better quality
-	// is wanted: only releases of a more preferred resolution are taken.
-	// "" when it has none, or its resolution is unknown.
-	Have string
+	// The file it has already, when one in better quality is wanted: only
+	// releases that are better than it are taken. The zero Have when it has
+	// none, or its resolution is unknown.
+	Have Have
+}
+
+// Have describes a file already in the library, to tell whether a release
+// would be an upgrade of it.
+type Have struct {
+	// Resolution is "" when unknown, which means no file to beat.
+	Resolution string
+	// Source is the release's source word, such as WEB-DL or BluRay; "" when
+	// unknown.
+	Source string
+	// HDR is whether the file is HDR10, HDR10+ or HLG.
+	HDR bool
+}
+
+// IsBluRay tells whether a source, as Parse names it, is a disc's: BluRay,
+// UHD.BluRay, BDRip, BRRip or a BD remux.
+func IsBluRay(source string) bool {
+	s := strings.ToLower(source)
+	return strings.Contains(s, "bluray") || strings.Contains(s, "bdrip") ||
+		strings.Contains(s, "brrip") || strings.Contains(s, "bdremux")
+}
+
+// IsWeb tells whether a source, as Parse names it, is a streaming
+// service's: WEB, WEB-DL or WEBRip.
+func IsWeb(source string) bool {
+	return strings.Contains(strings.ToLower(source), "web")
+}
+
+// better tells whether a release of resolution rank rank, with have the rank
+// of the file's resolution in the quality (-1 when it is not in it),
+// improves on the file h under the upgrade options of q. In the same
+// resolution it takes a BluRay over a WEB file, or HDR over a file without
+// it, when q asks to.
+func (h Have) better(q config.Quality, in Info, rank, have int) bool {
+	if rank > have {
+		return true
+	}
+	if rank < have {
+		return false
+	}
+	if q.UpgradeToBluRay && IsWeb(h.Source) && IsBluRay(in.Source) {
+		return true
+	}
+	return q.UpgradeToHDR && !h.HDR && in.HDR
 }
 
 // Query is the text sent to the indexers.
@@ -238,15 +282,15 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 		}
 		return "resolution " + in.Resolution + " not accepted", 0
 	}
-	if w.Have != "" {
+	if w.Have.Resolution != "" {
 		have := -1
 		for i, res := range q.Resolutions {
-			if strings.EqualFold(res, w.Have) {
+			if strings.EqualFold(res, w.Have.Resolution) {
 				have = len(q.Resolutions) - i
 			}
 		}
-		if rank <= have {
-			return "not better than the " + w.Have + " file you have", 0
+		if !w.Have.better(q, in, rank, have) {
+			return "not better than the " + w.Have.Resolution + " file you have", 0
 		}
 	}
 

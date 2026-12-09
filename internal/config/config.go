@@ -165,6 +165,10 @@ type Profile struct {
 	// A resolution of Resolutions to keep looking for after something was
 	// downloaded in a less preferred one, replacing it; "" looks no more.
 	UpgradeUntil string `toml:"upgrade_until"`
+	// Replace a WEB file with a BluRay release of the same resolution, and a
+	// file without HDR with an HDR release of it.
+	UpgradeToBluRay bool `toml:"upgrade_to_bluray"`
+	UpgradeToHDR    bool `toml:"upgrade_to_hdr"`
 }
 
 // DefaultProfiles are the profiles of a config without any: 1080p, as the
@@ -183,7 +187,7 @@ func DefaultProfiles(q Quality) []Profile {
 	}
 	return []Profile{
 		{ID: "1080p", Name: "1080p", Resolutions: slices.Clone(res), MaxMovieGB: q.MaxMovieGB, MaxEpisodeGB: q.MaxEpisodeGB},
-		{ID: "4k", Name: "4K HDR", Resolutions: []string{"2160p", "1080p"}, MaxMovieGB: big(q.MaxMovieGB, 60), MaxEpisodeGB: big(q.MaxEpisodeGB, 15), UpgradeUntil: "2160p"},
+		{ID: "4k", Name: "4K HDR", Resolutions: []string{"2160p", "1080p"}, MaxMovieGB: big(q.MaxMovieGB, 60), MaxEpisodeGB: big(q.MaxEpisodeGB, 15), UpgradeUntil: "2160p", UpgradeToHDR: true},
 	}
 }
 
@@ -207,6 +211,7 @@ func (c *Config) QualityFor(profile string) Quality {
 	p := c.Profile(profile)
 	q := c.Quality
 	q.Resolutions, q.MaxMovieGB, q.MaxEpisodeGB = slices.Clone(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB
+	q.UpgradeToBluRay, q.UpgradeToHDR = p.UpgradeToBluRay, p.UpgradeToHDR
 	return q
 }
 
@@ -233,6 +238,11 @@ type Quality struct {
 	MaxMovieGB   float64 `toml:"max_movie_gb"`
 	MaxEpisodeGB float64 `toml:"max_episode_gb"`
 	MinSeeders   int     `toml:"min_seeders"`
+	// From the profile: whether a file in the resolution wanted is still
+	// replaced by a BluRay release when it is from WEB, or by an HDR one
+	// when it has no HDR.
+	UpgradeToBluRay bool `toml:"-"`
+	UpgradeToHDR    bool `toml:"-"`
 }
 
 type Indexer struct {
@@ -472,6 +482,8 @@ resolutions    = ["2160p", "1080p"]   # 1080p when there is no 2160p
 max_movie_gb   = 60.0
 max_episode_gb = 15.0
 upgrade_until  = "2160p"   # and replaced by 2160p when it comes
+upgrade_to_hdr = true      # a file without HDR is replaced by an HDR release
+# upgrade_to_bluray = true   # and a WEB file by a BluRay release
 
 # One block per Torznab indexer, same details as in Sonarr/Radarr.
 # For Prowlarr the URL looks like http://localhost:9696/1/api
