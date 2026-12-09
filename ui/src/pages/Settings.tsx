@@ -269,7 +269,7 @@ export default function SettingsPage() {
       >
         <Field
           label="Jellyfin server"
-          help="Its users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. In the app, enter this server's address where it asks for Seerr. Empty turns requests off."
+          help="Its users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Use an address unified reaches directly, such as http://192.168.1.10:8096 or http://jellyfin:8096, rather than a public domain. In the app, enter this server's address where it asks for Seerr. Empty turns requests off."
         >
           <input
             type="url"

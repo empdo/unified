@@ -177,8 +177,12 @@ func (s *server) seerrSignIn(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) seerrQuickConnect(w http.ResponseWriter, r *http.Request) {
 	code, secret, err := s.jellyfin().QuickConnect()
+	if errors.Is(err, jellyfin.ErrDenied) {
+		seerrError(w, http.StatusForbidden, "Quick Connect is turned off on the Jellyfin server")
+		return
+	}
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, "Quick Connect is not available on the Jellyfin server: "+err.Error())
+		s.jellyfinError(w, err)
 		return
 	}
 	writeJSON(w, map[string]string{"code": code, "secret": secret})
@@ -203,7 +207,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		seerrError(w, http.StatusForbidden, "Jellyfin did not accept the sign-in")
 		return
 	case err != nil:
-		seerrError(w, http.StatusInternalServerError, "could not reach Jellyfin: "+err.Error())
+		s.jellyfinError(w, err)
 		return
 	}
 	u, err := s.st.SaveUser(store.User{JellyfinID: ju.ID, Name: ju.Name, Admin: ju.Admin})
@@ -231,6 +235,14 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 	http.SetCookie(w, cookie)
 	s.run.logf("%s signed in to make requests", u.Name)
 	writeJSON(w, newSeerrUser(u))
+}
+
+// jellyfinError reports a Jellyfin server unified could not use, naming the
+// address set in jellyfin_url, which is the usual culprit.
+func (s *server) jellyfinError(w http.ResponseWriter, err error) {
+	msg := fmt.Sprintf("unified could not reach Jellyfin at %s (jellyfin_url): %v", s.conf.Get().JellyfinURL, err)
+	s.run.logf("%s", msg)
+	seerrError(w, http.StatusBadGateway, msg)
 }
 
 func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
