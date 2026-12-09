@@ -68,7 +68,8 @@ func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
 	v := s.subtitleView(it)
 	writeJSON(w, map[string]any{
 		"title": describe(m, []store.Item{it}), "mediaId": m.ID, "file": filepath.Base(it.Path),
-		"tracks": v.Tracks, "missing": v.Missing,
+		"fileGone": goneFrom(it),
+		"tracks":   v.Tracks, "missing": v.Missing,
 		"languages": nonNil(s.subs.languages()), "providers": providers,
 	})
 }
@@ -181,4 +182,12 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 	}
 	go s.subs.findForItems(context.Background(), ids)
 	writeJSONStatus(w, http.StatusAccepted, map[string]int{"items": len(ids)})
+}
+
+// goneFrom is where the library expects a video that is not there, or "".
+func goneFrom(it store.Item) string {
+	if _, err := os.Stat(it.Path); err != nil {
+		return it.Path
+	}
+	return ""
 }

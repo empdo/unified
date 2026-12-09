@@ -261,6 +261,8 @@ export interface ItemSubtitles extends Subtitles {
   title: string
   mediaId: number
   file: string
+  /** Where the library expects the video when it is not there; empty when it is. */
+  fileGone: string
   /** The wanted languages. */
   languages: string[]
   /** The subtitle sites set up, in the order they are tried. */

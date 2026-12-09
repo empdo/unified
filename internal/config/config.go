@@ -72,7 +72,13 @@ var defaults = map[string]func(*Config){
 	"max_active_downloads": func(c *Config) { c.MaxActiveDownloads = 3 },
 	"max_active_seeds":     func(c *Config) { c.MaxActiveSeeds = 3 },
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
+	"jellyfin_url":         func(c *Config) { c.JellyfinURL = DefaultJellyfinURL },
+	"subtitles.languages":  func(c *Config) { c.Subtitles.Languages = []string{"sv", "en"} },
 }
+
+// DefaultJellyfinURL is Jellyfin's address in a Docker network where it runs
+// as a container named jellyfin.
+const DefaultJellyfinURL = "http://jellyfin:8096"
 
 // OIDC is an OpenID Connect provider for signing in to the web UI, such as
 // Pocket ID, Authelia, Authentik or Keycloak.
@@ -189,7 +195,7 @@ password = ""
 # movies and shows from unified: point them at this server as their Seerr
 # server. They sign in with their account on this Jellyfin server. Empty
 # turns it off.
-jellyfin_url = ""
+jellyfin_url = "http://jellyfin:8096"
 
 # Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
 # Authentik, Keycloak...) instead of the password, which then no longer works.
@@ -210,7 +216,7 @@ users         = []
 # "consumer" at opensubtitles.com) and an account to download, and on Subdl
 # (a free API key from subdl.com) when OpenSubtitles has none.
 [subtitles]
-languages              = []
+languages              = ["sv", "en"]
 opensubtitles_api_key  = ""
 opensubtitles_username = ""
 opensubtitles_password = ""
@@ -284,7 +290,7 @@ func loadFile(path string) (*Config, error) {
 		return nil, err
 	}
 	for key, set := range defaults {
-		if !md.IsDefined(key) {
+		if !md.IsDefined(strings.Split(key, ".")...) {
 			set(&c)
 		}
 	}

@@ -110,3 +110,39 @@ func TestTemplateAndRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestSubtitleAndJellyfinDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	// A file written before these settings existed gets their defaults.
+	os.WriteFile(path, []byte("data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"), 0o600)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.JellyfinURL != DefaultJellyfinURL || strings.Join(c.Subtitles.Languages, ",") != "sv,en" {
+		t.Errorf("defaults: %q %v", c.JellyfinURL, c.Subtitles.Languages)
+	}
+	// Emptied on purpose, they stay empty, also once saved.
+	os.WriteFile(path, []byte("data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\njellyfin_url = \"\"\n[subtitles]\nlanguages = []\n"), 0o600)
+	l, err := NewLive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Update(func(c *Config) error { c.TMDBKey = "k"; return nil })
+	c, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.JellyfinURL != "" || len(c.Subtitles.Languages) != 0 {
+		t.Errorf("emptied: %q %v", c.JellyfinURL, c.Subtitles.Languages)
+	}
+	// A new config has them written out.
+	fresh := filepath.Join(dir, "new", "config.toml")
+	if err := WriteTemplate(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(fresh); err != nil || c.JellyfinURL != DefaultJellyfinURL || len(c.Subtitles.Languages) != 2 {
+		t.Errorf("new config: %v %q %v", err, c.JellyfinURL, c.Subtitles.Languages)
+	}
+}

@@ -166,7 +166,13 @@ func (c *client) json(method, path, body string, want int, out any) {
 }
 
 func TestSeerrOffWithoutJellyfin(t *testing.T) {
-	_, h := newTestServer(t, "")
+	s, h := newTestServer(t, "")
+	// A config without jellyfin_url gets Jellyfin's usual address.
+	if got := do(h, "GET", "/api/v1/status", "", "").Code; got != 200 {
+		t.Errorf("status with the default jellyfin_url: %d, want 200", got)
+	}
+	// Emptied, the API is off.
+	s.conf.Update(func(c *config.Config) error { c.JellyfinURL = ""; return nil })
 	if got := do(h, "GET", "/api/v1/status", "", "").Code; got != 404 {
 		t.Errorf("status without jellyfin_url: %d, want 404", got)
 	}

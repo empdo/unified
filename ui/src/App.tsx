@@ -43,7 +43,7 @@ export default function App() {
       page = <StoragePage />
       break
     case 'settings':
-      page = <SettingsPage />
+      page = <SettingsPage tab={route.parts[1]} />
       break
     case 'history':
       page = (

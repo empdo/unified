@@ -146,9 +146,23 @@ func (s *subtitler) embedded(path string) []subtitles.Track {
 	return tracks
 }
 
+// fileGone reports why a movie's or episode's file is not where the library
+// has it, as when it was moved or renamed outside unified, or "" when it is.
+func fileGone(m store.Media, it store.Item) string {
+	if _, err := os.Stat(it.Path); err != nil {
+		return fmt.Sprintf("the file of %s is no longer at %s; scan the library folders or download it again",
+			describe(m, []store.Item{it}), it.Path)
+	}
+	return ""
+}
+
 // Missing lists the wanted languages a movie or episode has no subtitle in.
+// A file that is gone needs none.
 func (s *subtitler) Missing(it store.Item) []string {
 	if it.State != store.Imported || it.Path == "" {
+		return nil
+	}
+	if _, err := os.Stat(it.Path); err != nil {
 		return nil
 	}
 	return subtitles.Missing(s.languages(), s.Have(it))
@@ -206,6 +220,10 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 	if it.Path == "" {
 		return "", errors.New("not in the library")
 	}
+	// Before downloading, which counts against the site's daily limit.
+	if gone := fileGone(m, it); gone != "" {
+		return "", errors.New(gone)
+	}
 	var p subtitles.Provider
 	for _, x := range s.providers() {
 		if x.Name() == r.Provider {
@@ -240,6 +258,9 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 // lacks, and saves the best of each: from OpenSubtitles, or from the next site
 // when it has none or no downloads left. It returns the languages found.
 func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Item) ([]string, error) {
+	if gone := fileGone(m, it); gone != "" {
+		return nil, errors.New(gone)
+	}
 	missing := s.Missing(it)
 	if len(missing) == 0 {
 		return nil, nil

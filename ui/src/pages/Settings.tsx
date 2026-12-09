@@ -1,8 +1,9 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type Indexer, type Quality, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
+import { href } from '../router'
 
 const RESOLUTIONS = ['2160p', '1080p', '720p', '576p', '480p']
 
@@ -36,7 +37,20 @@ const toForm = (s: Settings): Form => ({
   removePassword: false,
 })
 
-export default function SettingsPage() {
+// The groups of settings, each on a page of its own, with the form fields
+// whose changes it holds.
+const TABS = [
+  { id: 'sources', label: 'Sources', hint: 'Indexers, TMDB, Trakt', keys: ['indexers', 'tmdbKey', 'traktClientId'] },
+  { id: 'quality', label: 'Quality', hint: 'Resolutions, codecs, sizes', keys: ['quality'] },
+  { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB'] },
+  { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
+  { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
+  { id: 'access', label: 'Access', hint: 'Requests, login', keys: ['jellyfinUrl', 'newPassword', 'removePassword'] },
+  { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
+] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
+
+export default function SettingsPage({ tab: tabId }: { tab?: string }) {
+  const tab = TABS.find((t) => t.id === tabId) ?? TABS[0]
   const settings = useData(api.settings, [])
   const user = useContext(StatusContext)?.user ?? ''
   const [form, setForm] = useState<Form>()
@@ -47,10 +61,35 @@ export default function SettingsPage() {
     if (settings.data) setForm(toForm(settings.data))
   }, [settings.data])
 
+  // A new group starts at the top, not halfway down the last one, and its
+  // tab is in view in the row of tabs on a phone.
+  const firstTab = useRef(tab.id)
+  const nav = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (tab.id !== firstTab.current) window.scrollTo({ top: 0 })
+    firstTab.current = tab.id
+    const center = () => {
+      const row = nav.current
+      const current = row?.querySelector<HTMLElement>('[aria-current="page"]')
+      if (row && current && row.scrollWidth > row.clientWidth) {
+        const offset = current.getBoundingClientRect().left - row.getBoundingClientRect().left
+        row.scrollLeft += offset - (row.clientWidth - current.offsetWidth) / 2
+      }
+    }
+    center()
+    // The tabs widen once their font has loaded: center again then.
+    const current = nav.current?.querySelector('[aria-current="page"]')
+    if (!current || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(center)
+    watch.observe(current)
+    return () => watch.disconnect()
+  }, [tab.id, form !== undefined])
+
   if (settings.error) return <Notice kind="error">{settings.error}</Notice>
   if (!form || !settings.data) return <Spinner label="Loading settings…" />
   const s = settings.data
-  const dirty = JSON.stringify(form) !== JSON.stringify(toForm(s))
+  const saved0 = toForm(s)
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved0)
 
   const update = (change: Partial<Form>) => {
     setForm({ ...form, ...change })
@@ -95,342 +134,381 @@ export default function SettingsPage() {
         <h1>Settings</h1>
       </div>
 
-      <Section title="Indexers" hint="Torznab indexers, for example one per site in Prowlarr: http://host:9696/<id>/api">
-        {form.indexers.length === 0 && <p className="muted">No indexers yet.</p>}
-        {form.indexers.map((ix, i) => (
-          <IndexerRow
-            key={i}
-            indexer={ix}
-            onChange={(next) => update({ indexers: form.indexers.map((x, j) => (j === i ? next : x)) })}
-            onRemove={() => update({ indexers: form.indexers.filter((_, j) => j !== i) })}
-          />
-        ))}
-        <button
-          className="button"
-          onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '' }] })}
-        >
-          Add indexer
-        </button>
-      </Section>
-
-      <Section title="Metadata" hint="Titles, episode lists and posters come from TMDB.">
-        <Field label="TMDB API key" help="Free from themoviedb.org → Settings → API." group>
-          <SecretInput label="TMDB API key" value={form.tmdbKey} onChange={(v) => update({ tmdbKey: v })} />
-        </Field>
-        <Field
-          label="Trakt client ID"
-          help={
-            <>
-              Only for importing Trakt watchlists and lists on the Discover page. Create a free API app at{' '}
-              <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">
-                trakt.tv/oauth/applications
-              </a>{' '}
-              (any redirect URI works, e.g. urn:ietf:wg:oauth:2.0:oob) and paste its Client ID.
-            </>
-          }
-          group
-        >
-          <SecretInput
-            label="Trakt client ID"
-            value={form.traktClientId}
-            onChange={(v) => update({ traktClientId: v })}
-          />
-        </Field>
-      </Section>
-
-      <Section title="Quality" hint="Which releases are accepted, and which are preferred.">
-        <Field label="Resolutions" help="Accepted resolutions, most preferred first." group>
-          <ResolutionList value={form.quality.resolutions} onChange={(resolutions) => updateQuality({ resolutions })} />
-        </Field>
-        <Field label="Preferred codecs" help="Comma-separated. Releases with one of these rank higher.">
-          <input
-            value={form.quality.preferCodecs.join(', ')}
-            onChange={(e) =>
-              updateQuality({
-                preferCodecs: e.target.value
-                  .split(',')
-                  .map((c) => c.trim())
-                  .filter(Boolean),
-              })
-            }
-          />
-        </Field>
-        <div className="field-row">
-          <Field label="Max movie size (GB)">
-            <NumberInput value={form.quality.maxMovieGB} onChange={(maxMovieGB) => updateQuality({ maxMovieGB })} />
-          </Field>
-          <Field label="Max episode size (GB)">
-            <NumberInput
-              value={form.quality.maxEpisodeGB}
-              onChange={(maxEpisodeGB) => updateQuality({ maxEpisodeGB })}
-            />
-          </Field>
-          <Field label="Min seeders">
-            <NumberInput
-              value={form.quality.minSeeders}
-              step={1}
-              onChange={(minSeeders) => updateQuality({ minSeeders: Math.round(minSeeders) })}
-            />
-          </Field>
-        </div>
-      </Section>
-
-      <Section title="Seeding" hint="Finished downloads keep seeding after they are imported.">
-        <Field
-          label="Seed ratio"
-          help="Stop seeding once a download has uploaded this many times its size. 0 seeds until unified stops."
-        >
-          <NumberInput value={form.seedRatio} onChange={(seedRatio) => update({ seedRatio })} />
-        </Field>
-      </Section>
-
-      <Section
-        title="Speed and connections"
-        hint="Limits for all torrents together; 0 is no limit. A full upload is what slows the rest of the network down, so an upload limit a bit below your connection's upload speed helps most."
-      >
-        <div className="field-row">
-          <Field label="Max download (KiB/s)" help="1000 KiB/s is about 8 Mbit/s.">
-            <NumberInput
-              value={form.transfer.maxDownloadKBps}
-              step={100}
-              onChange={(v) => updateTransfer({ maxDownloadKBps: whole(v) })}
-            />
-          </Field>
-          <Field label="Max upload (KiB/s)">
-            <NumberInput
-              value={form.transfer.maxUploadKBps}
-              step={50}
-              onChange={(v) => updateTransfer({ maxUploadKBps: whole(v) })}
-            />
-          </Field>
-        </div>
-        <div className="field-row">
-          <Field label="Alternative limits from–to" help="Daily, e.g. 08:00-23:00 while people are home. Empty turns them off.">
-            <input
-              value={form.transfer.altSchedule}
-              placeholder="08:00-23:00"
-              spellCheck={false}
-              onChange={(e) => updateTransfer({ altSchedule: e.target.value })}
-            />
-          </Field>
-          <Field label="Alt. download (KiB/s)">
-            <NumberInput
-              value={form.transfer.altDownloadKBps}
-              step={100}
-              onChange={(v) => updateTransfer({ altDownloadKBps: whole(v) })}
-            />
-          </Field>
-          <Field label="Alt. upload (KiB/s)">
-            <NumberInput
-              value={form.transfer.altUploadKBps}
-              step={50}
-              onChange={(v) => updateTransfer({ altUploadKBps: whole(v) })}
-            />
-          </Field>
-        </div>
-        <div className="field-row">
-          <Field label="Downloads at once" help="The rest wait in line.">
-            <NumberInput
-              value={form.transfer.maxActiveDownloads}
-              step={1}
-              onChange={(v) => updateTransfer({ maxActiveDownloads: whole(v) })}
-            />
-          </Field>
-          <Field label="Seeding at once">
-            <NumberInput
-              value={form.transfer.maxActiveSeeds}
-              step={1}
-              onChange={(v) => updateTransfer({ maxActiveSeeds: whole(v) })}
-            />
-          </Field>
-          <Field label="Peer connections" help="In total; too many can overwhelm a home router.">
-            <NumberInput
-              value={form.transfer.maxConnections}
-              step={10}
-              onChange={(v) => updateTransfer({ maxConnections: whole(v) })}
-            />
-          </Field>
-        </div>
-      </Section>
-
-      <Section title="Storage" hint="Free space where downloads go is checked before anything new is downloaded.">
-        <Field
-          label="Keep free (GB)"
-          help="Releases that would leave less than this free are not grabbed. 0 turns the check off."
-        >
-          <NumberInput value={form.minFreeGB} step={5} onChange={(minFreeGB) => update({ minFreeGB })} />
-        </Field>
-      </Section>
-
-      <Section
-        title="Notifications"
-        hint="A message when something is imported, a download fails, the VPN drops, or disk space runs low."
-      >
-        <Field
-          label="Notification URL"
-          help="An ntfy topic (https://ntfy.sh/your-topic), a Discord webhook URL, or any URL that accepts a plain text POST. Empty sends none."
-          group
-        >
-          <NotifyInput value={form.notifyURL} onChange={(notifyURL) => update({ notifyURL })} />
-        </Field>
-      </Section>
-
-      <Section
-        title="Subtitles"
-        hint="Subtitles for what is in your library: looked for right after each import, and again every day while missing. Subtitles inside a video file count."
-      >
-        <Field label="Languages" help="Two-letter codes, most wanted first: sv, en. Empty looks for none.">
-          <input value={form.subtitles.languages} placeholder="sv, en" onChange={(e) => updateSubs({ languages: e.target.value })} />
-        </Field>
-        <Field
-          label="OpenSubtitles.com API key"
-          help={
-            <>
-              Tried first. Make a free API consumer at{' '}
-              <a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noreferrer">
-                opensubtitles.com/consumers
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="Settings" ref={nav}>
+          {TABS.map((t) => {
+            const changed = t.keys.some((k) => JSON.stringify(form[k]) !== JSON.stringify(saved0[k]))
+            return (
+              <a key={t.id} href={href(`/settings/${t.id}`)} aria-current={t.id === tab.id ? 'page' : undefined}>
+                <span className="settings-nav-label">
+                  {t.label}
+                  {changed && <span className="settings-dot" title="Unsaved changes" aria-label="unsaved changes" />}
+                </span>
+                <span className="settings-nav-hint">{t.hint}</span>
               </a>
-              . Downloads also need an account there: about 20 a day for free.
-            </>
-          }
-          group
-        >
-          <SecretInput
-            label="OpenSubtitles.com API key"
-            value={form.subtitles.openSubtitlesKey}
-            onChange={(v) => updateSubs({ openSubtitlesKey: v })}
-          />
-        </Field>
-        <div className="field-row">
-          <Field label="OpenSubtitles.com user name">
-            <input
-              autoComplete="off"
-              value={form.subtitles.openSubtitlesUser}
-              onChange={(e) => updateSubs({ openSubtitlesUser: e.target.value })}
-            />
-          </Field>
-          <Field label="Password" group>
-            <SecretInput
-              label="OpenSubtitles.com password"
-              value={form.subtitles.openSubtitlesPassword}
-              onChange={(v) => updateSubs({ openSubtitlesPassword: v })}
-            />
-          </Field>
-        </div>
-        <Field
-          label="Subdl API key"
-          help={
+            )
+          })}
+        </nav>
+        <div className="settings-content">
+          {tab.id === 'sources' && (
             <>
-              Used when OpenSubtitles has nothing or no downloads left. Free at{' '}
-              <a href="https://subdl.com" target="_blank" rel="noreferrer">
-                subdl.com
-              </a>
-              .
-            </>
-          }
-          group
-        >
-          <SecretInput label="Subdl API key" value={form.subtitles.subdlKey} onChange={(v) => updateSubs({ subdlKey: v })} />
-        </Field>
-      </Section>
-
-      <Section
-        title="Requests"
-        hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
-      >
-        <Field
-          label="Jellyfin server"
-          help="Its users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Use an address unified reaches directly, such as http://192.168.1.10:8096 or http://jellyfin:8096, rather than a public domain. In the app, enter this server's address where it asks for Seerr. Empty turns requests off."
-        >
-          <input
-            type="url"
-            placeholder="http://jellyfin:8096"
-            value={form.jellyfinUrl}
-            onChange={(e) => update({ jellyfinUrl: e.target.value })}
-          />
-        </Field>
-      </Section>
-
-      <Section
-        title="Login"
-        hint={s.oidcIssuer ? 'Signing in goes through your OIDC provider.' : 'A password for this web interface. Any user name works.'}
-      >
-        {s.oidcIssuer ? (
-          <>
-            <p className="muted small">
-              {user ? <>Signed in as {user} with </> : <>Signed in with </>}
-              <code>{s.oidcIssuer}</code>. The password is not used. Change this under [oidc] in the config file.
-            </p>
-            <button
-              className="button"
-              onClick={async () => {
-                await api.signOut()
-                window.location.href = './'
-              }}
-            >
-              Sign out
-            </button>
-          </>
-        ) : s.passwordFromEnv ? (
-          <p className="muted">The password is set by the UNIFIED_PASSWORD environment variable.</p>
-        ) : (
-          <>
-            <p className="muted small">{s.passwordSet ? 'A password is set.' : 'No password: anyone on your network can open this page.'}</p>
-            <Field label={s.passwordSet ? 'New password' : 'Password'}>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={form.newPassword}
-                disabled={form.removePassword}
-                onChange={(e) => update({ newPassword: e.target.value })}
-              />
-            </Field>
-            {s.passwordSet && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={form.removePassword}
-                  onChange={(e) => update({ removePassword: e.target.checked, newPassword: '' })}
+            <Section title="Indexers" hint="Torznab indexers, for example one per site in Prowlarr: http://host:9696/<id>/api">
+              {form.indexers.length === 0 && <p className="muted">No indexers yet.</p>}
+              {form.indexers.map((ix, i) => (
+                <IndexerRow
+                  key={i}
+                  indexer={ix}
+                  onChange={(next) => update({ indexers: form.indexers.map((x, j) => (j === i ? next : x)) })}
+                  onRemove={() => update({ indexers: form.indexers.filter((_, j) => j !== i) })}
                 />
-                Remove the password
-              </label>
-            )}
-          </>
-        )}
-      </Section>
+              ))}
+              <button
+                className="button"
+                onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '' }] })}
+              >
+                Add indexer
+              </button>
+            </Section>
 
-      <Section title="System" hint="Change these in the config file, then restart.">
-        <dl className="facts">
-          <dt>Config file</dt>
-          <dd>
-            <code>{s.fixed.configPath}</code>
-          </dd>
-          <dt>Downloads</dt>
-          <dd>
-            <code>{s.fixed.downloadDir}</code>
-          </dd>
-          <dt>Movies</dt>
-          <dd>
-            <code>{s.fixed.moviesDir}</code>
-          </dd>
-          <dt>TV</dt>
-          <dd>
-            <code>{s.fixed.tvDir}</code>
-          </dd>
-          <dt>Data</dt>
-          <dd>
-            <code>{s.fixed.dataDir}</code>
-          </dd>
-          <dt>Torrent port</dt>
-          <dd>{s.fixed.listenPort}</dd>
-          <dt>VPN interface</dt>
-          <dd>
-            {s.fixed.vpnInterface ? <code>{s.fixed.vpnInterface}</code> : <span className="muted">none</span>}
-            {s.fixed.vpnFromEnv && <span className="muted small"> (set by the container)</span>}
-          </dd>
-        </dl>
-      </Section>
+            <Section title="Metadata" hint="Titles, episode lists and posters come from TMDB.">
+              <Field label="TMDB API key" help="Free from themoviedb.org → Settings → API." group>
+                <SecretInput label="TMDB API key" value={form.tmdbKey} onChange={(v) => update({ tmdbKey: v })} />
+              </Field>
+              <Field
+                label="Trakt client ID"
+                help={
+                  <>
+                    Only for importing Trakt watchlists and lists on the Discover page. Create a free API app at{' '}
+                    <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">
+                      trakt.tv/oauth/applications
+                    </a>{' '}
+                    (any redirect URI works, e.g. urn:ietf:wg:oauth:2.0:oob) and paste its Client ID.
+                  </>
+                }
+                group
+              >
+                <SecretInput
+                  label="Trakt client ID"
+                  value={form.traktClientId}
+                  onChange={(v) => update({ traktClientId: v })}
+                />
+              </Field>
+            </Section>
+            </>
+          )}
+          {tab.id === 'quality' && (
+            <>
+            <Section title="Quality" hint="Which releases are accepted, and which are preferred.">
+              <Field label="Resolutions" help="Accepted resolutions, most preferred first." group>
+                <ResolutionList value={form.quality.resolutions} onChange={(resolutions) => updateQuality({ resolutions })} />
+              </Field>
+              <Field label="Preferred codecs" help="Comma-separated. Releases with one of these rank higher.">
+                <input
+                  value={form.quality.preferCodecs.join(', ')}
+                  onChange={(e) =>
+                    updateQuality({
+                      preferCodecs: e.target.value
+                        .split(',')
+                        .map((c) => c.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </Field>
+              <div className="field-row">
+                <Field label="Max movie size (GB)">
+                  <NumberInput value={form.quality.maxMovieGB} onChange={(maxMovieGB) => updateQuality({ maxMovieGB })} />
+                </Field>
+                <Field label="Max episode size (GB)">
+                  <NumberInput
+                    value={form.quality.maxEpisodeGB}
+                    onChange={(maxEpisodeGB) => updateQuality({ maxEpisodeGB })}
+                  />
+                </Field>
+                <Field label="Min seeders">
+                  <NumberInput
+                    value={form.quality.minSeeders}
+                    step={1}
+                    onChange={(minSeeders) => updateQuality({ minSeeders: Math.round(minSeeders) })}
+                  />
+                </Field>
+              </div>
+            </Section>
+            </>
+          )}
+          {tab.id === 'downloads' && (
+            <>
+            <Section title="Seeding" hint="Finished downloads keep seeding after they are imported.">
+              <Field
+                label="Seed ratio"
+                help="Stop seeding once a download has uploaded this many times its size. 0 seeds until unified stops."
+              >
+                <NumberInput value={form.seedRatio} onChange={(seedRatio) => update({ seedRatio })} />
+              </Field>
+            </Section>
 
+            <Section
+              title="Speed and connections"
+              hint="Limits for all torrents together; 0 is no limit. A full upload is what slows the rest of the network down, so an upload limit a bit below your connection's upload speed helps most."
+            >
+              <div className="field-row">
+                <Field label="Max download (KiB/s)" help="1000 KiB/s is about 8 Mbit/s.">
+                  <NumberInput
+                    value={form.transfer.maxDownloadKBps}
+                    step={100}
+                    onChange={(v) => updateTransfer({ maxDownloadKBps: whole(v) })}
+                  />
+                </Field>
+                <Field label="Max upload (KiB/s)">
+                  <NumberInput
+                    value={form.transfer.maxUploadKBps}
+                    step={50}
+                    onChange={(v) => updateTransfer({ maxUploadKBps: whole(v) })}
+                  />
+                </Field>
+              </div>
+              <div className="field-row">
+                <Field label="Alternative limits from–to" help="Daily, e.g. 08:00-23:00 while people are home. Empty turns them off.">
+                  <input
+                    value={form.transfer.altSchedule}
+                    placeholder="08:00-23:00"
+                    spellCheck={false}
+                    onChange={(e) => updateTransfer({ altSchedule: e.target.value })}
+                  />
+                </Field>
+                <Field label="Alt. download (KiB/s)">
+                  <NumberInput
+                    value={form.transfer.altDownloadKBps}
+                    step={100}
+                    onChange={(v) => updateTransfer({ altDownloadKBps: whole(v) })}
+                  />
+                </Field>
+                <Field label="Alt. upload (KiB/s)">
+                  <NumberInput
+                    value={form.transfer.altUploadKBps}
+                    step={50}
+                    onChange={(v) => updateTransfer({ altUploadKBps: whole(v) })}
+                  />
+                </Field>
+              </div>
+              <div className="field-row">
+                <Field label="Downloads at once" help="The rest wait in line.">
+                  <NumberInput
+                    value={form.transfer.maxActiveDownloads}
+                    step={1}
+                    onChange={(v) => updateTransfer({ maxActiveDownloads: whole(v) })}
+                  />
+                </Field>
+                <Field label="Seeding at once">
+                  <NumberInput
+                    value={form.transfer.maxActiveSeeds}
+                    step={1}
+                    onChange={(v) => updateTransfer({ maxActiveSeeds: whole(v) })}
+                  />
+                </Field>
+                <Field label="Peer connections" help="In total; too many can overwhelm a home router.">
+                  <NumberInput
+                    value={form.transfer.maxConnections}
+                    step={10}
+                    onChange={(v) => updateTransfer({ maxConnections: whole(v) })}
+                  />
+                </Field>
+              </div>
+            </Section>
+
+            <Section title="Storage" hint="Free space where downloads go is checked before anything new is downloaded.">
+              <Field
+                label="Keep free (GB)"
+                help="Releases that would leave less than this free are not grabbed. 0 turns the check off."
+              >
+                <NumberInput value={form.minFreeGB} step={5} onChange={(minFreeGB) => update({ minFreeGB })} />
+              </Field>
+            </Section>
+            </>
+          )}
+          {tab.id === 'subtitles' && (
+            <>
+            <Section
+              title="Subtitles"
+              hint="Subtitles for what is in your library: looked for right after each import, and again every day while missing. Subtitles inside a video file count."
+            >
+              <Field label="Languages" help="Two-letter codes, most wanted first: sv, en. Empty looks for none.">
+                <input value={form.subtitles.languages} onChange={(e) => updateSubs({ languages: e.target.value })} />
+              </Field>
+              <Field
+                label="OpenSubtitles.com API key"
+                help={
+                  <>
+                    Tried first. Make a free API consumer at{' '}
+                    <a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noreferrer">
+                      opensubtitles.com/consumers
+                    </a>
+                    . Downloads also need an account there: about 20 a day for free.
+                  </>
+                }
+                group
+              >
+                <SecretInput
+                  label="OpenSubtitles.com API key"
+                  value={form.subtitles.openSubtitlesKey}
+                  onChange={(v) => updateSubs({ openSubtitlesKey: v })}
+                />
+              </Field>
+              <div className="field-row">
+                <Field label="OpenSubtitles.com user name">
+                  <input
+                    autoComplete="off"
+                    value={form.subtitles.openSubtitlesUser}
+                    onChange={(e) => updateSubs({ openSubtitlesUser: e.target.value })}
+                  />
+                </Field>
+                <Field label="Password" group>
+                  <SecretInput
+                    label="OpenSubtitles.com password"
+                    value={form.subtitles.openSubtitlesPassword}
+                    onChange={(v) => updateSubs({ openSubtitlesPassword: v })}
+                  />
+                </Field>
+              </div>
+              <Field
+                label="Subdl API key"
+                help={
+                  <>
+                    Used when OpenSubtitles has nothing or no downloads left. Free at{' '}
+                    <a href="https://subdl.com" target="_blank" rel="noreferrer">
+                      subdl.com
+                    </a>
+                    .
+                  </>
+                }
+                group
+              >
+                <SecretInput label="Subdl API key" value={form.subtitles.subdlKey} onChange={(v) => updateSubs({ subdlKey: v })} />
+              </Field>
+            </Section>
+            </>
+          )}
+          {tab.id === 'notifications' && (
+            <>
+            <Section
+              title="Notifications"
+              hint="A message when something is imported, a download fails, the VPN drops, or disk space runs low."
+            >
+              <Field
+                label="Notification URL"
+                help="An ntfy topic (https://ntfy.sh/your-topic), a Discord webhook URL, or any URL that accepts a plain text POST. Empty sends none."
+                group
+              >
+                <NotifyInput value={form.notifyURL} onChange={(notifyURL) => update({ notifyURL })} />
+              </Field>
+            </Section>
+            </>
+          )}
+          {tab.id === 'access' && (
+            <>
+            <Section
+              title="Requests"
+              hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
+            >
+              <Field
+                label="Jellyfin server"
+                help="Its users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Use an address unified reaches directly, such as http://192.168.1.10:8096 or http://jellyfin:8096, rather than a public domain. In the app, enter this server's address where it asks for Seerr. Empty turns requests off."
+              >
+                <input
+                  type="url"
+                  value={form.jellyfinUrl}
+                  onChange={(e) => update({ jellyfinUrl: e.target.value })}
+                />
+              </Field>
+            </Section>
+
+            <Section
+              title="Login"
+              hint={s.oidcIssuer ? 'Signing in goes through your OIDC provider.' : 'A password for this web interface. Any user name works.'}
+            >
+              {s.oidcIssuer ? (
+                <>
+                  <p className="muted small">
+                    {user ? <>Signed in as {user} with </> : <>Signed in with </>}
+                    <code>{s.oidcIssuer}</code>. The password is not used. Change this under [oidc] in the config file.
+                  </p>
+                  <button
+                    className="button"
+                    onClick={async () => {
+                      await api.signOut()
+                      window.location.href = './'
+                    }}
+                  >
+                    Sign out
+                  </button>
+                </>
+              ) : s.passwordFromEnv ? (
+                <p className="muted">The password is set by the UNIFIED_PASSWORD environment variable.</p>
+              ) : (
+                <>
+                  <p className="muted small">{s.passwordSet ? 'A password is set.' : 'No password: anyone on your network can open this page.'}</p>
+                  <Field label={s.passwordSet ? 'New password' : 'Password'}>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={form.newPassword}
+                      disabled={form.removePassword}
+                      onChange={(e) => update({ newPassword: e.target.value })}
+                    />
+                  </Field>
+                  {s.passwordSet && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={form.removePassword}
+                        onChange={(e) => update({ removePassword: e.target.checked, newPassword: '' })}
+                      />
+                      Remove the password
+                    </label>
+                  )}
+                </>
+              )}
+            </Section>
+            </>
+          )}
+          {tab.id === 'system' && (
+            <>
+            <Section title="System" hint="Change these in the config file, then restart.">
+              <dl className="facts">
+                <dt>Config file</dt>
+                <dd>
+                  <code>{s.fixed.configPath}</code>
+                </dd>
+                <dt>Downloads</dt>
+                <dd>
+                  <code>{s.fixed.downloadDir}</code>
+                </dd>
+                <dt>Movies</dt>
+                <dd>
+                  <code>{s.fixed.moviesDir}</code>
+                </dd>
+                <dt>TV</dt>
+                <dd>
+                  <code>{s.fixed.tvDir}</code>
+                </dd>
+                <dt>Data</dt>
+                <dd>
+                  <code>{s.fixed.dataDir}</code>
+                </dd>
+                <dt>Torrent port</dt>
+                <dd>{s.fixed.listenPort}</dd>
+                <dt>VPN interface</dt>
+                <dd>
+                  {s.fixed.vpnInterface ? <code>{s.fixed.vpnInterface}</code> : <span className="muted">none</span>}
+                  {s.fixed.vpnFromEnv && <span className="muted small"> (set by the container)</span>}
+                </dd>
+              </dl>
+            </Section>
+            </>
+          )}
+
+        </div>
+      </div>
       <div className="savebar">
         {save.error && <span className="error-text">{save.error}</span>}
         {saved && !dirty && <span className="ok">Saved</span>}

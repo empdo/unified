@@ -746,7 +746,34 @@ table { width: 100%; border-collapse: collapse; }
 
 /* Settings */
 
-.settings { max-width: 760px; }
+.settings { max-width: 1040px; }
+.settings-layout { display: grid; grid-template-columns: 200px minmax(0, 760px); gap: 32px; align-items: start; }
+.settings-content { display: flex; flex-direction: column; gap: 24px; min-width: 0; padding-top: 4px; }
+.settings-content > section { margin: 0; }
+.settings-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav a {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 8px 12px; border-radius: 8px; border: 1px solid transparent; color: var(--text);
+}
+.settings-nav a:hover { background: var(--surface); text-decoration: none; }
+.settings-nav a[aria-current="page"] { background: var(--surface); border-color: var(--line); box-shadow: inset 3px 0 0 var(--accent); }
+.settings-nav-label { display: flex; align-items: center; gap: 6px; font: 700 semi-condensed 15px var(--narrow); text-transform: uppercase; letter-spacing: 0.03em; }
+.settings-nav-hint { font-size: 12.5px; color: var(--muted); }
+.settings-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+@media (max-width: 720px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  /* A row of tabs that scrolls sideways, as on a phone. */
+  .settings-nav {
+    position: static; flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none;
+    margin: 0 -16px; padding: 0 16px 2px;
+  }
+  .settings-nav::-webkit-scrollbar { display: none; }
+  /* Browsers leave the row's right padding out of what scrolls. */
+  .settings-nav::after { content: ""; flex: 0 0 10px; }
+  .settings-nav a { flex: none; padding: 7px 12px; border-color: var(--line); border-radius: 999px; }
+  .settings-nav a[aria-current="page"] { background: var(--ink); color: var(--bg); border-color: var(--ink); box-shadow: none; }
+  .settings-nav-hint { display: none; }
+}
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -1000,4 +1027,3 @@ table { width: 100%; border-collapse: collapse; }
 .subs-other { display: flex; gap: 6px; align-items: center; }
 .subs-other input { width: 7.5em; }
 .subs-started { flex-basis: 100%; margin: 0; }
-.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 16px; }

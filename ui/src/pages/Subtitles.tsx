@@ -20,7 +20,7 @@ export default function SubtitlesPage({ id }: { id: number }) {
   if (info.error && !info.data) return <Notice kind="error">{info.error}</Notice>
   if (!info.data) return <Spinner label="Loading…" />
   const s = info.data
-  const ready = s.providers.length > 0
+  const ready = s.providers.length > 0 && !s.fileGone
 
   const findMissing = async () => {
     setFound(undefined)
@@ -68,6 +68,12 @@ export default function SubtitlesPage({ id }: { id: number }) {
       <p className="muted small">
         <code>{s.file}</code>
       </p>
+      {s.fileGone && (
+        <Notice kind="error">
+          The video is no longer at <code>{s.fileGone}</code>. It may have been moved or renamed outside unified. Use
+          “Find files already on disk” on the Library page, or download it again.
+        </Notice>
+      )}
       {!ready && (
         <Notice kind="warn">
           No subtitle site is set up. Add an OpenSubtitles.com or Subdl key in <a href={href('/settings')}>Settings</a>.

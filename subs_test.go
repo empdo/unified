@@ -258,3 +258,29 @@ func TestSubtitleAPI(t *testing.T) {
 		t.Errorf("saved %+v", got)
 	}
 }
+
+func TestSubtitlesForAMovedFile(t *testing.T) {
+	f := newFakeSubtitleSites(t)
+	s, h, it := newSubtitleServer(t)
+	m, _ := s.st.Media(it.MediaID)
+	os.RemoveAll(filepath.Dir(it.Path))
+
+	// Nothing is searched or downloaded for a file that is gone, and the
+	// error says where it was expected.
+	if got := s.subs.Missing(it); got != nil {
+		t.Errorf("missing for a gone file: %v", got)
+	}
+	_, err := s.subs.FindMissing(context.Background(), m, it)
+	if err == nil || !strings.Contains(err.Error(), it.Path) || f.osHits.Load() != 0 {
+		t.Errorf("find: %v, %d searches", err, f.osHits.Load())
+	}
+	_, err = s.subs.Fetch(context.Background(), m, it, subtitles.Result{Provider: "OpenSubtitles", ID: "11", Language: "sv"})
+	if err == nil || !strings.Contains(err.Error(), "no longer at") {
+		t.Errorf("fetch: %v", err)
+	}
+	var info struct{ FileGone string }
+	json.Unmarshal(do(h, "GET", "/api/items/"+strconv.FormatInt(it.ID, 10)+"/subtitles", "", "").Body.Bytes(), &info)
+	if !strings.Contains(info.FileGone, it.Path) {
+		t.Errorf("fileGone %q", info.FileGone)
+	}
+}
