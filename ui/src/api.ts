@@ -201,6 +201,8 @@ export interface StatusResponse {
   seedRatio: number
   /** Movies and episodes imported since midnight. */
   arrivedToday: number
+  /** Who is signed in with OIDC; empty without it. */
+  user: string
 }
 
 /** A movie or show that arrived recently, for the library's front page. */
@@ -313,6 +315,8 @@ export interface Settings {
   transfer: Transfer
   passwordSet: boolean
   passwordFromEnv: boolean
+  /** The OIDC provider the web UI signs in with; empty when the password is used. */
+  oidcIssuer: string
   fixed: {
     dataDir: string
     downloadDir: string
@@ -346,6 +350,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
+  // An OIDC session ran out: sign in again. The page is always at the app's
+  // root, so this relative path works under any prefix.
+  if (res.status === 401 && res.headers.get('X-Unified-Login') === 'oidc') {
+    window.location.href = 'auth/login'
+    return new Promise<T>(() => {})
+  }
   if (!res.ok) {
     let message = res.statusText
     try {
@@ -367,6 +377,7 @@ const q = (params: Record<string, string | number | undefined>) => {
 
 export const api = {
   status: () => request<StatusResponse>('GET', 'api/status'),
+  signOut: () => request<void>('POST', 'auth/logout'),
   library: () => request<MediaSummary[]>('GET', 'api/library'),
   media: (id: number) => request<MediaDetail>('GET', `api/media/${id}`),
   addMedia: (kind: Kind, tmdbId: number, wantAll: boolean) =>

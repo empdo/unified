@@ -54,9 +54,12 @@ type Config struct {
 	// Address of a Jellyfin server, e.g. "http://jellyfin:8096". When set,
 	// apps made for Seerr (mako, Streamyfin) can request movies and shows
 	// from unified, signing in with their Jellyfin account.
-	JellyfinURL string    `toml:"jellyfin_url"`
-	Quality     Quality   `toml:"quality"`
-	Indexers    []Indexer `toml:"indexer"`
+	JellyfinURL string `toml:"jellyfin_url"`
+	// Sign in to the web UI with an OpenID Connect provider; when set up,
+	// it replaces the password.
+	OIDC     OIDC      `toml:"oidc"`
+	Quality  Quality   `toml:"quality"`
+	Indexers []Indexer `toml:"indexer"`
 }
 
 // Defaults for settings a config file leaves out, as files written before
@@ -69,6 +72,24 @@ var defaults = map[string]func(*Config){
 	"max_active_seeds":     func(c *Config) { c.MaxActiveSeeds = 3 },
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
 }
+
+// OIDC is an OpenID Connect provider for signing in to the web UI, such as
+// Pocket ID, Authelia, Authentik or Keycloak.
+type OIDC struct {
+	// The provider's issuer URL, where /.well-known/openid-configuration is.
+	Issuer       string `toml:"issuer"`
+	ClientID     string `toml:"client_id"`
+	ClientSecret string `toml:"client_secret"`
+	// Where the provider sends people back after signing in. Empty: the
+	// address unified is opened at, plus /auth/callback.
+	RedirectURL string `toml:"redirect_url"`
+	// Who may sign in, by email or user name. Empty: anyone the provider
+	// signs in for this client.
+	Users []string `toml:"users"`
+}
+
+// Enabled reports whether the web UI signs in with OIDC.
+func (o OIDC) Enabled() bool { return o.Issuer != "" && o.ClientID != "" }
 
 type Quality struct {
 	// Accepted resolutions, most preferred first.
@@ -154,6 +175,20 @@ password = ""
 # server. They sign in with their account on this Jellyfin server. Empty
 # turns it off.
 jellyfin_url = ""
+
+# Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
+# Authentik, Keycloak...) instead of the password, which then no longer works.
+# Register unified with the provider as a confidential client with the
+# redirect URI https://<unified's address>/auth/callback.
+[oidc]
+issuer        = ""   # e.g. "https://id.example.com"
+client_id     = ""
+client_secret = ""
+# Who may sign in, by email or user name; empty lets in anyone the provider
+# signs in. Set it with a provider anyone can sign up at, such as Google.
+users         = []
+# Only needed if unified can't tell its own address, e.g. behind some proxies.
+# redirect_url = "https://unified.example.com/auth/callback"
 
 [quality]
 resolutions    = ["1080p", "720p"]   # most preferred first
@@ -297,6 +332,7 @@ func FromEnv(setting string) bool {
 func (c *Config) clone() *Config {
 	n := *c
 	n.Indexers = slices.Clone(c.Indexers)
+	n.OIDC.Users = slices.Clone(c.OIDC.Users)
 	n.Quality.Resolutions = slices.Clone(c.Quality.Resolutions)
 	n.Quality.PreferCodecs = slices.Clone(c.Quality.PreferCodecs)
 	return &n

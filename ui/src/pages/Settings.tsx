@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { api, type Indexer, type Quality, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
+import { StatusContext } from '../status'
 
 const RESOLUTIONS = ['2160p', '1080p', '720p', '576p', '480p']
 
@@ -35,6 +36,7 @@ const toForm = (s: Settings): Form => ({
 
 export default function SettingsPage() {
   const settings = useData(api.settings, [])
+  const user = useContext(StatusContext)?.user ?? ''
   const [form, setForm] = useState<Form>()
   const [saved, setSaved] = useState(false)
   const save = useAction()
@@ -280,8 +282,27 @@ export default function SettingsPage() {
         </Field>
       </Section>
 
-      <Section title="Login" hint="A password for this web interface. Any user name works.">
-        {s.passwordFromEnv ? (
+      <Section
+        title="Login"
+        hint={s.oidcIssuer ? 'Signing in goes through your OIDC provider.' : 'A password for this web interface. Any user name works.'}
+      >
+        {s.oidcIssuer ? (
+          <>
+            <p className="muted small">
+              {user ? <>Signed in as {user} with </> : <>Signed in with </>}
+              <code>{s.oidcIssuer}</code>. The password is not used. Change this under [oidc] in the config file.
+            </p>
+            <button
+              className="button"
+              onClick={async () => {
+                await api.signOut()
+                window.location.href = './'
+              }}
+            >
+              Sign out
+            </button>
+          </>
+        ) : s.passwordFromEnv ? (
           <p className="muted">The password is set by the UNIFIED_PASSWORD environment variable.</p>
         ) : (
           <>

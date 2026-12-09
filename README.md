@@ -32,6 +32,23 @@ The Downloads page shows how much has been downloaded and uploaded in all,
 and since unified started, and what is moving right now; while anything
 downloads or uploads, its speed is also shown next to the tabs.
 
+### Signing in with OIDC
+
+Instead of the password, the web UI can sign in through an OpenID Connect
+provider such as Pocket ID, Authelia, Authentik or Keycloak. Register unified
+there as a confidential client with the redirect URI
+`https://<unified's address>/auth/callback`, then fill in `[oidc]` in the
+config file: `issuer`, `client_id` and `client_secret`. Opening unified then
+goes to the provider, and back once signed in; a sign-in lasts 30 days.
+`users` limits who may sign in, by email or user name. Leave it empty only
+when the provider itself decides who may use unified, never with one anyone
+can sign up at, such as Google.
+
+With OIDC set up the password no longer works, also not for scripts. The
+Seerr API keeps signing in with Jellyfin, and `/health` stays open. If
+unified can't tell the address it is opened at, behind some proxies, set
+`redirect_url`.
+
 ### Requests from mako, Streamyfin and other Seerr apps
 
 unified answers the part of Seerr's API that apps use to search and request,
@@ -180,6 +197,7 @@ The image builds for amd64 and arm64:
     indexers.go            backing off indexers that fail
     api.go, api_library.go JSON API for the web UI, and serving the built app
     seerr.go               Seerr-compatible API for requests from apps
+    oidc.go                signing in to the web UI with OpenID Connect
     ui/                    the web UI (React, TypeScript, Vite)
     Dockerfile, docker/    container image and its startup script
     internal/config        TOML config

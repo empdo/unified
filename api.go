@@ -43,6 +43,9 @@ type server struct {
 	scanMu  sync.Mutex
 
 	// The last storage report; walking the library takes a moment.
+	// Sign-ins to the web UI with OIDC.
+	oidc oidcAuth
+
 	storageMu   sync.Mutex
 	storageAt   time.Time
 	storageLast []folderView
@@ -125,17 +128,37 @@ func (s *server) routes() http.Handler {
 
 	outer := http.NewServeMux()
 	outer.HandleFunc("GET /health", s.health)
+	outer.HandleFunc("GET /auth/login", s.oidcLogin)
+	outer.HandleFunc("GET /auth/callback", s.oidcCallback)
+	outer.HandleFunc("POST /auth/logout", s.oidcLogout)
 	// For apps made for Seerr; they sign in with Jellyfin, not the password.
 	outer.Handle("/api/v1/", s.seerrRoutes())
 	outer.Handle("/", s.requireLogin(api))
 	return outer
 }
 
-// requireLogin asks for the configured password with HTTP basic auth. Any
-// user name is accepted. The password is read per request, so changing it in
-// the settings applies at once.
+// requireLogin lets in whom OIDC signed in, when it is set up; otherwise it
+// asks for the configured password with HTTP basic auth, accepting any user
+// name. Both are read per request, so changes apply at once.
 func (s *server) requireLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.conf.Get().OIDC.Enabled() {
+			if s.webUser(r) != "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			// Opening the app goes to the provider. Relative, so a path
+			// prefix in front of unified stays.
+			if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+				w.Header().Set("Location", "auth/login")
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+			// The app sends people to sign in again when it sees this.
+			w.Header().Set("X-Unified-Login", "oidc")
+			writeError(w, http.StatusUnauthorized, errors.New("signed out; sign in again"))
+			return
+		}
 		if pw := s.conf.Get().Password; pw != "" {
 			_, given, _ := r.BasicAuth()
 			want, got := sha256.Sum256([]byte(pw)), sha256.Sum256([]byte(given))
@@ -222,9 +245,11 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		st.Log = []string{}
 	}
 	writeJSON(w, map[string]any{
-		"status":    st,
-		"recent":    recent,
-		"tmdb":      s.conf.Get().TMDBKey != "",
+		"status": st,
+		"recent": recent,
+		"tmdb":   s.conf.Get().TMDBKey != "",
+		// Who is signed in with OIDC, "" without it.
+		"user":      s.webUser(r),
 		"indexers":  len(s.conf.Get().Indexers),
 		"seedRatio": s.conf.Get().SeedRatio,
 		// Movies and episodes imported since midnight, for the dateline.
@@ -768,6 +793,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"notifyURL":       c.NotifyURL,
 		"jellyfinUrl":     c.JellyfinURL,
 		"passwordSet":     live.Password != "",
+		"oidcIssuer":      oidcIssuer(live),
 		"passwordFromEnv": config.FromEnv("password"),
 		// Shown for reference; these change in the config file and need a restart.
 		"fixed": map[string]any{
@@ -974,4 +1000,12 @@ func (s *server) debugPeers(w http.ResponseWriter, r *http.Request) {
 
 `)
 	s.run.eng.WriteStatus(w)
+}
+
+// oidcIssuer is the provider the web UI signs in with, "" without OIDC.
+func oidcIssuer(c *config.Config) string {
+	if c.OIDC.Enabled() {
+		return c.OIDC.Issuer
+	}
+	return ""
 }

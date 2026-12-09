@@ -22,6 +22,12 @@ CREATE TABLE IF NOT EXISTS sessions (
 	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	expires TEXT NOT NULL             -- RFC 3339
 );
+-- Web UI sessions of people signed in with OIDC, by a hash of their cookie.
+CREATE TABLE IF NOT EXISTS web_sessions (
+	token   TEXT PRIMARY KEY,
+	name    TEXT NOT NULL,            -- who: email or user name
+	expires TEXT NOT NULL             -- RFC 3339
+);
 `
 
 type User struct {
@@ -84,5 +90,37 @@ func (s *Store) SessionUser(token string) (User, error) {
 
 func (s *Store) RemoveSession(token string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE token = ?`, hashToken(token))
+	return err
+}
+
+// AddWebSession signs someone in to the web UI with a token until it
+// expires. Expired sessions are dropped meanwhile.
+func (s *Store) AddWebSession(token, name string, expires time.Time) error {
+	if _, err := s.db.Exec(`DELETE FROM web_sessions WHERE expires < ?`, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO web_sessions (token, name, expires) VALUES (?, ?, ?)`,
+		hashToken(token), name, expires.UTC().Format(time.RFC3339))
+	return err
+}
+
+// WebSession returns who a web UI session token belongs to.
+func (s *Store) WebSession(token string) (name string, err error) {
+	var expires string
+	err = s.db.QueryRow(`SELECT name, expires FROM web_sessions WHERE token = ?`, hashToken(token)).Scan(&name, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNoSession
+	}
+	if err != nil {
+		return "", err
+	}
+	if t, _ := time.Parse(time.RFC3339, expires); time.Now().After(t) {
+		return "", ErrNoSession
+	}
+	return name, nil
+}
+
+func (s *Store) RemoveWebSession(token string) error {
+	_, err := s.db.Exec(`DELETE FROM web_sessions WHERE token = ?`, hashToken(token))
 	return err
 }
