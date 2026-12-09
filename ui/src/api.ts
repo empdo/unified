@@ -308,6 +308,8 @@ export interface Settings {
   /** 0 turns the free space check off. */
   minFreeGB: number
   notifyURL: string
+  /** Jellyfin server whose users may request through the Seerr API; empty: off. */
+  jellyfinUrl: string
   transfer: Transfer
   passwordSet: boolean
   passwordFromEnv: boolean
@@ -331,6 +333,7 @@ export interface SettingsUpdate {
   seedRatio: number
   minFreeGB: number
   notifyURL: string
+  jellyfinUrl: string
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */
   password?: string

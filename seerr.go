@@ -1,0 +1,945 @@
+package main
+
+// A part of Seerr's API (https://github.com/seerr-team/seerr), so apps made
+// for Seerr, such as mako and Streamyfin, can search for movies and shows
+// and request them from unified. Users sign in with their account on the
+// Jellyfin server in jellyfin_url, as with Seerr. A request adds the title to
+// the library as wanted; the library is the list of requests, so what is
+// added in the web UI or from a list shows up as requested too.
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"time"
+
+	"unified/internal/jellyfin"
+	"unified/internal/store"
+	"unified/internal/tmdb"
+)
+
+const (
+	// Seerr's own cookie name.
+	seerrCookie = "connect.sid"
+	sessionLife = 30 * 24 * time.Hour
+	// The Seerr version this API follows, for apps that check it.
+	seerrVersion = "2.7.3"
+)
+
+// Seerr's MediaStatus.
+const (
+	statusUnknown    = 1
+	statusProcessing = 3
+	statusPartial    = 4
+	statusAvailable  = 5
+)
+
+// Seerr's MediaRequestStatus. Requests to unified are approved at once.
+const (
+	requestApproved  = 2
+	requestCompleted = 5
+)
+
+// Seerr's Permission flags.
+const (
+	permAdmin       = 2
+	permRequest     = 32
+	permAutoApprove = 128
+)
+
+func (s *server) seerrRoutes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/status", s.seerrStatus)
+	mux.HandleFunc("GET /api/v1/settings/public", s.seerrPublicSettings)
+	mux.HandleFunc("POST /api/v1/auth/jellyfin", s.seerrSignIn)
+	mux.HandleFunc("POST /api/v1/auth/jellyfin/quickconnect/initiate", s.seerrQuickConnect)
+	mux.HandleFunc("POST /api/v1/auth/jellyfin/quickconnect/authenticate", s.seerrQuickConnectDone)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.seerrSignOut)
+	mux.HandleFunc("GET /api/v1/auth/me", s.signedIn(s.seerrMe))
+	mux.HandleFunc("GET /api/v1/search", s.signedIn(s.seerrSearch))
+	mux.HandleFunc("GET /api/v1/movie/{id}", s.signedIn(s.seerrMovie))
+	mux.HandleFunc("GET /api/v1/tv/{id}", s.signedIn(s.seerrShow))
+	mux.HandleFunc("GET /api/v1/tv/{id}/season/{season}", s.signedIn(s.seerrSeason))
+	mux.HandleFunc("GET /api/v1/request", s.signedIn(s.seerrRequests))
+	mux.HandleFunc("POST /api/v1/request", s.signedIn(s.seerrRequest))
+	mux.HandleFunc("GET /api/v1/request/{id}", s.signedIn(s.seerrGetRequest))
+	mux.HandleFunc("DELETE /api/v1/request/{id}", s.signedIn(s.seerrWithdraw))
+	mux.HandleFunc("DELETE /api/v1/media/{id}/file", s.signedIn(s.seerrDeleteFiles))
+	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
+		seerrError(w, http.StatusNotFound, "unified does not offer this part of Seerr's API")
+	})
+	// Without a Jellyfin server nobody can sign in, so the API is off and
+	// apps looking for Seerr here move on.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.conf.Get().JellyfinURL == "" {
+			seerrError(w, http.StatusNotFound, "requests are off: set jellyfin_url in unified's settings")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// seerrError answers as Seerr does, with a message apps show as it is.
+func seerrError(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"message": message})
+}
+
+func writeJSONStatus(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *server) seerrStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"version": seerrVersion, "commitTag": "unified",
+		"updateAvailable": false, "commitsBehind": 0, "restartRequired": false,
+	})
+}
+
+func (s *server) seerrPublicSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"initialized": true, "applicationTitle": "unified", "applicationUrl": "",
+		"mediaServerType": 2, // Jellyfin
+		"localLogin":      false, "mediaServerLogin": true,
+		"movie4kEnabled": false, "series4kEnabled": false,
+		"partialRequestsEnabled": true, "enableSpecialEpisodes": false,
+		"locale": "en", "region": "", "originalLanguage": "",
+	})
+}
+
+// Signing in.
+
+type seerrUser struct {
+	ID               int64  `json:"id"`
+	Email            string `json:"email"`
+	Username         string `json:"username"`
+	JellyfinUsername string `json:"jellyfinUsername"`
+	JellyfinUserID   string `json:"jellyfinUserId"`
+	DisplayName      string `json:"displayName"`
+	Permissions      int    `json:"permissions"`
+	UserType         int    `json:"userType"` // 3: Jellyfin
+	Avatar           string `json:"avatar"`
+}
+
+func newSeerrUser(u store.User) seerrUser {
+	perms := permRequest | permAutoApprove
+	if u.Admin {
+		perms = permAdmin
+	}
+	return seerrUser{
+		ID: u.ID, Email: u.Name, Username: u.Name, JellyfinUsername: u.Name, JellyfinUserID: u.JellyfinID,
+		DisplayName: u.Name, Permissions: perms, UserType: 3, Avatar: "",
+	}
+}
+
+// Who made requests in unified itself, or that came from a list.
+var unifiedUser = seerrUser{DisplayName: "unified", Username: "unified", Permissions: permAdmin, UserType: 3}
+
+func (s *server) jellyfin() *jellyfin.Client { return jellyfin.New(s.conf.Get().JellyfinURL) }
+
+func (s *server) seerrSignIn(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		seerrError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	u, err := s.jellyfin().SignIn(req.Username, req.Password)
+	s.startSession(w, r, u, err)
+}
+
+func (s *server) seerrQuickConnect(w http.ResponseWriter, r *http.Request) {
+	code, secret, err := s.jellyfin().QuickConnect()
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, "Quick Connect is not available on the Jellyfin server: "+err.Error())
+		return
+	}
+	writeJSON(w, map[string]string{"code": code, "secret": secret})
+}
+
+func (s *server) seerrQuickConnectDone(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || req.Secret == "" {
+		seerrError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	u, err := s.jellyfin().QuickConnectUser(req.Secret)
+	s.startSession(w, r, u, err)
+}
+
+// startSession signs in whom Jellyfin accepted, with a session cookie.
+func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfin.User, err error) {
+	switch {
+	case errors.Is(err, jellyfin.ErrDenied):
+		seerrError(w, http.StatusForbidden, "Jellyfin did not accept the sign-in")
+		return
+	case err != nil:
+		seerrError(w, http.StatusInternalServerError, "could not reach Jellyfin: "+err.Error())
+		return
+	}
+	u, err := s.st.SaveUser(store.User{JellyfinID: ju.ID, Name: ju.Name, Admin: ju.Admin})
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	b := make([]byte, 32)
+	rand.Read(b)
+	token := hex.EncodeToString(b)
+	expires := time.Now().Add(sessionLife)
+	if err := s.st.AddSession(token, u.ID, expires); err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: seerrCookie, Value: token, Path: "/", Expires: expires, HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+	})
+	s.run.logf("%s signed in to make requests", u.Name)
+	writeJSON(w, newSeerrUser(u))
+}
+
+func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(seerrCookie); err == nil {
+		s.st.RemoveSession(c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
+	writeJSON(w, map[string]string{"status": "ok"})
+}
+
+// signedIn passes on requests from a signed-in user; others get a 401, which
+// apps take as the sign to sign in.
+func (s *server) signedIn(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(seerrCookie)
+		if err != nil {
+			seerrError(w, http.StatusUnauthorized, "You do not have permission to access this endpoint")
+			return
+		}
+		u, err := s.st.SessionUser(c.Value)
+		if errors.Is(err, store.ErrNoSession) {
+			seerrError(w, http.StatusUnauthorized, "You do not have permission to access this endpoint")
+			return
+		}
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		next(w, r, u)
+	}
+}
+
+func (s *server) seerrMe(w http.ResponseWriter, r *http.Request, u store.User) {
+	writeJSON(w, newSeerrUser(u))
+}
+
+// What the library has of a title, in Seerr's terms.
+
+type seerrMediaInfo struct {
+	ID               int64             `json:"id"`
+	TMDBID           int               `json:"tmdbId"`
+	MediaType        string            `json:"mediaType"`
+	Status           int               `json:"status"`
+	Status4k         int               `json:"status4k"`
+	DownloadStatus   []seerrDownload   `json:"downloadStatus"`
+	DownloadStatus4k []seerrDownload   `json:"downloadStatus4k"`
+	Requests         []seerrRequestOut `json:"requests,omitempty"`
+	Seasons          []seerrSeason     `json:"seasons"`
+}
+
+type seerrSeason struct {
+	ID           int64 `json:"id"`
+	SeasonNumber int   `json:"seasonNumber"`
+	Status       int   `json:"status"`
+	Status4k     int   `json:"status4k"`
+}
+
+// seerrDownload is one entry of Radarr's or Sonarr's queue as Seerr passes
+// it on. A season pack has one per episode, all with the torrent's size.
+type seerrDownload struct {
+	ExternalID              int64            `json:"externalId"`
+	Title                   string           `json:"title"`
+	Status                  string           `json:"status"`
+	MediaType               string           `json:"mediaType"`
+	Size                    int64            `json:"size"`
+	SizeLeft                int64            `json:"sizeLeft"`
+	TimeLeft                string           `json:"timeLeft,omitempty"`
+	EstimatedCompletionTime *time.Time       `json:"estimatedCompletionTime,omitempty"`
+	Episode                 *seerrEpisodeRef `json:"episode,omitempty"`
+}
+
+type seerrEpisodeRef struct {
+	SeasonNumber  int `json:"seasonNumber"`
+	EpisodeNumber int `json:"episodeNumber"`
+}
+
+type seerrSeasonRequest struct {
+	ID           int `json:"id"`
+	SeasonNumber int `json:"seasonNumber"`
+	Status       int `json:"status"`
+}
+
+type seerrRequestOut struct {
+	ID          int64                `json:"id"`
+	Status      int                  `json:"status"`
+	Type        string               `json:"type"`
+	Is4k        bool                 `json:"is4k"`
+	Media       *seerrMediaInfo      `json:"media,omitempty"`
+	RequestedBy seerrUser            `json:"requestedBy"`
+	ModifiedBy  *seerrUser           `json:"modifiedBy"`
+	Seasons     []seerrSeasonRequest `json:"seasons"`
+}
+
+func seerrType(kind string) string {
+	if kind == "show" {
+		return "tv"
+	}
+	return "movie"
+}
+
+// mediaStatus is where a title stands. A movie, or a season, is available
+// once everything of it that has aired is in the library, partly available
+// with some of it, and processing while some of it is wanted.
+func mediaStatus(m store.Media, items []store.Item) (status int, seasons []seerrSeason) {
+	today := time.Now().Format("2006-01-02")
+	type tally struct{ imported, active, airedMissing int }
+	bySeason := map[int]*tally{}
+	var order []int
+	for _, it := range items {
+		t := bySeason[it.Season]
+		if t == nil {
+			t = &tally{}
+			bySeason[it.Season] = t
+			order = append(order, it.Season)
+		}
+		switch it.State {
+		case store.Imported:
+			t.imported++
+			continue
+		case store.Wanted, store.Downloading:
+			t.active++
+		}
+		if !m.IsShow() || (it.AirDate != "" && it.AirDate <= today) {
+			t.airedMissing++
+		}
+	}
+	statusOf := func(t *tally) int {
+		switch {
+		case t.imported > 0 && t.airedMissing == 0:
+			return statusAvailable
+		case t.imported > 0:
+			return statusPartial
+		case t.active > 0:
+			return statusProcessing
+		}
+		return statusUnknown
+	}
+	if !m.IsShow() {
+		if t := bySeason[0]; t != nil {
+			return statusOf(t), []seerrSeason{}
+		}
+		return statusUnknown, []seerrSeason{}
+	}
+	sort.Ints(order)
+	seasons = []seerrSeason{}
+	var available, some, processing, counted int
+	for _, n := range order {
+		t := bySeason[n]
+		st := statusOf(t)
+		seasons = append(seasons, seerrSeason{ID: m.ID*1000 + int64(n), SeasonNumber: n, Status: st, Status4k: statusUnknown})
+		if n == 0 {
+			continue
+		}
+		switch st {
+		case statusAvailable:
+			available++
+			some++
+		case statusPartial:
+			some++
+		case statusProcessing:
+			processing++
+		}
+		// Seasons not out yet don't keep a show from being available.
+		if t.imported > 0 || t.airedMissing > 0 {
+			counted++
+		}
+	}
+	switch {
+	case counted > 0 && available >= counted:
+		return statusAvailable, seasons
+	case some > 0:
+		return statusPartial, seasons
+	case processing > 0:
+		return statusProcessing, seasons
+	}
+	return statusUnknown, seasons
+}
+
+// request is what the library wants of a title, as a Seerr request: one
+// per title, with the seasons that have anything wanted or in the library.
+// Without any, there is no request.
+func request(m store.Media, items []store.Item) (seerrRequestOut, bool) {
+	type tally struct{ any, active bool }
+	bySeason := map[int]*tally{}
+	var order []int
+	for _, it := range items {
+		if it.State == store.Ignored {
+			continue
+		}
+		t := bySeason[it.Season]
+		if t == nil {
+			t = &tally{}
+			bySeason[it.Season] = t
+			order = append(order, it.Season)
+		}
+		t.any = true
+		t.active = t.active || it.State != store.Imported
+	}
+	if len(order) == 0 {
+		return seerrRequestOut{}, false
+	}
+	sort.Ints(order)
+	req := seerrRequestOut{ID: m.ID, Status: requestCompleted, Type: seerrType(m.Kind), RequestedBy: unifiedUser, Seasons: []seerrSeasonRequest{}}
+	for _, n := range order {
+		st := requestCompleted
+		if bySeason[n].active {
+			st = requestApproved
+			req.Status = requestApproved
+		}
+		if m.IsShow() {
+			req.Seasons = append(req.Seasons, seerrSeasonRequest{ID: int(m.ID)*1000 + n, SeasonNumber: n, Status: st})
+		}
+	}
+	return req, true
+}
+
+// downloads lists the running and queued downloads of each title, by its
+// library id.
+func (s *server) downloads() map[int64][]Progress {
+	st := s.run.Snapshot()
+	out := map[int64][]Progress{}
+	for _, p := range slices.Concat(st.Active, st.Queued) {
+		out[p.MediaID] = append(out[p.MediaID], p)
+	}
+	return out
+}
+
+func (s *server) downloadStatus(m store.Media, running []Progress) []seerrDownload {
+	out := []seerrDownload{}
+	now := time.Now()
+	for _, p := range running {
+		d := seerrDownload{
+			ExternalID: p.ID, Title: p.Name, Status: p.Status, MediaType: seerrType(m.Kind),
+			Size: p.Total, SizeLeft: max(p.Total-p.Done, 0),
+		}
+		if p.Rate > 0 && d.SizeLeft > 0 {
+			left := time.Duration(float64(d.SizeLeft) / p.Rate * float64(time.Second)).Round(time.Second)
+			eta := now.Add(left)
+			d.EstimatedCompletionTime = &eta
+			d.TimeLeft = fmt.Sprintf("%02d:%02d:%02d", int(left.Hours()), int(left.Minutes())%60, int(left.Seconds())%60)
+		}
+		if !m.IsShow() {
+			out = append(out, d)
+			continue
+		}
+		items, _ := s.st.DownloadItems(p.ID)
+		for _, it := range items {
+			e := d
+			e.Episode = &seerrEpisodeRef{it.Season, it.Episode}
+			out = append(out, e)
+		}
+		if len(items) == 0 {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// mediaInfo is what the library has of a title, or nil when it is not in it.
+func (s *server) mediaInfo(kind string, tmdbID int, running map[int64][]Progress) (*seerrMediaInfo, error) {
+	id := s.st.MediaByTMDB(kind, tmdbID)
+	if id == 0 {
+		return nil, nil
+	}
+	m, err := s.st.Media(id)
+	if err != nil {
+		return nil, err
+	}
+	return s.mediaInfoOf(m, running, true)
+}
+
+func (s *server) mediaInfoOf(m store.Media, running map[int64][]Progress, withRequests bool) (*seerrMediaInfo, error) {
+	items, err := s.st.Items(m.ID)
+	if err != nil {
+		return nil, err
+	}
+	status, seasons := mediaStatus(m, items)
+	info := &seerrMediaInfo{
+		ID: m.ID, TMDBID: m.TMDBID, MediaType: seerrType(m.Kind), Status: status, Status4k: statusUnknown,
+		DownloadStatus: s.downloadStatus(m, running[m.ID]), DownloadStatus4k: []seerrDownload{}, Seasons: seasons,
+	}
+	if withRequests {
+		info.Requests = []seerrRequestOut{}
+		if req, ok := request(m, items); ok {
+			info.Requests = append(info.Requests, req)
+		}
+	}
+	return info, nil
+}
+
+// Search and details, from TMDB in Seerr's shape.
+
+func tmdbImage(path string) string {
+	if path == "" {
+		return ""
+	}
+	return "https://image.tmdb.org/t/p/original" + path
+}
+
+func nilIfEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func (s *server) titleView(kind string, t tmdb.Title, info *seerrMediaInfo) map[string]any {
+	v := map[string]any{
+		"id": t.ID, "mediaType": seerrType(kind), "overview": t.Overview,
+		"posterPath": nullable(t.PosterPath), "backdropPath": nullable(t.BackdropPath),
+		"voteAverage": t.VoteAverage, "voteCount": t.VoteCount, "popularity": t.Popularity,
+		"originalLanguage": t.Language, "genreIds": nilIfEmpty(t.GenreIDs),
+		"mediaInfo": info,
+	}
+	if kind == "show" {
+		v["name"], v["originalName"], v["firstAirDate"] = t.Name, t.OriginalName, t.FirstAirDate
+	} else {
+		v["title"], v["originalTitle"], v["releaseDate"] = t.Title, t.OriginalTitle, t.ReleaseDate
+	}
+	return v
+}
+
+// nullable is a TMDB image path, or null when there is none, as Seerr gives.
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func (s *server) seerrSearch(w http.ResponseWriter, r *http.Request, _ store.User) {
+	page, _ := strconv.Atoi(r.FormValue("page"))
+	page = max(page, 1)
+	results, pages, total, err := tmdb.New(s.conf.Get().TMDBKey).SearchAll(r.FormValue("query"), page)
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	running := s.downloads()
+	out := []map[string]any{}
+	for _, t := range results {
+		switch t.MediaType {
+		case "movie", "tv":
+			kind := "movie"
+			if t.MediaType == "tv" {
+				kind = "show"
+			}
+			info, err := s.mediaInfo(kind, t.ID, running)
+			if err != nil {
+				seerrError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			out = append(out, s.titleView(kind, t, info))
+		case "person":
+			out = append(out, map[string]any{
+				"id": t.ID, "mediaType": "person", "name": t.Name,
+				"profilePath": nullable(t.ProfilePath), "popularity": t.Popularity, "knownFor": []any{},
+			})
+		}
+	}
+	writeJSON(w, map[string]any{"page": page, "totalPages": pages, "totalResults": total, "results": out})
+}
+
+func (s *server) tmdbError(w http.ResponseWriter, err error) {
+	if errors.Is(err, tmdb.ErrNotFound) {
+		seerrError(w, http.StatusNotFound, "Unable to retrieve details")
+		return
+	}
+	seerrError(w, http.StatusInternalServerError, err.Error())
+}
+
+func (s *server) details(w http.ResponseWriter, r *http.Request, kind string) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		seerrError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	t, err := tmdb.New(s.conf.Get().TMDBKey).Title(kind, id)
+	if err != nil {
+		s.tmdbError(w, err)
+		return
+	}
+	info, err := s.mediaInfo(kind, id, s.downloads())
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	v := s.titleView(kind, t, info)
+	delete(v, "genreIds")
+	v["genres"], v["status"], v["tagline"] = nilIfEmpty(t.Genres), t.Status, t.Tagline
+	if kind == "movie" {
+		v["runtime"] = t.Runtime
+	} else {
+		seasons := []map[string]any{}
+		for _, sn := range t.Seasons {
+			seasons = append(seasons, map[string]any{
+				"id": sn.ID, "seasonNumber": sn.Number, "name": sn.Name, "overview": sn.Overview,
+				"posterPath": nullable(sn.PosterPath), "airDate": nullable(sn.AirDate), "episodeCount": sn.EpisodeCount,
+			})
+		}
+		v["seasons"], v["numberOfSeasons"], v["numberOfEpisodes"] = seasons, t.NumSeasons, t.NumEpisodes
+		v["nextEpisodeToAir"], v["lastEpisodeToAir"] = episodeView(t.NextEpisode), episodeView(t.LastEpisode)
+	}
+	writeJSON(w, v)
+}
+
+func episodeView(e *tmdb.EpisodeDetails) any {
+	if e == nil {
+		return nil
+	}
+	return map[string]any{
+		"id": e.ID, "seasonNumber": e.Season, "episodeNumber": e.Number, "name": e.Name,
+		"overview": e.Overview, "airDate": nullable(e.AirDate), "stillPath": nullable(tmdbImage(e.StillPath)),
+		"voteAverage": e.VoteAverage,
+	}
+}
+
+func (s *server) seerrMovie(w http.ResponseWriter, r *http.Request, _ store.User) {
+	s.details(w, r, "movie")
+}
+
+func (s *server) seerrShow(w http.ResponseWriter, r *http.Request, _ store.User) {
+	s.details(w, r, "show")
+}
+
+func (s *server) seerrSeason(w http.ResponseWriter, r *http.Request, _ store.User) {
+	id, err1 := strconv.Atoi(r.PathValue("id"))
+	n, err2 := strconv.Atoi(r.PathValue("season"))
+	if err1 != nil || err2 != nil {
+		seerrError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	season, err := tmdb.New(s.conf.Get().TMDBKey).Season(id, n)
+	if err != nil {
+		s.tmdbError(w, err)
+		return
+	}
+	episodes := []any{}
+	for _, e := range season.Episodes {
+		episodes = append(episodes, episodeView(&e))
+	}
+	writeJSON(w, map[string]any{
+		"id": season.ID, "seasonNumber": season.Number, "name": season.Name, "overview": season.Overview,
+		"posterPath": nullable(season.PosterPath), "airDate": nullable(season.AirDate), "episodes": episodes,
+	})
+}
+
+// Requests.
+
+// seerrRequests lists the library as requests, newest first.
+func (s *server) seerrRequests(w http.ResponseWriter, r *http.Request, _ store.User) {
+	take, err := strconv.Atoi(r.FormValue("take"))
+	if err != nil || take <= 0 {
+		take = 10
+	}
+	skip, _ := strconv.Atoi(r.FormValue("skip"))
+	skip = max(skip, 0)
+	filter := r.FormValue("filter")
+	media, err := s.st.AllMedia()
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	running := s.downloads()
+	var all []seerrRequestOut
+	for i := len(media) - 1; i >= 0; i-- {
+		m := media[i]
+		items, err := s.st.Items(m.ID)
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		req, ok := request(m, items)
+		if !ok {
+			continue
+		}
+		info, err := s.mediaInfoOf(m, running, false)
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		switch filter {
+		case "", "all":
+		case "approved", "processing":
+			if req.Status != requestApproved {
+				continue
+			}
+		case "available", "completed":
+			if req.Status != requestCompleted {
+				continue
+			}
+		case "unavailable":
+			if req.Status != requestApproved || info.Status == statusAvailable {
+				continue
+			}
+		default: // pending, failed, declined, deleted: none of these here
+			continue
+		}
+		req.Media = info
+		all = append(all, req)
+	}
+	page := all[min(skip, len(all)):min(skip+take, len(all))]
+	writeJSON(w, map[string]any{
+		"pageInfo": map[string]int{
+			"pages": (len(all) + take - 1) / take, "pageSize": take, "results": len(all), "page": skip/take + 1,
+		},
+		"results": nilIfEmpty(page),
+	})
+}
+
+func (s *server) requestFor(w http.ResponseWriter, r *http.Request) (store.Media, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		seerrError(w, http.StatusBadRequest, "invalid id")
+		return store.Media{}, false
+	}
+	m, err := s.st.Media(id)
+	if err != nil {
+		seerrError(w, http.StatusNotFound, "Request not found.")
+		return store.Media{}, false
+	}
+	return m, true
+}
+
+func (s *server) writeRequest(w http.ResponseWriter, code int, m store.Media) {
+	items, err := s.st.Items(m.ID)
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	req, ok := request(m, items)
+	if !ok {
+		seerrError(w, http.StatusNotFound, "Request not found.")
+		return
+	}
+	req.Media, err = s.mediaInfoOf(m, s.downloads(), false)
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSONStatus(w, code, req)
+}
+
+func (s *server) seerrGetRequest(w http.ResponseWriter, r *http.Request, _ store.User) {
+	if m, ok := s.requestFor(w, r); ok {
+		s.writeRequest(w, http.StatusOK, m)
+	}
+}
+
+// seasonList is a request's seasons: "all", or a list of season numbers.
+func seasonList(raw json.RawMessage) (all bool, seasons map[int]bool, err error) {
+	if len(raw) == 0 || string(raw) == `"all"` || string(raw) == "null" {
+		return true, nil, nil
+	}
+	var list []int
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return false, nil, errors.New(`seasons must be "all" or a list of season numbers`)
+	}
+	seasons = map[int]bool{}
+	for _, n := range list {
+		// unified leaves specials out of the library.
+		if n > 0 {
+			seasons[n] = true
+		}
+	}
+	if len(seasons) == 0 {
+		return false, nil, errors.New("no seasons to request; specials (season 0) can't be requested")
+	}
+	return false, seasons, nil
+}
+
+// seerrRequest adds a movie or show to the library, wanting the movie or the
+// asked-for seasons, which unified then searches for and downloads. A show
+// already in the library gets the episodes TMDB has added since.
+func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.User) {
+	var req struct {
+		MediaType string          `json:"mediaType"`
+		MediaID   int             `json:"mediaId"`
+		Seasons   json.RawMessage `json:"seasons"`
+		Is4k      bool            `json:"is4k"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		seerrError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	var kind string
+	switch req.MediaType {
+	case "movie":
+		kind = "movie"
+	case "tv":
+		kind = "show"
+	default:
+		seerrError(w, http.StatusBadRequest, `mediaType must be "movie" or "tv"`)
+		return
+	}
+	if req.Is4k {
+		seerrError(w, http.StatusBadRequest, "unified has no separate 4K library; request it as usual")
+		return
+	}
+	all, seasons, err := seasonList(req.Seasons)
+	if kind == "show" && err != nil {
+		seerrError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// What was wanted or in the library before, to tell whether the request
+	// adds anything.
+	before := map[[2]int]bool{}
+	if id := s.st.MediaByTMDB(kind, req.MediaID); id != 0 {
+		items, err := s.st.Items(id)
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, it := range items {
+			before[[2]int{it.Season, it.Episode}] = it.State != store.Ignored
+		}
+	}
+	want := func(season, episode int) bool {
+		return kind == "movie" || all || seasons[season]
+	}
+	cfg := s.conf.Get()
+	pick, err := tmdb.New(cfg.TMDBKey).Details(kind, req.MediaID)
+	if err != nil {
+		s.tmdbError(w, err)
+		return
+	}
+	// Seerr refuses a request that asks for nothing new before changing
+	// anything; here that is only known for titles already in the library.
+	if len(before) > 0 && kind == "movie" && before[[2]int{0, 0}] {
+		seerrError(w, http.StatusConflict, "Request for this media already exists.")
+		return
+	}
+	id, _, _, err := addToLibrary(cfg, s.st, kind, pick, want)
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	m, err := s.st.Media(id)
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items, err := s.st.Items(id)
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var added []store.Item
+	for _, it := range items {
+		if it.State == store.Wanted && !before[[2]int{it.Season, it.Episode}] && want(it.Season, it.Episode) {
+			added = append(added, it)
+		}
+	}
+	if len(added) == 0 {
+		seerrError(w, http.StatusConflict, "Request for this media already exists.")
+		return
+	}
+	s.st.AddEvent(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
+	s.run.logf("%s requested %s", u.Name, describe(m, added))
+	s.run.Wake()
+	s.writeRequest(w, http.StatusCreated, m)
+}
+
+// seerrWithdraw stops wanting what of a title is not in the library yet, and
+// stops its downloads. A title with nothing in the library is removed from
+// it, as though never requested.
+func (s *server) seerrWithdraw(w http.ResponseWriter, r *http.Request, u store.User) {
+	if !u.Admin {
+		// Seerr lets people withdraw their own requests only while they
+		// await approval, and requests here are approved at once.
+		seerrError(w, http.StatusForbidden, "You do not have permission to delete this request.")
+		return
+	}
+	m, ok := s.requestFor(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.st.Items(m.ID)
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var downloading []int64
+	inLibrary := false
+	for _, it := range items {
+		switch it.State {
+		case store.Wanted:
+			// First, so nothing new is grabbed meanwhile.
+			if err := s.st.SetItemWanted(it.ID, false); err != nil {
+				seerrError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		case store.Downloading:
+			downloading = append(downloading, it.ID)
+		case store.Imported:
+			inLibrary = true
+		}
+	}
+	if err := s.run.CancelItems(r.Context(), m.ID, downloading); err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !inLibrary {
+		if err := s.run.Remove(r.Context(), m.ID, false, true); err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	s.run.logf("%s withdrew the request for %s", u.Name, m.Title)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// seerrDeleteFiles is Seerr's "remove from Radarr/Sonarr": it stops the
+// downloads of a title and deletes its files. The title stays in the
+// library, no longer wanted.
+func (s *server) seerrDeleteFiles(w http.ResponseWriter, r *http.Request, u store.User) {
+	if !u.Admin {
+		seerrError(w, http.StatusForbidden, "You do not have permission to delete media.")
+		return
+	}
+	m, ok := s.requestFor(w, r)
+	if !ok {
+		return
+	}
+	if err := s.run.Remove(r.Context(), m.ID, true, false); err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.run.logf("%s deleted the files of %s", u.Name, m.Title)
+	w.WriteHeader(http.StatusNoContent)
+}

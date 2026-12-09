@@ -32,6 +32,24 @@ The Downloads page shows how much has been downloaded and uploaded in all,
 and since unified started, and what is moving right now; while anything
 downloads or uploads, its speed is also shown next to the tabs.
 
+### Requests from mako, Streamyfin and other Seerr apps
+
+unified answers the part of Seerr's API that apps use to search and request,
+so an app made for Seerr or Jellyseerr can request from unified directly.
+Set `jellyfin_url` (Settings → Requests) to your Jellyfin server, then in the
+app enter unified's address (`http://host:8080`) where it asks for Seerr, or
+put it in the Streamyfin plugin's Seerr URL. People sign in with their
+Jellyfin account, by password or Quick Connect, as with Seerr.
+
+A request adds the movie, or the asked-for seasons, to the library as wanted,
+and unified searches for it at once; it is approved right away. Everything
+wanted in the library shows in the apps as requested, also what was added in
+the web UI or from a list, with download progress. Jellyfin admins can
+withdraw a request, which stops its downloads and removes it from the library
+if nothing of it is there yet. Specials and 4K requests aren't supported.
+
+This API does not use the web UI's password; without `jellyfin_url` it is off.
+
 ### Movies and shows you already have
 
     ./unified scan                       # what the movie and TV folders hold that the library lacks
@@ -161,12 +179,14 @@ The image builds for amd64 and arm64:
     queue.go               download and seeding slots, speed limits, connections
     indexers.go            backing off indexers that fail
     api.go, api_library.go JSON API for the web UI, and serving the built app
+    seerr.go               Seerr-compatible API for requests from apps
     ui/                    the web UI (React, TypeScript, Vite)
     Dockerfile, docker/    container image and its startup script
     internal/config        TOML config
     internal/store         SQLite library and download state
     internal/tmdb          metadata lookups, browsing and lists
     internal/trakt         Trakt watchlists and lists
+    internal/jellyfin      signing in with a Jellyfin account
     internal/xem           scene numbering and names from TheXEM
     internal/torznab       indexer search
     internal/release       release name parsing and ranking

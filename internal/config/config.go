@@ -50,9 +50,13 @@ type Config struct {
 	// Network interface all torrent traffic is bound to, e.g. "wg0-mullvad".
 	VPNInterface string `toml:"vpn_interface"`
 	// Password for the web UI; empty means no login.
-	Password string    `toml:"password"`
-	Quality  Quality   `toml:"quality"`
-	Indexers []Indexer `toml:"indexer"`
+	Password string `toml:"password"`
+	// Address of a Jellyfin server, e.g. "http://jellyfin:8096". When set,
+	// apps made for Seerr (mako, Streamyfin) can request movies and shows
+	// from unified, signing in with their Jellyfin account.
+	JellyfinURL string    `toml:"jellyfin_url"`
+	Quality     Quality   `toml:"quality"`
+	Indexers    []Indexer `toml:"indexer"`
 }
 
 // Defaults for settings a config file leaves out, as files written before
@@ -144,6 +148,12 @@ vpn_interface = ""
 # Password for the web UI (any user name works). Leave empty for no login,
 # e.g. when Home Assistant handles access.
 password = ""
+
+# Lets apps made for Seerr/Jellyseerr (such as mako and Streamyfin) request
+# movies and shows from unified: point them at this server as their Seerr
+# server. They sign in with their account on this Jellyfin server. Empty
+# turns it off.
+jellyfin_url = ""
 
 [quality]
 resolutions    = ["1080p", "720p"]   # most preferred first

@@ -125,6 +125,8 @@ func (s *server) routes() http.Handler {
 
 	outer := http.NewServeMux()
 	outer.HandleFunc("GET /health", s.health)
+	// For apps made for Seerr; they sign in with Jellyfin, not the password.
+	outer.Handle("/api/v1/", s.seerrRoutes())
 	outer.Handle("/", s.requireLogin(api))
 	return outer
 }
@@ -764,6 +766,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
 		},
 		"notifyURL":       c.NotifyURL,
+		"jellyfinUrl":     c.JellyfinURL,
 		"passwordSet":     live.Password != "",
 		"passwordFromEnv": config.FromEnv("password"),
 		// Shown for reference; these change in the config file and need a restart.
@@ -798,6 +801,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		SeedRatio     *float64      `json:"seedRatio"`
 		MinFreeGB     *float64      `json:"minFreeGB"`
 		NotifyURL     *string       `json:"notifyURL"`
+		JellyfinURL   *string       `json:"jellyfinUrl"`
 		Transfer      *transferView `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
@@ -830,6 +834,13 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.NotifyURL != nil {
 			c.NotifyURL = *req.NotifyURL
+		}
+		if req.JellyfinURL != nil {
+			u := strings.TrimRight(strings.TrimSpace(*req.JellyfinURL), "/")
+			if u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				return fmt.Errorf("the Jellyfin address must start with http:// or https://")
+			}
+			c.JellyfinURL = u
 		}
 		if req.TraktClientID != nil {
 			c.TraktClientID = strings.TrimSpace(*req.TraktClientID)

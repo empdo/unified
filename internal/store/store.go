@@ -159,7 +159,7 @@ func Open(dataDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + usersSchema); err != nil {
 		db.Close()
 		return nil, err
 	}

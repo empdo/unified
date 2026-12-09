@@ -3,6 +3,7 @@ package tmdb
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,14 +11,20 @@ import (
 	"time"
 )
 
+// ErrNotFound is an id TMDB does not know.
+var ErrNotFound = errors.New("tmdb: not found")
+
 type Client struct {
 	Key  string
 	Base string
 	HTTP *http.Client
 }
 
+// BaseURL is where TMDB's API is; tests point it elsewhere.
+var BaseURL = "https://api.themoviedb.org/3"
+
 func New(key string) *Client {
-	return &Client{Key: key, Base: "https://api.themoviedb.org/3", HTTP: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{Key: key, Base: BaseURL, HTTP: &http.Client{Timeout: 20 * time.Second}}
 }
 
 type Result struct {
@@ -89,6 +96,9 @@ func (c *Client) get(path string, q url.Values, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: %s", ErrNotFound, path)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("tmdb: %s for %s", resp.Status, path)
 	}

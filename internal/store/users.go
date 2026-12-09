@@ -1,0 +1,88 @@
+package store
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"time"
+)
+
+const usersSchema = `
+-- People who signed in through the Seerr API, with their Jellyfin account.
+CREATE TABLE IF NOT EXISTS users (
+	id          INTEGER PRIMARY KEY,
+	jellyfin_id TEXT NOT NULL UNIQUE,
+	name        TEXT NOT NULL,
+	admin       INTEGER NOT NULL DEFAULT 0
+);
+-- Signed-in sessions, by a hash of their cookie.
+CREATE TABLE IF NOT EXISTS sessions (
+	token   TEXT PRIMARY KEY,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	expires TEXT NOT NULL             -- RFC 3339
+);
+`
+
+type User struct {
+	ID         int64
+	JellyfinID string
+	Name       string
+	Admin      bool
+}
+
+// ErrNoSession is a session token that is unknown or expired.
+var ErrNoSession = errors.New("not signed in")
+
+// SaveUser adds a Jellyfin user, or refreshes their name and admin rights,
+// and returns them with their id.
+func (s *Store) SaveUser(u User) (User, error) {
+	_, err := s.db.Exec(`INSERT INTO users (jellyfin_id, name, admin) VALUES (?, ?, ?)
+		ON CONFLICT (jellyfin_id) DO UPDATE SET name = excluded.name, admin = excluded.admin`,
+		u.JellyfinID, u.Name, u.Admin)
+	if err != nil {
+		return User{}, err
+	}
+	err = s.db.QueryRow(`SELECT id FROM users WHERE jellyfin_id = ?`, u.JellyfinID).Scan(&u.ID)
+	return u, err
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// AddSession signs a user in with a token until it expires. Expired
+// sessions are dropped meanwhile.
+func (s *Store) AddSession(token string, userID int64, expires time.Time) error {
+	if _, err := s.db.Exec(`DELETE FROM sessions WHERE expires < ?`, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO sessions (token, user_id, expires) VALUES (?, ?, ?)`,
+		hashToken(token), userID, expires.UTC().Format(time.RFC3339))
+	return err
+}
+
+// SessionUser returns who a session token belongs to.
+func (s *Store) SessionUser(token string) (User, error) {
+	var u User
+	var expires string
+	err := s.db.QueryRow(`SELECT u.id, u.jellyfin_id, u.name, u.admin, s.expires
+		FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`, hashToken(token)).
+		Scan(&u.ID, &u.JellyfinID, &u.Name, &u.Admin, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNoSession
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if t, _ := time.Parse(time.RFC3339, expires); time.Now().After(t) {
+		return User{}, ErrNoSession
+	}
+	return u, nil
+}
+
+func (s *Store) RemoveSession(token string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token = ?`, hashToken(token))
+	return err
+}

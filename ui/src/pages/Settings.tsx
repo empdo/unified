@@ -13,6 +13,7 @@ interface Form {
   seedRatio: number
   minFreeGB: number
   notifyURL: string
+  jellyfinUrl: string
   transfer: Transfer
   newPassword: string
   removePassword: boolean
@@ -26,6 +27,7 @@ const toForm = (s: Settings): Form => ({
   seedRatio: s.seedRatio,
   minFreeGB: s.minFreeGB,
   notifyURL: s.notifyURL,
+  jellyfinUrl: s.jellyfinUrl,
   transfer: s.transfer,
   newPassword: '',
   removePassword: false,
@@ -64,6 +66,7 @@ export default function SettingsPage() {
         seedRatio: form.seedRatio,
         minFreeGB: form.minFreeGB,
         notifyURL: form.notifyURL.trim(),
+        jellyfinUrl: form.jellyfinUrl.trim(),
         transfer: { ...form.transfer, altSchedule: form.transfer.altSchedule.trim() },
         password: form.removePassword ? '' : form.newPassword || undefined,
       }),
@@ -257,6 +260,23 @@ export default function SettingsPage() {
           group
         >
           <NotifyInput value={form.notifyURL} onChange={(notifyURL) => update({ notifyURL })} />
+        </Field>
+      </Section>
+
+      <Section
+        title="Requests"
+        hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
+      >
+        <Field
+          label="Jellyfin server"
+          help="Its users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. In the app, enter this server's address where it asks for Seerr. Empty turns requests off."
+        >
+          <input
+            type="url"
+            placeholder="http://jellyfin:8096"
+            value={form.jellyfinUrl}
+            onChange={(e) => update({ jellyfinUrl: e.target.value })}
+          />
         </Field>
       </Section>
 
