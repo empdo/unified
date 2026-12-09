@@ -885,6 +885,8 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
 		},
 		"notifyURL":        c.NotifyURL,
+		"onImportCommand":  c.OnImportCommand, // read-only: only the config file sets it
+		"onImportUrl":      c.OnImportURL,
 		"jellyfinUrl":      c.JellyfinURL,
 		"jellyfinApiKey":   c.JellyfinAPIKey,
 		"episodeNumbering": c.EpisodeNumbering,
@@ -933,6 +935,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		MinFreeGB     *float64            `json:"minFreeGB"`
 		Folder        *downloadFolderView `json:"downloadFolder"`
 		NotifyURL     *string             `json:"notifyURL"`
+		OnImportURL   *string             `json:"onImportUrl"`
 		JellyfinURL   *string             `json:"jellyfinUrl"`
 		JellyfinKey   *string             `json:"jellyfinApiKey"`
 		Numbering     *string             `json:"episodeNumbering"`
@@ -1015,6 +1018,13 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.NotifyURL != nil {
 			c.NotifyURL = *req.NotifyURL
+		}
+		if req.OnImportURL != nil {
+			u := strings.TrimSpace(*req.OnImportURL)
+			if u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				return fmt.Errorf("the address to tell about imports must start with http:// or https://")
+			}
+			c.OnImportURL = u
 		}
 		if sub := req.Subtitles; sub != nil {
 			var langs []string

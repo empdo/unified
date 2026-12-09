@@ -103,6 +103,23 @@ the one with the same folder name) and has Jellyfin scan just the changed
 folder. When it can't tell where a change is, Jellyfin scans all its
 libraries. Test, next to the key, shows what it found.
 
+### After import
+
+So other tools can act on a new file, for instance to set its default audio
+and subtitle tracks, unified can run a command or call a URL for each file it
+imports. `on_import_command` runs with `/bin/sh -c` and gets the details in
+environment variables: `UNIFIED_EVENT` (`import`, or `upgrade` when it
+replaced a file), `UNIFIED_PATH`, `UNIFIED_PREVIOUS_PATH`,
+`UNIFIED_MEDIA_TYPE`, `UNIFIED_TITLE`, `UNIFIED_YEAR`, `UNIFIED_TMDB_ID`,
+`UNIFIED_SEASON`, `UNIFIED_EPISODE`, `UNIFIED_TVDB_SEASON`,
+`UNIFIED_TVDB_EPISODE`, `UNIFIED_EPISODE_TITLE`, `UNIFIED_RELEASE`,
+`UNIFIED_ORIGINAL_LANGUAGE` and `UNIFIED_PROFILE`. Because it runs with
+unified's rights, only the config file sets it; the web UI shows it read-only.
+`on_import_url` (also in Settings → Notifications) gets the same data as JSON
+in a POST, with camelCase keys. Both run in the background, the command for at
+most 10 minutes and the call for 30 seconds; a failure is logged and nothing
+more.
+
 ### Which release is chosen
 
 Releases of an accepted resolution, size and seeder count are ranked by

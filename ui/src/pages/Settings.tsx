@@ -20,6 +20,7 @@ interface Form {
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string
+  onImportUrl: string
   jellyfinUrl: string
   jellyfinApiKey: string
   episodeNumbering: 'tmdb' | 'tvdb'
@@ -43,6 +44,7 @@ const toForm = (s: Settings): Form => ({
   minFreeGB: s.minFreeGB,
   downloadFolder: s.downloadFolder,
   notifyURL: s.notifyURL,
+  onImportUrl: s.onImportUrl,
   jellyfinUrl: s.jellyfinUrl,
   jellyfinApiKey: s.jellyfinApiKey,
   episodeNumbering: s.episodeNumbering,
@@ -60,7 +62,7 @@ const TABS = [
   { id: 'quality', label: 'Quality', hint: 'Profiles, codecs, sizes', keys: ['quality', 'profiles'] },
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'seedWhileInLibrary', 'seedDays', 'minSeedHours', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
-  { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
+  { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord, after import', keys: ['notifyURL', 'onImportUrl'] },
   { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering', 'naming'] },
   { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
@@ -138,6 +140,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         minFreeGB: form.minFreeGB,
         downloadFolder: form.downloadFolder,
         notifyURL: form.notifyURL.trim(),
+        onImportUrl: form.onImportUrl.trim(),
         jellyfinUrl: form.jellyfinUrl.trim(),
         jellyfinApiKey: form.jellyfinApiKey.trim(),
         episodeNumbering: form.episodeNumbering,
@@ -513,6 +516,30 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               >
                 <NotifyInput value={form.notifyURL} onChange={(notifyURL) => update({ notifyURL })} />
               </Field>
+            </Section>
+            <Section
+              title="After import"
+              hint="Lets other tools act on each new file, for instance by setting its default audio and subtitle tracks."
+            >
+              <Field
+                label="Command"
+                help="Run with /bin/sh -c for each imported file. It runs with unified's rights, so it can only be set as on_import_command in the config file."
+                group
+              >
+                <input type="text" value={settings.data?.onImportCommand ?? ''} readOnly placeholder="Not set" />
+              </Field>
+              <Field
+                label="URL"
+                help="Gets a POST with the same data as JSON (camelCase keys) for each imported file. Empty sends none."
+                group
+              >
+                <input type="url" value={form.onImportUrl} onChange={(e) => update({ onImportUrl: e.target.value })} placeholder="https://example.com/hook" />
+              </Field>
+              <p className="muted">
+                The command gets UNIFIED_EVENT (import or upgrade), UNIFIED_PATH, UNIFIED_PREVIOUS_PATH, UNIFIED_MEDIA_TYPE,
+                UNIFIED_TITLE, UNIFIED_YEAR, UNIFIED_TMDB_ID, UNIFIED_SEASON, UNIFIED_EPISODE, UNIFIED_TVDB_SEASON,
+                UNIFIED_TVDB_EPISODE, UNIFIED_EPISODE_TITLE, UNIFIED_RELEASE, UNIFIED_ORIGINAL_LANGUAGE and UNIFIED_PROFILE.
+              </p>
             </Section>
             </>
           )}
