@@ -146,3 +146,53 @@ func TestSubtitleAndJellyfinDefaults(t *testing.T) {
 		t.Errorf("new config: %v %q %v", err, c.JellyfinURL, c.Subtitles.Languages)
 	}
 }
+
+func TestProfiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	base := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
+	// Without profiles: 1080p from the quality settings, and 4K HDR.
+	os.WriteFile(path, []byte(base+"[quality]\nresolutions = [\"1080p\"]\nprefer_codecs = [\"x265\"]\nmax_movie_gb = 15.0\nmax_episode_gb = 4.0\nmin_seeders = 3\n"), 0o600)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Profiles) != 2 || c.Profiles[0].ID != "1080p" || c.Profiles[1].Name != "4K HDR" ||
+		strings.Join(c.Profiles[1].Resolutions, ",") != "2160p,1080p" || c.Profiles[1].MaxMovieGB != 60 {
+		t.Fatalf("default profiles %+v", c.Profiles)
+	}
+	q := c.QualityFor("4k")
+	if q.Resolutions[0] != "2160p" || q.MaxEpisodeGB != 15 || q.PreferCodecs[0] != "x265" || q.MinSeeders != 3 {
+		t.Errorf("4K quality %+v", q)
+	}
+	if c.QualityFor("gone").Resolutions[0] != "1080p" || c.QualityFor("").MaxMovieGB != 15 {
+		t.Error("an unknown profile is not the default one")
+	}
+	if p := c.Profile4K(); p == nil || p.ID != "4k" {
+		t.Errorf("4K profile %+v", p)
+	}
+
+	// Ids from names; names unique; a resolution each.
+	os.WriteFile(path, []byte(base+"[[profile]]\nname = \"Small Screens!\"\nresolutions = [\"720p\"]\n"), 0o600)
+	if c, err = Load(path); err != nil || c.Profiles[0].ID != "small-screens" || c.Profile4K() != nil {
+		t.Errorf("named profile: %v %+v", err, c)
+	}
+	for _, bad := range []string{
+		"[[profile]]\nname = \"A\"\nresolutions = [\"720p\"]\n[[profile]]\nname = \"a\"\nresolutions = [\"1080p\"]\n",
+		"[[profile]]\nname = \"A\"\nresolutions = []\n",
+	} {
+		os.WriteFile(path, []byte(base+bad), 0o600)
+		if _, err := Load(path); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+
+	// A new config has both.
+	fresh := filepath.Join(dir, "fresh", "config.toml")
+	if err := WriteTemplate(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(fresh); err != nil || len(c.Profiles) != 2 || c.Profile4K() == nil {
+		t.Errorf("template: %v %+v", err, c.Profiles)
+	}
+}

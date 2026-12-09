@@ -187,7 +187,7 @@ func cmdAdd(cfg *config.Config, st *store.Store, args []string) error {
 	want := func(s, e int) bool {
 		return (season == 0 || s == season) && (episode == 0 || e == episode)
 	}
-	id, total, wanted, err := addToLibrary(cfg, st, kind, pick, want)
+	id, total, wanted, err := addToLibrary(cfg, st, kind, pick, "", want)
 	if err != nil {
 		return err
 	}
@@ -201,13 +201,21 @@ func cmdAdd(cfg *config.Config, st *store.Store, args []string) error {
 
 // addToLibrary stores a TMDB result and, for a show, its episodes. want
 // decides which items are wanted; a movie is asked about season 0, episode 0.
-func addToLibrary(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, want func(season, episode int) bool) (id int64, total, wanted int, err error) {
+// addToLibrary adds a movie or show, or refreshes one in the library, with
+// what of it is wanted. A profile other than "" is given it before anything
+// is wanted, so nothing is grabbed under another.
+func addToLibrary(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, profile string, want func(season, episode int) bool) (id int64, total, wanted int, err error) {
 	id, err = st.AddMedia(store.Media{
 		Kind: kind, TMDBID: pick.ID, Title: pick.Title, Year: pick.Year,
-		Poster: pick.Poster, Overview: pick.Overview,
+		Poster: pick.Poster, Overview: pick.Overview, Profile: profile,
 	})
 	if err != nil {
 		return 0, 0, 0, err
+	}
+	if profile != "" {
+		if err := st.SetProfile(id, profile); err != nil {
+			return id, 0, 0, err
+		}
 	}
 	if kind == "movie" {
 		w := want(0, 0)
@@ -462,7 +470,7 @@ func cmdSearch(ctx context.Context, cfg *config.Config, st *store.Store, args []
 	fmt.Printf("searching for %q\n", w.Query())
 	stderr := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
 	rels, _ := searchAll(ctx, cfg, w, stderr, nil)
-	cands := release.Rank(cfg.Quality, w, rels, st.Blocked)
+	cands := release.Rank(cfg.QualityFor(m.Profile), w, rels, st.Blocked)
 	for _, c := range cands {
 		verdict := "ok"
 		if c.Reject != "" {

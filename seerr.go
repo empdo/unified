@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"unified/internal/config"
 	"unified/internal/jellyfin"
 	"unified/internal/store"
 	"unified/internal/tmdb"
@@ -71,6 +72,8 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("GET /api/v1/request/{id}", s.signedIn(s.seerrGetRequest))
 	mux.HandleFunc("DELETE /api/v1/request/{id}", s.signedIn(s.seerrWithdraw))
 	mux.HandleFunc("DELETE /api/v1/media/{id}/file", s.signedIn(s.seerrDeleteFiles))
+	mux.HandleFunc("GET /api/v1/service/{kind}", s.signedIn(s.seerrServices))
+	mux.HandleFunc("GET /api/v1/service/{kind}/{id}", s.signedIn(s.seerrService))
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		seerrError(w, http.StatusNotFound, "unified does not offer this part of Seerr's API")
 	})
@@ -334,6 +337,8 @@ type seerrRequestOut struct {
 	RequestedBy seerrUser            `json:"requestedBy"`
 	ModifiedBy  *seerrUser           `json:"modifiedBy"`
 	Seasons     []seerrSeasonRequest `json:"seasons"`
+	// Its quality profile, numbered as /service lists them.
+	ProfileID int `json:"profileId,omitempty"`
 }
 
 func seerrType(kind string) string {
@@ -526,7 +531,7 @@ func (s *server) mediaInfoOf(m store.Media, running map[int64][]Progress, withRe
 	}
 	if withRequests {
 		info.Requests = []seerrRequestOut{}
-		if req, ok := request(m, items); ok {
+		if req, ok := s.requestOf(m, items); ok {
 			info.Requests = append(info.Requests, req)
 		}
 	}
@@ -715,7 +720,7 @@ func (s *server) seerrRequests(w http.ResponseWriter, r *http.Request, _ store.U
 			seerrError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		req, ok := request(m, items)
+		req, ok := s.requestOf(m, items)
 		if !ok {
 			continue
 		}
@@ -773,7 +778,7 @@ func (s *server) writeRequest(w http.ResponseWriter, code int, m store.Media) {
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	req, ok := request(m, items)
+	req, ok := s.requestOf(m, items)
 	if !ok {
 		seerrError(w, http.StatusNotFound, "Request not found.")
 		return
@@ -822,7 +827,10 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		MediaType string          `json:"mediaType"`
 		MediaID   int             `json:"mediaId"`
 		Seasons   json.RawMessage `json:"seasons"`
-		Is4k      bool            `json:"is4k"`
+		// 4K: the first quality profile preferring 2160p. A profileId, one
+		// of those /service lists, picks one itself.
+		Is4k      bool `json:"is4k"`
+		ProfileID int  `json:"profileId"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		seerrError(w, http.StatusBadRequest, "invalid request")
@@ -838,9 +846,22 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusBadRequest, `mediaType must be "movie" or "tv"`)
 		return
 	}
-	if req.Is4k {
-		seerrError(w, http.StatusBadRequest, "unified has no separate 4K library; request it as usual")
-		return
+	cfg := s.conf.Get()
+	profile := ""
+	switch {
+	case req.ProfileID > 0:
+		if req.ProfileID > len(cfg.Profiles) {
+			seerrError(w, http.StatusBadRequest, fmt.Sprintf("no quality profile %d", req.ProfileID))
+			return
+		}
+		profile = cfg.Profiles[req.ProfileID-1].ID
+	case req.Is4k:
+		p := cfg.Profile4K()
+		if p == nil {
+			seerrError(w, http.StatusBadRequest, "unified has no quality profile for 4K")
+			return
+		}
+		profile = p.ID
 	}
 	all, seasons, err := seasonList(req.Seasons)
 	if kind == "show" && err != nil {
@@ -864,7 +885,6 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	want := func(season, episode int) bool {
 		return kind == "movie" || all || seasons[season]
 	}
-	cfg := s.conf.Get()
 	pick, err := tmdb.New(cfg.TMDBKey).Details(kind, req.MediaID)
 	if err != nil {
 		s.tmdbError(w, err)
@@ -876,7 +896,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
 	}
-	id, _, _, err := addToLibrary(cfg, s.st, kind, pick, want)
+	id, _, _, err := addToLibrary(cfg, s.st, kind, pick, profile, want)
 	if err != nil {
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -974,4 +994,71 @@ func (s *server) seerrDeleteFiles(w http.ResponseWriter, r *http.Request, u stor
 	}
 	s.run.logf("%s deleted the files of %s", u.Name, m.Title)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Seerr's apps list Radarr and Sonarr servers and their quality profiles to
+// pick from when requesting. Unified is one server for both, its profiles
+// numbered from 1 in their order in the settings.
+
+func (s *server) seerrServer(kind string) (map[string]any, bool) {
+	c := s.conf.Get()
+	dir := c.MoviesDir
+	switch kind {
+	case "radarr":
+	case "sonarr":
+		dir = c.TVDir
+	default:
+		return nil, false
+	}
+	return map[string]any{
+		"id": 0, "name": "unified", "is4k": false, "isDefault": true,
+		"activeDirectory": dir, "activeProfileId": 1, "activeTags": []int{},
+	}, true
+}
+
+func (s *server) seerrServices(w http.ResponseWriter, r *http.Request, _ store.User) {
+	srv, ok := s.seerrServer(r.PathValue("kind"))
+	if !ok {
+		seerrError(w, http.StatusNotFound, "no such service")
+		return
+	}
+	writeJSON(w, []any{srv})
+}
+
+func (s *server) seerrService(w http.ResponseWriter, r *http.Request, _ store.User) {
+	srv, ok := s.seerrServer(r.PathValue("kind"))
+	if !ok || r.PathValue("id") != "0" {
+		seerrError(w, http.StatusNotFound, "no such service")
+		return
+	}
+	profiles := []map[string]any{}
+	for i, p := range s.conf.Get().Profiles {
+		profiles = append(profiles, map[string]any{"id": i + 1, "name": p.Name})
+	}
+	writeJSON(w, map[string]any{
+		"server": srv, "profiles": profiles,
+		"rootFolders":      []map[string]any{{"id": 1, "path": srv["activeDirectory"], "freeSpace": 0, "totalSpace": 0}},
+		"languageProfiles": []any{}, "tags": []any{},
+	})
+}
+
+// seerrProfileID is a quality profile's number in /service, from 1.
+func seerrProfileID(c *config.Config, profile string) int {
+	id := c.Profile(profile).ID
+	for i, p := range c.Profiles {
+		if p.ID == id {
+			return i + 1
+		}
+	}
+	return 1
+}
+
+// requestOf is what the library wants of a title as a Seerr request, with
+// its quality profile.
+func (s *server) requestOf(m store.Media, items []store.Item) (seerrRequestOut, bool) {
+	req, ok := request(m, items)
+	if ok {
+		req.ProfileID = seerrProfileID(s.conf.Get(), m.Profile)
+	}
+	return req, ok
 }

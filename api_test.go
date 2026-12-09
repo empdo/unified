@@ -292,3 +292,48 @@ func TestFrontPage(t *testing.T) {
 		t.Errorf("arrived today: %d", n)
 	}
 }
+
+func TestProfilesAPI(t *testing.T) {
+	s, h := newTestServer(t, "")
+	id, _ := s.st.AddMedia(store.Media{Kind: "movie", TMDBID: 1, Title: "Film", Year: 2020})
+
+	var profiles []profileView
+	json.Unmarshal(do(h, "GET", "/api/profiles", "", "").Body.Bytes(), &profiles)
+	if len(profiles) != 2 || profiles[1].ID != "4k" {
+		t.Fatalf("profiles %+v", profiles)
+	}
+	path := "/api/media/" + itoa(id) + "/profile"
+	if got := do(h, "PUT", path, `{"profile":"8k"}`, "").Code; got != 400 {
+		t.Errorf("unknown profile: %d", got)
+	}
+	if got := do(h, "PUT", path, `{"profile":"4k"}`, "").Code; got != 204 {
+		t.Errorf("set profile: %d", got)
+	}
+	var media struct{ Profile string }
+	json.Unmarshal(do(h, "GET", "/api/media/"+itoa(id), "", "").Body.Bytes(), &media)
+	if media.Profile != "4k" {
+		t.Errorf("media profile %q", media.Profile)
+	}
+
+	// Saving profiles; the default one's resolutions are also the quality's.
+	body := `{"quality":{"resolutions":["1080p"],"preferCodecs":["x265"],"minSeeders":1},"profiles":[
+		{"id":"4k","name":"4K","resolutions":["2160p"],"maxMovieGB":70,"maxEpisodeGB":0},
+		{"id":"","name":"Phone","resolutions":["720p"],"maxMovieGB":3,"maxEpisodeGB":1}]}`
+	if w := do(h, "PUT", "/api/settings", body, ""); w.Code != 204 {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	c := s.conf.Get()
+	if len(c.Profiles) != 2 || c.Profiles[1].ID != "phone" || c.Quality.Resolutions[0] != "2160p" || c.QualityFor("").MaxMovieGB != 70 {
+		t.Errorf("saved %+v / %+v", c.Profiles, c.Quality)
+	}
+	if got := do(h, "PUT", "/api/settings", `{"quality":{},"profiles":[]}`, "").Code; got != 400 {
+		t.Errorf("no profiles: %d", got)
+	}
+	// An older UI's save sets the default profile's resolutions.
+	if got := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p","720p"],"maxMovieGB":9}}`, "").Code; got != 204 {
+		t.Errorf("quality-only save: %d", got)
+	}
+	if p := s.conf.Get().Profiles[0]; strings.Join(p.Resolutions, ",") != "1080p,720p" || p.MaxMovieGB != 9 || len(s.conf.Get().Profiles) != 2 {
+		t.Errorf("after quality-only save %+v", s.conf.Get().Profiles)
+	}
+}

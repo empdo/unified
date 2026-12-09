@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS media (
 	poster   TEXT NOT NULL DEFAULT '',  -- TMDB image path, e.g. /abc.jpg
 	overview TEXT NOT NULL DEFAULT '',
 	aliases  TEXT NOT NULL DEFAULT '',  -- other release titles, one per line
+	profile  TEXT NOT NULL DEFAULT '',  -- quality profile id; '' is the default
 	UNIQUE (kind, tmdb_id)
 );
 -- A movie has exactly one item (season 0, episode 0); a show has one per episode.
@@ -106,6 +107,8 @@ type Media struct {
 	Poster   string
 	Overview string
 	Aliases  []string
+	// Its quality profile; "" for the default one.
+	Profile string
 }
 
 func (m Media) IsShow() bool { return m.Kind == "show" }
@@ -176,6 +179,7 @@ func migrate(db *sql.DB) error {
 		{"media", "poster", `TEXT NOT NULL DEFAULT ''`},
 		{"media", "overview", `TEXT NOT NULL DEFAULT ''`},
 		{"media", "aliases", `TEXT NOT NULL DEFAULT ''`},
+		{"media", "profile", `TEXT NOT NULL DEFAULT ''`},
 		{"items", "scene_season", `INTEGER NOT NULL DEFAULT 0`},
 		{"items", "scene_episode", `INTEGER NOT NULL DEFAULT 0`},
 		{"downloads", "downloaded", `INTEGER NOT NULL DEFAULT 0`},
@@ -201,17 +205,24 @@ func (s *Store) Close() error { return s.db.Close() }
 // AddMedia inserts the media if it is new, or refreshes its details, and
 // returns its id either way.
 func (s *Store) AddMedia(m Media) (int64, error) {
-	_, err := s.db.Exec(`INSERT INTO media (kind, tmdb_id, title, year, poster, overview) VALUES (?, ?, ?, ?, ?, ?)
+	// An existing one keeps its profile; SetProfile changes it.
+	_, err := s.db.Exec(`INSERT INTO media (kind, tmdb_id, title, year, poster, overview, profile) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (kind, tmdb_id) DO UPDATE SET
 			title = excluded.title, year = excluded.year,
 			poster = excluded.poster, overview = excluded.overview`,
-		m.Kind, m.TMDBID, m.Title, m.Year, m.Poster, m.Overview)
+		m.Kind, m.TMDBID, m.Title, m.Year, m.Poster, m.Overview, m.Profile)
 	if err != nil {
 		return 0, err
 	}
 	var id int64
 	err = s.db.QueryRow(`SELECT id FROM media WHERE kind = ? AND tmdb_id = ?`, m.Kind, m.TMDBID).Scan(&id)
 	return id, err
+}
+
+// SetProfile gives a movie or show a quality profile; "" is the default.
+func (s *Store) SetProfile(id int64, profile string) error {
+	_, err := s.db.Exec(`UPDATE media SET profile = ? WHERE id = ?`, profile, id)
+	return err
 }
 
 // SetArt fills in the poster and overview of media added before they were stored.
@@ -283,12 +294,12 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers map[[2]int][2]
 	return tx.Commit()
 }
 
-const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases`
+const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile`
 
 func scanMedia(row interface{ Scan(...any) error }) (Media, error) {
 	var m Media
 	var aliases string
-	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases)
+	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile)
 	if aliases != "" {
 		m.Aliases = strings.Split(aliases, "\n")
 	}

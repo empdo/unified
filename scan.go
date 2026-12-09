@@ -279,7 +279,7 @@ func importOne(cfg *config.Config, st *store.Store, c scanChoice, wantMissing bo
 	}
 	// Nothing is wanted until the files are in, or the runner could grab
 	// what is already there.
-	id, _, _, err := addToLibrary(cfg, st, c.Kind, pick, func(int, int) bool { return false })
+	id, _, _, err := addToLibrary(cfg, st, c.Kind, pick, "", func(int, int) bool { return false })
 	if err != nil {
 		return res, err
 	}

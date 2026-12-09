@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type Indexer, type JellyfinCheck, type Quality, type Settings, type Transfer } from '../api'
+import { api, type Indexer, type JellyfinCheck, type Profile, type Quality, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
@@ -12,6 +12,7 @@ interface Form {
   traktClientId: string
   indexers: Indexer[]
   quality: Quality
+  profiles: Profile[]
   seedRatio: number
   minFreeGB: number
   notifyURL: string
@@ -28,6 +29,7 @@ const toForm = (s: Settings): Form => ({
   traktClientId: s.traktClientId,
   indexers: s.indexers,
   quality: s.quality,
+  profiles: s.profiles,
   seedRatio: s.seedRatio,
   minFreeGB: s.minFreeGB,
   notifyURL: s.notifyURL,
@@ -43,7 +45,7 @@ const toForm = (s: Settings): Form => ({
 // whose changes it holds.
 const TABS = [
   { id: 'sources', label: 'Sources', hint: 'Indexers, TMDB, Trakt', keys: ['indexers', 'tmdbKey', 'traktClientId'] },
-  { id: 'quality', label: 'Quality', hint: 'Resolutions, codecs, sizes', keys: ['quality'] },
+  { id: 'quality', label: 'Quality', hint: 'Profiles, codecs, sizes', keys: ['quality', 'profiles'] },
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
@@ -109,7 +111,13 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         tmdbKey: form.tmdbKey.trim(),
         traktClientId: form.traktClientId.trim(),
         indexers: form.indexers.map((ix) => ({ name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
-        quality: form.quality,
+        quality: {
+          ...form.quality,
+          resolutions: form.profiles[0]?.resolutions ?? [],
+          maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0,
+          maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0,
+        },
+        profiles: form.profiles.map((p) => ({ ...p, name: p.name.trim() })),
         seedRatio: form.seedRatio,
         minFreeGB: form.minFreeGB,
         notifyURL: form.notifyURL.trim(),
@@ -202,10 +210,40 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
           )}
           {tab.id === 'quality' && (
             <>
-            <Section title="Quality" hint="Which releases are accepted, and which are preferred.">
-              <Field label="Resolutions" help="Accepted resolutions, most preferred first." group>
-                <ResolutionList value={form.quality.resolutions} onChange={(resolutions) => updateQuality({ resolutions })} />
-              </Field>
+            <Section
+              title="Quality profiles"
+              hint="Each movie and show has one, chosen when adding it or on its page. The first is the default. A profile's resolutions are tried in order, so 2160p then 1080p takes 1080p when there is no 2160p."
+            >
+              {form.profiles.map((p, i) => (
+                <ProfileEditor
+                  key={i}
+                  profile={p}
+                  isDefault={i === 0}
+                  onChange={(next) => update({ profiles: form.profiles.map((x, j) => (j === i ? next : x)) })}
+                  onDefault={() => update({ profiles: [p, ...form.profiles.filter((_, j) => j !== i)] })}
+                  onRemove={
+                    form.profiles.length > 1
+                      ? () => update({ profiles: form.profiles.filter((_, j) => j !== i) })
+                      : undefined
+                  }
+                />
+              ))}
+              <button
+                className="button"
+                onClick={() =>
+                  update({
+                    profiles: [
+                      ...form.profiles,
+                      { id: '', name: '', resolutions: ['1080p'], maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0 },
+                    ],
+                  })
+                }
+              >
+                Add profile
+              </button>
+            </Section>
+
+            <Section title="For every profile" hint="Which releases are preferred, whatever the profile.">
               <Field label="Preferred codecs" help="Comma-separated. Releases with one of these rank higher.">
                 <input
                   value={form.quality.preferCodecs.join(', ')}
@@ -219,24 +257,13 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   }
                 />
               </Field>
-              <div className="field-row">
-                <Field label="Max movie size (GB)">
-                  <NumberInput value={form.quality.maxMovieGB} onChange={(maxMovieGB) => updateQuality({ maxMovieGB })} />
-                </Field>
-                <Field label="Max episode size (GB)">
-                  <NumberInput
-                    value={form.quality.maxEpisodeGB}
-                    onChange={(maxEpisodeGB) => updateQuality({ maxEpisodeGB })}
-                  />
-                </Field>
-                <Field label="Min seeders">
-                  <NumberInput
-                    value={form.quality.minSeeders}
-                    step={1}
-                    onChange={(minSeeders) => updateQuality({ minSeeders: Math.round(minSeeders) })}
-                  />
-                </Field>
-              </div>
+              <Field label="Min seeders">
+                <NumberInput
+                  value={form.quality.minSeeders}
+                  step={1}
+                  onChange={(minSeeders) => updateQuality({ minSeeders: Math.round(minSeeders) })}
+                />
+              </Field>
             </Section>
             </>
           )}
@@ -761,6 +788,53 @@ function JellyfinTest({ url, apiKey }: { url: string; apiKey: string }) {
         ) : (
           <span className="error-text">{result.error}</span>
         ))}
+    </div>
+  )
+}
+
+/** One quality profile in the settings. */
+function ProfileEditor(props: {
+  profile: Profile
+  isDefault: boolean
+  onChange: (p: Profile) => void
+  onDefault: () => void
+  onRemove?: () => void
+}) {
+  const { profile: p, isDefault, onChange, onDefault, onRemove } = props
+  const set = (change: Partial<Profile>) => onChange({ ...p, ...change })
+  return (
+    <div className="indexer profile">
+      <div className="profile-head">
+        <Field label="Name">
+          <input value={p.name} onChange={(e) => set({ name: e.target.value })} />
+        </Field>
+        {isDefault ? (
+          <span className="chip">Default</span>
+        ) : (
+          <button type="button" className="button small" onClick={onDefault}>
+            Make default
+          </button>
+        )}
+      </div>
+      <Field label="Resolutions" help="Accepted resolutions, most preferred first." group>
+        <ResolutionList value={p.resolutions} onChange={(resolutions) => set({ resolutions })} />
+      </Field>
+      <div className="field-row">
+        <Field label="Max movie size (GB)" help="0 is no limit.">
+          <NumberInput value={p.maxMovieGB} onChange={(maxMovieGB) => set({ maxMovieGB })} />
+        </Field>
+        <Field label="Max episode size (GB)" help="0 is no limit.">
+          <NumberInput value={p.maxEpisodeGB} onChange={(maxEpisodeGB) => set({ maxEpisodeGB })} />
+        </Field>
+      </div>
+      {onRemove && (
+        <div className="actions">
+          <button type="button" className="button small danger" onClick={onRemove}>
+            Remove profile
+          </button>
+          <span className="small muted">Movies and shows with it get the default one.</span>
+        </div>
+      )}
     </div>
   )
 }

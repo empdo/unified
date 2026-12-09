@@ -19,8 +19,14 @@ function defaultSeason(seasons: Season[]): Season {
 }
 
 /** Season tabs plus the chosen season's episodes. */
-export function ShowSeasons(props: { media: MediaDetail; downloads: Progress[]; reload: () => void }) {
-  const { media, downloads, reload } = props
+export function ShowSeasons(props: {
+  media: MediaDetail
+  downloads: Progress[]
+  reload: () => void
+  findSubtitles?: (season: number) => void
+  subtitlesBusy?: boolean
+}) {
+  const { media, downloads, reload, findSubtitles, subtitlesBusy } = props
   const [picked, setPicked] = useState<number>()
   if (media.seasons.length === 0) return <p className="muted">TMDB lists no episodes for this show yet.</p>
   const current = media.seasons.find((s) => s.number === picked) ?? defaultSeason(media.seasons)
@@ -43,13 +49,29 @@ export function ShowSeasons(props: { media: MediaDetail; downloads: Progress[]; 
           ))}
         </div>
       )}
-      <SeasonPanel key={current.number} media={media} season={current} downloads={downloads} reload={reload} />
+      <SeasonPanel
+        key={current.number}
+        media={media}
+        season={current}
+        downloads={downloads}
+        reload={reload}
+        findSubtitles={findSubtitles}
+        subtitlesBusy={subtitlesBusy}
+      />
     </>
   )
 }
 
-function SeasonPanel(props: { media: MediaDetail; season: Season; downloads: Progress[]; reload: () => void }) {
-  const { media, season, downloads, reload } = props
+function SeasonPanel(props: {
+  media: MediaDetail
+  season: Season
+  downloads: Progress[]
+  reload: () => void
+  findSubtitles?: (season: number) => void
+  subtitlesBusy?: boolean
+}) {
+  const { media, season, downloads, reload, findSubtitles, subtitlesBusy } = props
+  const lackingSubs = season.episodes.filter((e) => (e.subtitles?.missing.length ?? 0) > 0).length
   const action = useAction()
   const count = (state: string) => season.episodes.filter((e) => e.state === state).length
   const total = season.episodes.length
@@ -104,6 +126,11 @@ function SeasonPanel(props: { media: MediaDetail; season: Season; downloads: Pro
           <a className="button" href={href(`/releases?media=${media.id}&season=${season.number}`)}>
             Season releases
           </a>
+          {findSubtitles && lackingSubs > 0 && (
+            <button className="button" disabled={subtitlesBusy} onClick={() => findSubtitles(season.number)}>
+              Find subtitles ({plural(lackingSubs, 'episode')})
+            </button>
+          )}
           {downloading > 0 ? (
             <button className="button" disabled={action.busy} aria-busy={doing('cancel')} onClick={cancelSeason}>
               <Busy on={doing('cancel')} label="Cancelling…">
@@ -147,6 +174,8 @@ function SeasonPanel(props: { media: MediaDetail; season: Season; downloads: Pro
             <span className="ep-date">{airDate(e.airDate) || 'Date TBA'}</span>
             <span className="ep-state">
               <ItemStatus item={e} download={downloads.find((p) => p.id === e.downloadId)} />
+            </span>
+            <span className="ep-subs">
               <SubtitleChips subtitles={e.subtitles} />
             </span>
             <span className="ep-actions">

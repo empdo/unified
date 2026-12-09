@@ -48,6 +48,8 @@ type subtitler struct {
 	osAuth string
 	imdb   map[string]string // by "movie:603"
 	tracks map[string]embeddedTracks
+	// The latest search for missing subtitles of each movie or show.
+	jobs map[int64]*subtitleJob
 
 	sweeping sync.Mutex
 }
@@ -63,6 +65,7 @@ func newSubtitler(cfg func() *config.Config, st *store.Store, logf func(string, 
 	return &subtitler{
 		cfg: cfg, st: st, logf: logf,
 		blocked: map[string]time.Time{}, imdb: map[string]string{}, tracks: map[string]embeddedTracks{},
+		jobs: map[int64]*subtitleJob{},
 	}
 }
 
@@ -263,7 +266,12 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 // FindMissing looks for subtitles in the wanted languages a movie or episode
 // lacks, and saves the best of each: from OpenSubtitles, or from the next site
 // when it has none or no downloads left. It returns the languages found.
-func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Item) ([]string, error) {
+//
+// stage, when given, is told what it is doing: "searching OpenSubtitles".
+func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Item, stage func(string)) ([]string, error) {
+	if stage == nil {
+		stage = func(string) {}
+	}
 	if gone := fileGone(m, it); gone != "" {
 		return nil, errors.New(gone)
 	}
@@ -292,6 +300,7 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 			}
 		}
 		q.Languages = still
+		stage("searching " + p.Name())
 		rs, err := p.Search(ctx, q)
 		if err != nil {
 			lastErr = err
@@ -305,6 +314,7 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 				if r.Language != lang || r.Score < 0 {
 					continue
 				}
+				stage("downloading " + strings.ToUpper(lang) + " from " + p.Name())
 				if _, err := s.Fetch(ctx, m, it, r); err == nil {
 					found = append(found, lang)
 					continue languages
@@ -334,24 +344,143 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 	return found, nil
 }
 
-// findForItems looks for missing subtitles of some movies or episodes, one
-// after another, as after an import.
+// subtitleJob is a search for the missing subtitles of some of a movie's or
+// show's items, for its page to follow.
+type subtitleJob struct {
+	MediaID int64  `json:"mediaId"`
+	What    string `json:"what"` // "the movie", "the show", "season 2", "S01E02"
+	Total   int    `json:"total"`
+	Done    int    `json:"done"`
+	// Subtitles saved, and items the sites could not be asked for.
+	Found  int `json:"found"`
+	Failed int `json:"failed"`
+	// What it is doing now: "S01E03: searching OpenSubtitles".
+	Now       string    `json:"now,omitempty"`
+	LastError string    `json:"lastError,omitempty"`
+	Running   bool      `json:"running"`
+	Started   time.Time `json:"started"`
+	Finished  time.Time `json:"finished,omitzero"`
+}
+
+// How long a finished search stays on its page.
+const subtitleJobKept = 15 * time.Minute
+
+// Job is the latest search for a movie's or show's subtitles, while running
+// and for a while after, or nil.
+func (s *subtitler) Job(mediaID int64) *subtitleJob {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j := s.jobs[mediaID]
+	if j == nil || (!j.Running && time.Since(j.Finished) > subtitleJobKept) {
+		return nil
+	}
+	c := *j
+	return &c
+}
+
+// itemLabel names an item within its movie or show: "S01E02", or "" for a
+// movie.
+func itemLabel(m store.Media, it store.Item) string {
+	if !m.IsShow() {
+		return ""
+	}
+	return fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
+}
+
+// Start begins looking for the missing subtitles of some items of a movie
+// or show in the background, unless a search for it is running already;
+// either way it returns that search.
+func (s *subtitler) Start(m store.Media, items []store.Item, what string) (*subtitleJob, bool) {
+	s.mu.Lock()
+	if j := s.jobs[m.ID]; j != nil && j.Running {
+		c := *j
+		s.mu.Unlock()
+		return &c, false
+	}
+	j := &subtitleJob{MediaID: m.ID, What: what, Total: len(items), Running: true, Started: time.Now()}
+	s.jobs[m.ID] = j
+	c := *j
+	s.mu.Unlock()
+	go s.run(context.Background(), m, items, j)
+	return &c, true
+}
+
+func (s *subtitler) update(j *subtitleJob, change func(*subtitleJob)) {
+	s.mu.Lock()
+	change(j)
+	s.mu.Unlock()
+}
+
+func (s *subtitler) run(ctx context.Context, m store.Media, items []store.Item, j *subtitleJob) {
+	for _, it := range items {
+		label := itemLabel(m, it)
+		stage := func(what string) {
+			s.update(j, func(j *subtitleJob) {
+				j.Now = strings.TrimPrefix(label+": "+what, ": ")
+			})
+		}
+		stage("looking")
+		found, err := s.FindMissing(ctx, m, it, stage)
+		if err != nil {
+			s.logf("subtitles for %s: %v", describe(m, []store.Item{it}), err)
+		}
+		s.update(j, func(j *subtitleJob) {
+			j.Done++
+			j.Found += len(found)
+			if err != nil {
+				j.Failed++
+				j.LastError = err.Error()
+			}
+		})
+	}
+	s.update(j, func(j *subtitleJob) {
+		j.Running, j.Now, j.Finished = false, "", time.Now()
+	})
+}
+
+// findForItems looks for missing subtitles of some movies or episodes, as
+// after an import: a search per movie or show, which its page shows.
 func (s *subtitler) findForItems(ctx context.Context, ids []int64) {
 	if len(s.languages()) == 0 {
 		return
 	}
+	byMedia := map[int64][]store.Item{}
+	var order []int64
 	for _, id := range ids {
 		it, err := s.st.Item(id)
+		if err != nil || len(s.Missing(it)) == 0 {
+			continue
+		}
+		if byMedia[it.MediaID] == nil {
+			order = append(order, it.MediaID)
+		}
+		byMedia[it.MediaID] = append(byMedia[it.MediaID], it)
+	}
+	for _, mid := range order {
+		m, err := s.st.Media(mid)
 		if err != nil {
 			continue
 		}
-		m, err := s.st.Media(it.MediaID)
-		if err != nil {
-			continue
+		items := byMedia[mid]
+		what := "the movie"
+		if m.IsShow() {
+			what = itemLabel(m, items[0])
+			if len(items) > 1 {
+				what = fmt.Sprintf("%d new episodes", len(items))
+			}
 		}
-		if _, err := s.FindMissing(ctx, m, it); err != nil {
-			s.logf("subtitles for %s: %v", describe(m, []store.Item{it}), err)
+		s.mu.Lock()
+		busy := s.jobs[mid] != nil && s.jobs[mid].Running
+		j := &subtitleJob{MediaID: mid, What: what, Total: len(items), Running: true, Started: time.Now()}
+		if !busy {
+			s.jobs[mid] = j
 		}
+		s.mu.Unlock()
+		if busy {
+			// A search of its own is running: look without showing it.
+			j = &subtitleJob{}
+		}
+		s.run(ctx, m, items, j)
 	}
 }
 

@@ -3,15 +3,15 @@ import { api, type SubtitleResult } from '../api'
 import { Busy, Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { href } from '../router'
-import { languageName, trackKind } from '../subtitles'
+import { languageName, SubtitleProgress, trackKind, useSubtitleJob } from '../subtitles'
 
 export default function SubtitlesPage({ id }: { id: number }) {
   const info = useData(() => api.itemSubtitles(id), [id])
   const action = useAction()
-  const [found, setFound] = useState<string>()
   const [lang, setLang] = useState<string>()
   const [other, setOther] = useState('')
   const [saved, setSaved] = useState<string[]>([])
+  const job = useSubtitleJob(info.data?.mediaId, undefined, info.reload)
   const search = useData(
     () => (lang ? api.searchSubtitles(id, lang) : Promise.resolve(undefined)),
     [id, lang],
@@ -22,22 +22,6 @@ export default function SubtitlesPage({ id }: { id: number }) {
   const s = info.data
   const ready = s.providers.length > 0 && !s.fileGone
 
-  const findMissing = async () => {
-    setFound(undefined)
-    const out: { r?: { found: string[]; missing: string[] } } = {}
-    const ok = await action.run(async () => {
-      out.r = await api.findSubtitles(id)
-    }, 'find')
-    const r = out.r
-    if (ok && r) {
-      setFound(
-        r.found.length
-          ? `Found ${r.found.map(languageName).join(' and ')}.`
-          : `Found nothing for ${r.missing.map(languageName).join(' or ')}. Unified looks again every day.`,
-      )
-      info.reload()
-    }
-  }
   const remove = async (file: string) => {
     if (!confirm(`Delete ${file}?`)) return
     if (await action.run(() => api.deleteSubtitle(id, file), file)) info.reload()
@@ -86,7 +70,6 @@ export default function SubtitlesPage({ id }: { id: number }) {
         </Notice>
       )}
       {action.error && <Notice kind="error">{action.error}</Notice>}
-      {found && <Notice>{found}</Notice>}
 
       <section className="subs-section">
         <h2>Has</h2>
@@ -112,15 +95,14 @@ export default function SubtitlesPage({ id }: { id: number }) {
             ))}
           </ul>
         )}
+        <SubtitleProgress job={job.job} message={job.message} error={job.error} />
         {s.missing.length > 0 && (
           <div className="subs-missing">
             <p>
               Missing: <strong>{s.missing.map(languageName).join(', ')}</strong>
             </p>
-            <button className="button primary" disabled={action.busy || !ready} onClick={findMissing}>
-              <Busy on={action.pending === 'find'} label="Looking…">
-                Find missing
-              </Busy>
+            <button className="button primary" disabled={action.busy || job.busy || !ready} onClick={() => job.start({ item: id })}>
+              {job.busy ? 'Looking…' : 'Find missing'}
             </button>
           </div>
         )}

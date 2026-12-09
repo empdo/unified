@@ -1263,7 +1263,7 @@ func (r *runner) grab(m store.Media, items []store.Item, w release.Want) (ok boo
 		r.logf("  no indexer could be searched")
 		return false
 	}
-	cands := release.Rank(r.cfg().Quality, w, rels, r.st.Blocked)
+	cands := release.Rank(r.cfg().QualityFor(m.Profile), w, rels, r.st.Blocked)
 
 	ids := make([]int64, len(items))
 	for i, it := range items {

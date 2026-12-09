@@ -103,6 +103,8 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("DELETE /api/media/{id}", s.removeMedia)
 	api.HandleFunc("DELETE /api/media/{id}/files", s.deleteFiles)
 	api.HandleFunc("POST /api/media/{id}/seasons/{season}", s.wantSeason)
+	api.HandleFunc("PUT /api/media/{id}/profile", s.setProfile)
+	api.HandleFunc("GET /api/profiles", s.profiles)
 	api.HandleFunc("DELETE /api/media/{id}/seasons/{season}/files", s.deleteSeasonFiles)
 	api.HandleFunc("POST /api/media/{id}/seasons/{season}/cancel", s.cancelSeason)
 	api.HandleFunc("POST /api/items/{id}", s.wantItem)
@@ -113,6 +115,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/items/{id}/subtitles/find", s.findSubtitles)
 	api.HandleFunc("DELETE /api/items/{id}/subtitles/{file}", s.deleteSubtitle)
 	api.HandleFunc("POST /api/media/{id}/subtitles/find", s.findMediaSubtitles)
+	api.HandleFunc("GET /api/media/{id}/subtitles/job", s.subtitleJob)
 	api.HandleFunc("GET /api/find", s.find)
 	api.HandleFunc("GET /api/releases", s.releases)
 	api.HandleFunc("POST /api/releases/grab", s.grabRelease)
@@ -300,7 +303,8 @@ type mediaView struct {
 	Year     int            `json:"year"`
 	Poster   string         `json:"poster"` // full image URL, "" when unknown
 	Overview string         `json:"overview,omitempty"`
-	Counts   map[string]int `json:"counts"` // items per state
+	Profile  string         `json:"profile"` // quality profile id
+	Counts   map[string]int `json:"counts"`  // items per state
 	// When something of it was last imported, if within newFor.
 	ArrivedAt time.Time `json:"arrivedAt,omitzero"`
 }
@@ -311,7 +315,7 @@ const newFor = 7 * 24 * time.Hour
 func newMediaView(m store.Media, items []store.Item) mediaView {
 	v := mediaView{
 		ID: m.ID, Kind: m.Kind, TMDBID: m.TMDBID, Title: m.Title, Year: m.Year,
-		Poster: tmdb.ImageURL(m.Poster, "w342"), Counts: map[string]int{},
+		Poster: tmdb.ImageURL(m.Poster, "w342"), Profile: m.Profile, Counts: map[string]int{},
 	}
 	for _, it := range items {
 		v.Counts[it.State]++
@@ -386,7 +390,10 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		mediaView
 		Movie   *itemView    `json:"movie,omitempty"`
 		Seasons []seasonView `json:"seasons"`
-	}{mediaView: v, Seasons: []seasonView{}}
+		// The latest search for its missing subtitles, while running and a
+		// while after.
+		SubtitleJob *subtitleJob `json:"subtitleJob"`
+	}{mediaView: v, Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id)}
 	searches := s.run.Searches()
 	for _, it := range items {
 		iv := itemView{ID: it.ID, Season: it.Season, Episode: it.Episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
@@ -415,6 +422,8 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		Kind    string `json:"kind"`
 		TMDBID  int    `json:"tmdbId"`
 		WantAll bool   `json:"wantAll"`
+		// A quality profile id; "" keeps the default, or what it had.
+		Profile string `json:"profile"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -429,7 +438,11 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	id, _, _, err := addToLibrary(cfg, s.st, req.Kind, pick, func(int, int) bool { return req.WantAll })
+	if req.Profile != "" && cfg.Profile(req.Profile).ID != req.Profile {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("no quality profile %q", req.Profile))
+		return
+	}
+	id, _, _, err := addToLibrary(cfg, s.st, req.Kind, pick, req.Profile, func(int, int) bool { return req.WantAll })
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -693,7 +706,7 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []candidateView{}
 	rels, _ := searchAll(r.Context(), cfg, want, collect, nil)
-	for _, c := range release.Rank(cfg.Quality, want, rels, s.st.Blocked) {
+	for _, c := range release.Rank(cfg.QualityFor(m.Profile), want, rels, s.st.Blocked) {
 		hdr := strings.TrimSpace(map[bool]string{true: "DV"}[c.Info.DV] + " " + map[bool]string{true: "HDR"}[c.Info.HDR])
 		out = append(out, candidateView{
 			c.Title, c.Indexer, c.Size, c.Seeders,
@@ -804,6 +817,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			Resolutions: nonNil(c.Quality.Resolutions), PreferCodecs: nonNil(c.Quality.PreferCodecs),
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
 		},
+		"profiles":  profileViews(c.Profiles),
 		"seedRatio": c.SeedRatio,
 		"minFreeGB": c.MinFreeGB,
 		"transfer": transferView{
@@ -859,12 +873,19 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		Transfer      *transferView     `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
+		// nil leaves the profiles as they are, but for the default one's
+		// resolutions and sizes, which Quality then sets.
+		Profiles []profileView `json:"profiles"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if len(req.Quality.Resolutions) == 0 {
+	if req.Profiles == nil && len(req.Quality.Resolutions) == 0 {
 		writeError(w, http.StatusBadRequest, errors.New("accept at least one resolution"))
+		return
+	}
+	if req.Profiles != nil && len(req.Profiles) == 0 {
+		writeError(w, http.StatusBadRequest, errors.New("keep at least one quality profile"))
 		return
 	}
 	err := s.conf.Update(func(c *config.Config) error {
@@ -879,6 +900,17 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,
 			MaxMovieGB: req.Quality.MaxMovieGB, MaxEpisodeGB: req.Quality.MaxEpisodeGB, MinSeeders: req.Quality.MinSeeders,
+		}
+		if req.Profiles != nil {
+			c.Profiles = nil
+			for _, p := range req.Profiles {
+				c.Profiles = append(c.Profiles, config.Profile{
+					ID: p.ID, Name: p.Name, Resolutions: p.Resolutions, MaxMovieGB: p.MaxMovieGB, MaxEpisodeGB: p.MaxEpisodeGB,
+				})
+			}
+		} else if len(c.Profiles) > 0 {
+			d := &c.Profiles[0]
+			d.Resolutions, d.MaxMovieGB, d.MaxEpisodeGB = req.Quality.Resolutions, req.Quality.MaxMovieGB, req.Quality.MaxEpisodeGB
 		}
 		if req.SeedRatio != nil {
 			c.SeedRatio = *req.SeedRatio
@@ -1082,4 +1114,56 @@ func (s *server) testJellyfin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, checkJellyfin(s.conf.Get(), strings.TrimRight(strings.TrimSpace(req.URL), "/"), strings.TrimSpace(req.APIKey)))
+}
+
+// profileView is a quality profile as the web UI and the Seerr API show it.
+type profileView struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Resolutions  []string `json:"resolutions"`
+	MaxMovieGB   float64  `json:"maxMovieGB"`
+	MaxEpisodeGB float64  `json:"maxEpisodeGB"`
+}
+
+func profileViews(ps []config.Profile) []profileView {
+	out := []profileView{}
+	for _, p := range ps {
+		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB})
+	}
+	return out
+}
+
+func (s *server) profiles(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, profileViews(s.conf.Get().Profiles))
+}
+
+// setProfile gives a movie or show another quality profile, for what it
+// downloads from now on; files it has stay.
+func (s *server) setProfile(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		Profile string `json:"profile"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if s.conf.Get().Profile(req.Profile).ID != req.Profile {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("no quality profile %q", req.Profile))
+		return
+	}
+	m, err := s.st.Media(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, errors.New("not in the library"))
+		return
+	}
+	if err := s.st.SetProfile(id, req.Profile); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.run.logf("%s now uses the %s quality profile", m.Title, s.conf.Get().Profile(req.Profile).Name)
+	s.run.Wake()
+	w.WriteHeader(http.StatusNoContent)
 }

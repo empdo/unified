@@ -403,3 +403,45 @@ func TestSeerrWithdraw(t *testing.T) {
 		t.Errorf("imported episode: %s", items[0].State)
 	}
 }
+
+func TestSeerrProfiles(t *testing.T) {
+	s, h := newSeerrServer(t)
+	bob := signIn(t, h, false)
+
+	// Seerr's apps list the profiles to pick from.
+	var service struct {
+		Profiles []struct {
+			ID   int
+			Name string
+		}
+	}
+	bob.json("GET", "/api/v1/service/radarr/0", "", 200, &service)
+	if len(service.Profiles) != 2 || service.Profiles[1].ID != 2 || service.Profiles[1].Name != "4K HDR" {
+		t.Errorf("profiles %+v", service.Profiles)
+	}
+	var servers []map[string]any
+	bob.json("GET", "/api/v1/service/sonarr", "", 200, &servers)
+	if len(servers) != 1 {
+		t.Errorf("servers %v", servers)
+	}
+	bob.json("GET", "/api/v1/service/lidarr", "", 404, nil)
+
+	// is4k picks the 4K profile; profileId picks one itself.
+	var req seerrRequestOut
+	bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603,"is4k":true}`, 201, &req)
+	m, _ := s.st.Media(req.ID)
+	if m.Profile != "4k" || req.ProfileID != 2 {
+		t.Errorf("4K request: profile %q, profileId %d", m.Profile, req.ProfileID)
+	}
+	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":100,"seasons":[1],"profileId":9}`, 400, nil)
+	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":100,"seasons":[1],"profileId":1}`, 201, &req)
+	if m, _ := s.st.Media(req.ID); m.Profile != "1080p" || req.ProfileID != 1 {
+		t.Errorf("profileId 1: %q %d", m.Profile, req.ProfileID)
+	}
+	// Without either, the default.
+	s.conf.Update(func(c *config.Config) error {
+		c.Profiles = c.Profiles[:1]
+		return nil
+	})
+	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":100,"seasons":[2],"is4k":true}`, 400, nil)
+}

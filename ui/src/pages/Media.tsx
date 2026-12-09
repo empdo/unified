@@ -8,12 +8,13 @@ import { ItemStatus } from '../itemstate'
 import { ShowSeasons } from '../seasons'
 import { useActiveByMedia } from '../status'
 import { MediaHistory } from './History'
-import { SubtitleChips } from '../subtitles'
+import { SubtitleChips, SubtitleProgress, useSubtitleJob } from '../subtitles'
 
 export default function MediaPage({ id }: { id: number }) {
   const media = useData(() => api.media(id), [id], 5000)
   const [removing, setRemoving] = useState(false)
   const downloads = useActiveByMedia().get(id) ?? []
+  const subs = useSubtitleJob(media.data ? id : undefined, media.data?.subtitleJob, media.reload)
 
   if (media.error && !media.data) return <Notice kind="error">{media.error}</Notice>
   if (!media.data) return <Spinner label="Loading…" />
@@ -34,6 +35,7 @@ export default function MediaPage({ id }: { id: number }) {
             {m.title} {m.year > 0 && <span className="muted">{m.year}</span>}
           </h1>
           {m.overview && <p className="overview">{m.overview}</p>}
+          <ProfileSelect media={m} reload={media.reload} />
           {m.movie && <MovieStatus item={m.movie} />}
           {m.movie && downloads.map((p) => (
             <div className="download-inline" key={p.id}>
@@ -54,17 +56,24 @@ export default function MediaPage({ id }: { id: number }) {
                 Subtitles
               </a>
             )}
-            <FindSubtitlesButton media={m} />
+            <FindSubtitlesButton media={m} subs={subs} />
             <button className="button danger" onClick={() => setRemoving(!removing)} aria-expanded={removing}>
               Remove…
             </button>
           </div>
+          <SubtitleProgress job={subs.job} message={subs.message} error={subs.error} />
           {removing && <RemovePanel media={m} downloading={downloads.length} close={() => setRemoving(false)} reload={media.reload} />}
         </div>
       </section>
       {m.kind === 'show' && (
         <section className="media-seasons">
-          <ShowSeasons media={m} downloads={downloads} reload={media.reload} />
+          <ShowSeasons
+            media={m}
+            downloads={downloads}
+            reload={media.reload}
+            findSubtitles={(season) => subs.start({ season })}
+            subtitlesBusy={subs.busy}
+          />
         </section>
       )}
       <MediaHistory media={m.id} />
@@ -141,30 +150,47 @@ function RemovePanel(props: { media: MediaDetail; downloading: number; close: ()
 }
 
 /** Looks for the missing subtitles of the movie or every episode, in the background. */
-function FindSubtitlesButton({ media: m }: { media: MediaDetail }) {
-  const action = useAction()
-  const [started, setStarted] = useState<number>()
+function FindSubtitlesButton({ media: m, subs }: { media: MediaDetail; subs: ReturnType<typeof useSubtitleJob> }) {
   const items = m.movie ? [m.movie] : m.seasons.flatMap((s) => s.episodes)
   const lacking = items.filter((it) => (it.subtitles?.missing.length ?? 0) > 0).length
-  if (lacking === 0 && started === undefined) return null
-  const find = async () => {
-    const out: { n?: number } = {}
-    if (await action.run(async () => (out.n = (await api.findMediaSubtitles(m.id)).items))) setStarted(out.n)
-  }
+  if (lacking === 0 && !subs.job?.running) return null
   return (
-    <>
-      <button className="button" disabled={action.busy || started !== undefined} onClick={find}>
-        <Busy on={action.busy} label="Starting…">
-          {m.movie ? 'Find missing subtitles' : `Find missing subtitles (${plural(lacking, 'episode')})`}
-        </Busy>
-      </button>
-      {started !== undefined && (
-        <p className="small muted subs-started">
-          Looking for subtitles for {m.movie ? 'the movie' : plural(started, 'episode')}; they show up here as they are found.
-        </p>
-      )}
-      {action.error && <Notice kind="error">{action.error}</Notice>}
-    </>
+    <button className="button" disabled={subs.busy} onClick={() => subs.start()}>
+      {subs.job?.running
+        ? 'Finding subtitles…'
+        : m.movie
+          ? 'Find missing subtitles'
+          : `Find missing subtitles (${plural(lacking, 'episode')})`}
+    </button>
+  )
+}
+
+/** The movie's or show's quality profile, for what it downloads from now on. */
+function ProfileSelect({ media: m, reload }: { media: MediaDetail; reload: () => void }) {
+  const profiles = useData(api.profiles, [])
+  const action = useAction()
+  const list = profiles.data ?? []
+  if (list.length < 2) return null
+  const current = list.find((p) => p.id === m.profile) ?? list[0]
+  return (
+    <div className="profile-select">
+      <label>
+        <span className="small muted">Quality</span>{' '}
+        <select
+          value={current.id}
+          disabled={action.busy}
+          onChange={(e) => action.run(() => api.setProfile(m.id, e.target.value)).then(reload)}
+        >
+          {list.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name === p.resolutions.join(', ') ? p.name : `${p.name} (${p.resolutions.join(', ')})`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="small muted">Applies to what it downloads from now on.</span>
+      {action.error && <span className="error-text">{action.error}</span>}
+    </div>
   )
 }
 

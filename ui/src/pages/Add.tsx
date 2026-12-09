@@ -39,10 +39,12 @@ export default function Add({ kind, query }: { kind: Kind; query: string }) {
 export function Result({ kind, result }: { kind: Kind; result: FindResult }) {
   const action = useAction()
   const [wantAll, setWantAll] = useState(true)
+  const profiles = useData(api.profiles, [])
+  const [profile, setProfile] = useState('')
   const add = async () => {
     let id = 0
     const ok = await action.run(async () => {
-      id = (await api.addMedia(kind, result.tmdbId, kind === 'movie' || wantAll)).id
+      id = (await api.addMedia(kind, result.tmdbId, kind === 'movie' || wantAll, profile)).id
     })
     if (ok) navigate(`/media/${id}`)
   }
@@ -61,6 +63,15 @@ export function Result({ kind, result }: { kind: Kind; result: FindResult }) {
             </a>
           ) : (
             <>
+              {(profiles.data?.length ?? 0) > 1 && (
+                <select aria-label="Quality profile" value={profile || profiles.data![0].id} onChange={(e) => setProfile(e.target.value)}>
+                  {profiles.data!.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               {kind === 'show' && (
                 <select value={wantAll ? 'all' : 'none'} onChange={(e) => setWantAll(e.target.value === 'all')}>
                   <option value="all">Download every episode</option>

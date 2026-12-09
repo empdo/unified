@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"unified/internal/config"
 	"unified/internal/store"
@@ -135,7 +136,7 @@ func TestFindMissingSubtitles(t *testing.T) {
 		t.Fatalf("missing before: %v", got)
 	}
 	// Swedish from OpenSubtitles; English only Subdl has.
-	found, err := s.subs.FindMissing(context.Background(), m, it)
+	found, err := s.subs.FindMissing(context.Background(), m, it, nil)
 	if err != nil || !slices.Equal(found, []string{"sv", "en"}) {
 		t.Fatalf("found %v, %v", found, err)
 	}
@@ -155,7 +156,7 @@ func TestFindMissingSubtitles(t *testing.T) {
 
 	// Nothing missing: no site is asked.
 	before := f.osHits.Load()
-	if found, err := s.subs.FindMissing(context.Background(), m, it); err != nil || len(found) != 0 || f.osHits.Load() != before {
+	if found, err := s.subs.FindMissing(context.Background(), m, it, nil); err != nil || len(found) != 0 || f.osHits.Load() != before {
 		t.Errorf("with nothing missing: %v %v", found, err)
 	}
 }
@@ -166,14 +167,14 @@ func TestSubtitlesFallBackWhenOutOfDownloads(t *testing.T) {
 	s, _, it := newSubtitleServer(t)
 	m, _ := s.st.Media(it.MediaID)
 
-	found, err := s.subs.FindMissing(context.Background(), m, it)
+	found, err := s.subs.FindMissing(context.Background(), m, it, nil)
 	if err != nil || !slices.Equal(found, []string{"sv", "en"}) {
 		t.Fatalf("found %v, %v", found, err)
 	}
 	// OpenSubtitles is left alone until its quota renews.
 	hits := f.osHits.Load()
 	os.Remove(filepath.Join(filepath.Dir(it.Path), "The Matrix (1999).sv.srt"))
-	s.subs.FindMissing(context.Background(), m, it)
+	s.subs.FindMissing(context.Background(), m, it, nil)
 	if f.osHits.Load() != hits {
 		t.Error("OpenSubtitles was asked again while out of downloads")
 	}
@@ -270,7 +271,7 @@ func TestSubtitlesForAMovedFile(t *testing.T) {
 	if got := s.subs.Missing(it); got != nil {
 		t.Errorf("missing for a gone file: %v", got)
 	}
-	_, err := s.subs.FindMissing(context.Background(), m, it)
+	_, err := s.subs.FindMissing(context.Background(), m, it, nil)
 	if err == nil || !strings.Contains(err.Error(), it.Path) || f.osHits.Load() != 0 {
 		t.Errorf("find: %v, %d searches", err, f.osHits.Load())
 	}
@@ -282,5 +283,65 @@ func TestSubtitlesForAMovedFile(t *testing.T) {
 	json.Unmarshal(do(h, "GET", "/api/items/"+strconv.FormatInt(it.ID, 10)+"/subtitles", "", "").Body.Bytes(), &info)
 	if !strings.Contains(info.FileGone, it.Path) {
 		t.Errorf("fileGone %q", info.FileGone)
+	}
+}
+
+func TestSubtitleJob(t *testing.T) {
+	newFakeSubtitleSites(t)
+	s, h, it := newSubtitleServer(t)
+	path := "/api/media/" + strconv.FormatInt(it.MediaID, 10) + "/subtitles"
+
+	type jobReply struct {
+		Job     *subtitleJob
+		Message string
+	}
+	var start jobReply
+	w := do(h, "POST", path+"/find", "", "")
+	json.Unmarshal(w.Body.Bytes(), &start)
+	if w.Code != 202 || start.Job == nil || start.Job.Total != 1 || start.Job.What != "the movie" {
+		t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+
+	// Followed until done: both languages found.
+	var j *subtitleJob
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		var got jobReply
+		json.Unmarshal(do(h, "GET", path+"/job", "", "").Body.Bytes(), &got)
+		j = got.Job
+		if j != nil && !j.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still running: %+v", j)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if j.Done != 1 || j.Found != 2 || j.Failed != 0 || j.Now != "" || j.Finished.IsZero() {
+		t.Errorf("finished job %+v", j)
+	}
+	// The movie's page carries it too.
+	var media struct{ SubtitleJob *subtitleJob }
+	json.Unmarshal(do(h, "GET", "/api/media/"+strconv.FormatInt(it.MediaID, 10), "", "").Body.Bytes(), &media)
+	if media.SubtitleJob == nil || media.SubtitleJob.Found != 2 {
+		t.Errorf("media page job %+v", media.SubtitleJob)
+	}
+
+	// Nothing left to find.
+	var again jobReply
+	json.Unmarshal(do(h, "POST", path+"/find", "", "").Body.Bytes(), &again)
+	if again.Job != nil || !strings.Contains(again.Message, "Nothing is missing") {
+		t.Errorf("again: %+v", again)
+	}
+
+	// While one runs, asking again gives that one.
+	m, _ := s.st.Media(it.MediaID)
+	s.subs.mu.Lock()
+	s.subs.jobs[m.ID] = &subtitleJob{MediaID: m.ID, What: "the movie", Total: 9, Running: true}
+	s.subs.mu.Unlock()
+	os.Remove(filepath.Join(filepath.Dir(it.Path), "The Matrix (1999).sv.srt"))
+	w = do(h, "POST", path+"/find", "", "")
+	json.Unmarshal(w.Body.Bytes(), &again)
+	if w.Code != 200 || again.Job == nil || again.Job.Total != 9 {
+		t.Errorf("while running: %d %s", w.Code, w.Body)
 	}
 }

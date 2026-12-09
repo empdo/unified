@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -152,7 +153,7 @@ func (s *server) findSubtitles(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	found, err := s.subs.FindMissing(ctx, m, it)
+	found, err := s.subs.FindMissing(ctx, m, it, nil)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
@@ -160,11 +161,17 @@ func (s *server) findSubtitles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"found": nonNil(found), "missing": nonNil(s.subs.Missing(it))})
 }
 
-// findMediaSubtitles looks for the missing subtitles of a movie or every
-// episode of a show in the library, in the background.
+// findMediaSubtitles looks for the missing subtitles of a movie, of every
+// episode of a show, of one season (?season=2) or of one item (?item=12), in
+// the background. It answers with the search, which the page then follows.
 func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
+		return
+	}
+	m, err := s.st.Media(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, errors.New("not in the library"))
 		return
 	}
 	items, err := s.st.Items(id)
@@ -176,14 +183,46 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("set up subtitle languages and a subtitle site in Settings first"))
 		return
 	}
-	var ids []int64
+	season, item := r.FormValue("season"), r.FormValue("item")
+	what := "the movie"
+	if m.IsShow() {
+		what = "the show"
+	}
+	var lacking []store.Item
 	for _, it := range items {
+		switch {
+		case season != "" && strconv.Itoa(it.Season) != season,
+			item != "" && strconv.FormatInt(it.ID, 10) != item:
+			continue
+		}
+		if season != "" {
+			what = "season " + season
+		}
+		if item != "" && m.IsShow() {
+			what = itemLabel(m, it)
+		}
 		if len(s.subs.Missing(it)) > 0 {
-			ids = append(ids, it.ID)
+			lacking = append(lacking, it)
 		}
 	}
-	go s.subs.findForItems(context.Background(), ids)
-	writeJSONStatus(w, http.StatusAccepted, map[string]int{"items": len(ids)})
+	if len(lacking) == 0 {
+		writeJSON(w, map[string]any{"job": nil, "message": "Nothing is missing subtitles in " + what + "."})
+		return
+	}
+	job, started := s.subs.Start(m, lacking, what)
+	code := http.StatusAccepted
+	if !started {
+		code = http.StatusOK
+	}
+	writeJSONStatus(w, code, map[string]any{"job": job})
+}
+
+func (s *server) subtitleJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	writeJSON(w, map[string]any{"job": s.subs.Job(id)})
 }
 
 // goneFrom is where the library expects a video that is not there, or "".

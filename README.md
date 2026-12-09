@@ -112,6 +112,20 @@ Vision show with wrong colours. Unified looks for a film before it is out,
 so cinema copies would otherwise turn up first. The releases page shows why
 a release was turned down; Grab still takes it if you want it.
 
+### Quality profiles
+
+Each movie and show has a quality profile: its resolutions, most preferred
+first, and the largest releases it takes. There are two to begin with,
+**1080p** (the resolutions and sizes under `[quality]`) and **4K HDR**
+(2160p, else 1080p). The first is the default. Pick one when adding a title
+or change it on its page; a change applies to what it downloads from then on.
+Profiles are edited under Settings → Quality, or as `[[profile]]` blocks in the
+config. Preferred codecs and the minimum seeders apply to every profile.
+
+Through the Seerr API, `profileId` in a request picks a profile (numbered from
+1, as `/api/v1/service/radarr/0` lists them) and `is4k` the first one
+preferring 2160p.
+
 ### Movies and shows you already have
 
     ./unified scan                       # what the movie and TV folders hold that the library lacks

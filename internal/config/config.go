@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 )
@@ -64,7 +65,11 @@ type Config struct {
 	OIDC      OIDC      `toml:"oidc"`
 	Subtitles Subtitles `toml:"subtitles"`
 	Quality   Quality   `toml:"quality"`
-	Indexers  []Indexer `toml:"indexer"`
+	// Quality profiles a movie or show can have, the first the default.
+	// Each has its own resolutions and sizes; the codecs and seeders in
+	// Quality apply to all.
+	Profiles []Profile `toml:"profile"`
+	Indexers []Indexer `toml:"indexer"`
 }
 
 // Defaults for settings a config file leaves out, as files written before
@@ -115,6 +120,70 @@ type Subtitles struct {
 
 // Enabled reports whether the web UI signs in with OIDC.
 func (o OIDC) Enabled() bool { return o.Issuer != "" && o.ClientID != "" }
+
+// Profile is a set of resolutions, most preferred first, and the largest
+// releases accepted, for the movies and shows given it.
+type Profile struct {
+	ID           string   `toml:"id"`
+	Name         string   `toml:"name"`
+	Resolutions  []string `toml:"resolutions"`
+	MaxMovieGB   float64  `toml:"max_movie_gb"`
+	MaxEpisodeGB float64  `toml:"max_episode_gb"`
+}
+
+// DefaultProfiles are the profiles of a config without any: 1080p, as the
+// quality settings were before profiles, and 4K HDR, which takes 1080p when
+// there is no 2160p.
+func DefaultProfiles(q Quality) []Profile {
+	res := q.Resolutions
+	if len(res) == 0 {
+		res = []string{"1080p", "720p"}
+	}
+	big := func(gb, atLeast float64) float64 {
+		if gb == 0 {
+			return 0 // no limit stays none
+		}
+		return max(gb*3, atLeast)
+	}
+	return []Profile{
+		{ID: "1080p", Name: "1080p", Resolutions: slices.Clone(res), MaxMovieGB: q.MaxMovieGB, MaxEpisodeGB: q.MaxEpisodeGB},
+		{ID: "4k", Name: "4K HDR", Resolutions: []string{"2160p", "1080p"}, MaxMovieGB: big(q.MaxMovieGB, 60), MaxEpisodeGB: big(q.MaxEpisodeGB, 15)},
+	}
+}
+
+// Profile is the profile with an id, or the default one for an unknown id
+// or "".
+func (c *Config) Profile(id string) Profile {
+	for _, p := range c.Profiles {
+		if p.ID == id {
+			return p
+		}
+	}
+	if len(c.Profiles) > 0 {
+		return c.Profiles[0]
+	}
+	return DefaultProfiles(c.Quality)[0]
+}
+
+// QualityFor is what is accepted, and preferred, for a movie or show with a
+// profile: its resolutions and sizes, and the codecs and seeders for all.
+func (c *Config) QualityFor(profile string) Quality {
+	p := c.Profile(profile)
+	q := c.Quality
+	q.Resolutions, q.MaxMovieGB, q.MaxEpisodeGB = slices.Clone(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB
+	return q
+}
+
+// Profile4K is the first profile that prefers 2160p, for requests asking
+// for 4K, or nil.
+func (c *Config) Profile4K() *Profile {
+	for i, p := range c.Profiles {
+		if len(p.Resolutions) > 0 && strings.EqualFold(p.Resolutions[0], "2160p") {
+			return &c.Profiles[i]
+		}
+	}
+	return nil
+}
 
 type Quality struct {
 	// Accepted resolutions, most preferred first.
@@ -236,6 +305,22 @@ max_movie_gb   = 15.0
 max_episode_gb = 4.0
 min_seeders    = 2
 
+# Quality profiles; each movie or show has one, the first is the default.
+# The codecs and seeders above apply to all.
+[[profile]]
+id             = "1080p"
+name           = "1080p"
+resolutions    = ["1080p", "720p"]
+max_movie_gb   = 15.0
+max_episode_gb = 4.0
+
+[[profile]]
+id             = "4k"
+name           = "4K HDR"
+resolutions    = ["2160p", "1080p"]   # 1080p when there is no 2160p
+max_movie_gb   = 60.0
+max_episode_gb = 15.0
+
 # One block per Torznab indexer, same details as in Sonarr/Radarr.
 # For Prowlarr the URL looks like http://localhost:9696/1/api
 [[indexer]]
@@ -336,6 +421,32 @@ func (c *Config) normalize() error {
 	if len(c.Quality.Resolutions) == 0 {
 		c.Quality.Resolutions = []string{"1080p", "720p"}
 	}
+	if len(c.Profiles) == 0 {
+		c.Profiles = DefaultProfiles(c.Quality)
+	}
+	seen := map[string]bool{}
+	for i := range c.Profiles {
+		p := &c.Profiles[i]
+		p.Name = strings.TrimSpace(p.Name)
+		if p.ID == "" {
+			p.ID = slug(p.Name)
+		}
+		switch {
+		case p.Name == "" || p.ID == "":
+			return fmt.Errorf("every quality profile needs a name")
+		case seen[p.ID]:
+			return fmt.Errorf("two quality profiles are called %q", p.Name)
+		case len(p.Resolutions) == 0:
+			return fmt.Errorf("quality profile %q accepts no resolution", p.Name)
+		case p.MaxMovieGB < 0 || p.MaxEpisodeGB < 0:
+			return fmt.Errorf("quality profile %q: sizes cannot be negative", p.Name)
+		}
+		seen[p.ID] = true
+	}
+	// Kept as the default profile, for versions without profiles.
+	first := c.Profiles[0]
+	c.Quality.Resolutions = slices.Clone(first.Resolutions)
+	c.Quality.MaxMovieGB, c.Quality.MaxEpisodeGB = first.MaxMovieGB, first.MaxEpisodeGB
 	// Drop indexer blocks that were left as the empty example.
 	var ix []Indexer
 	for _, i := range c.Indexers {
@@ -372,6 +483,10 @@ func (c *Config) clone() *Config {
 	n := *c
 	n.Indexers = slices.Clone(c.Indexers)
 	n.OIDC.Users = slices.Clone(c.OIDC.Users)
+	n.Profiles = slices.Clone(c.Profiles)
+	for i := range n.Profiles {
+		n.Profiles[i].Resolutions = slices.Clone(c.Profiles[i].Resolutions)
+	}
 	n.Subtitles.Languages = slices.Clone(c.Subtitles.Languages)
 	n.Quality.Resolutions = slices.Clone(c.Quality.Resolutions)
 	n.Quality.PreferCodecs = slices.Clone(c.Quality.PreferCodecs)
@@ -463,4 +578,22 @@ func expandHome(p string) string {
 		}
 	}
 	return p
+}
+
+// slug makes an id out of a name: "4K HDR" → "4k-hdr".
+func slug(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+		} else {
+			dash = true
+		}
+	}
+	return b.String()
 }

@@ -222,6 +222,8 @@ export interface MediaSummary {
   poster: string
   overview?: string
   counts: Partial<Record<ItemState, number>>
+  /** Its quality profile's id; empty for the default one. */
+  profile: string
   /** When something of it was last imported, if within the last week. */
   arrivedAt?: string
 }
@@ -297,6 +299,27 @@ export interface SubtitleSettings {
 export interface MediaDetail extends MediaSummary {
   movie?: Item
   seasons: { number: number; episodes: Item[] }[]
+  /** The latest search for its missing subtitles, while running and a while after. */
+  subtitleJob: SubtitleJob | null
+}
+
+/** A search for missing subtitles of a movie, a show, a season or one episode. */
+export interface SubtitleJob {
+  mediaId: number
+  /** "the movie", "the show", "season 2", "S01E02", "3 new episodes" */
+  what: string
+  total: number
+  done: number
+  /** Subtitles saved. */
+  found: number
+  /** Items the sites could not be asked for. */
+  failed: number
+  /** What it does now: "S01E03: searching OpenSubtitles". */
+  now?: string
+  lastError?: string
+  running: boolean
+  started: string
+  finished?: string
 }
 
 export interface FindResult {
@@ -335,6 +358,16 @@ export interface Indexer {
   apiKey: string
 }
 
+/** A quality profile: resolutions, most preferred first, and the largest releases accepted. */
+export interface Profile {
+  /** Empty for a new one: the server makes it from the name. */
+  id: string
+  name: string
+  resolutions: string[]
+  maxMovieGB: number
+  maxEpisodeGB: number
+}
+
 export interface Quality {
   resolutions: string[]
   preferCodecs: string[]
@@ -357,6 +390,7 @@ export interface Transfer {
 }
 
 export interface Settings {
+  profiles: Profile[]
   tmdbKey: string
   traktClientId: string
   indexers: Indexer[]
@@ -389,6 +423,7 @@ export interface Settings {
 }
 
 export interface SettingsUpdate {
+  profiles: Profile[]
   tmdbKey: string
   traktClientId: string
   indexers: Indexer[]
@@ -448,11 +483,16 @@ export const api = {
     request<void>('DELETE', `api/items/${id}/subtitles/${encodeURIComponent(file)}`),
   findSubtitles: (id: number) =>
     request<{ found: string[]; missing: string[] }>('POST', `api/items/${id}/subtitles/find`),
-  findMediaSubtitles: (mediaId: number) => request<{ items: number }>('POST', `api/media/${mediaId}/subtitles/find`),
+  /** Starts looking for the missing subtitles of a movie, a show, one season or one item. */
+  findMediaSubtitles: (mediaId: number, only: { season?: number; item?: number } = {}) =>
+    request<{ job: SubtitleJob | null; message?: string }>('POST', `api/media/${mediaId}/subtitles/find?${q(only)}`),
+  subtitleJob: (mediaId: number) => request<{ job: SubtitleJob | null }>('GET', `api/media/${mediaId}/subtitles/job`),
   library: () => request<MediaSummary[]>('GET', 'api/library'),
   media: (id: number) => request<MediaDetail>('GET', `api/media/${id}`),
-  addMedia: (kind: Kind, tmdbId: number, wantAll: boolean) =>
-    request<{ id: number }>('POST', 'api/media', { kind, tmdbId, wantAll }),
+  addMedia: (kind: Kind, tmdbId: number, wantAll: boolean, profile = '') =>
+    request<{ id: number }>('POST', 'api/media', { kind, tmdbId, wantAll, profile }),
+  profiles: () => request<Profile[]>('GET', 'api/profiles'),
+  setProfile: (mediaId: number, profile: string) => request<void>('PUT', `api/media/${mediaId}/profile`, { profile }),
   /** Removes from the library; with deleteFiles its files are deleted too. */
   removeMedia: (id: number, deleteFiles: boolean) =>
     request<void>('DELETE', `api/media/${id}${deleteFiles ? '?files=1' : ''}`),

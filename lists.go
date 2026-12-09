@@ -140,7 +140,7 @@ func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.
 				logf("list %s: could not look up %s: %v", l.Name, e.Title, err)
 				continue // tried again on the next sync
 			}
-			id, _, _, err := addToLibrary(cfg, st, e.Kind, pick, listWant(l.Want))
+			id, _, _, err := addToLibrary(cfg, st, e.Kind, pick, "", listWant(l.Want))
 			if err != nil {
 				logf("list %s: could not add %s: %v", l.Name, pick.Title, err)
 				continue
