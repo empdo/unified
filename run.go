@@ -139,6 +139,10 @@ type runner struct {
 	folderUsed   uint64
 	folderUsedAt time.Time
 
+	// Original languages looked up for the after-import hooks, by media id.
+	langMu sync.Mutex
+	langs  map[int64]string
+
 	mu        sync.Mutex
 	snapshot  []Progress
 	queued    []Progress

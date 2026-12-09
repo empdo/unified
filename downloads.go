@@ -245,6 +245,7 @@ func (r *runner) finishImport(d importDone) error {
 				now := it
 				now.Path, now.Download = res.Dest, sql.NullInt64{Int64: a.dl.ID, Valid: true}
 				r.autoUpgrade(m, now)
+				r.runImportHooks(a.dl.Name, m, it, res.Dest)
 			}
 		}
 	}

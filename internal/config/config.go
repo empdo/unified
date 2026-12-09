@@ -41,6 +41,15 @@ type Config struct {
 	// Where to send notifications: an ntfy topic URL, a Discord webhook, or
 	// any URL that takes a plain text POST. Empty sends none.
 	NotifyURL string `toml:"notify_url"`
+	// A shell command run for each file after it is imported, with what is
+	// known about it in UNIFIED_* environment variables, so other tools can
+	// act on it, for instance by setting default audio and subtitle tracks.
+	// Only the config file sets it, never the web UI or its API, since it
+	// runs with unified's rights. Empty runs nothing.
+	OnImportCommand string `toml:"on_import_command"`
+	// A URL that gets the same information as JSON in a POST for each file
+	// imported. Empty sends nothing.
+	OnImportURL string `toml:"on_import_url"`
 	// Speed limits for all torrents, in KiB/s; 0 is no limit. During
 	// AltSchedule ("08:00-23:00"), the alt limits apply instead.
 	MaxDownloadKBps int    `toml:"max_download_kbps"`
@@ -282,6 +291,20 @@ max_connections = 200
 # an ntfy topic URL (https://ntfy.sh/<topic>), a Discord webhook URL, or any
 # URL that accepts a plain text POST. Leave empty for none.
 notify_url = ""
+
+# A shell command (run with /bin/sh -c) for each file after it is imported, so
+# other tools can act on it, e.g. set default audio and subtitle tracks. It gets
+# UNIFIED_EVENT (import or upgrade), UNIFIED_PATH, UNIFIED_PREVIOUS_PATH,
+# UNIFIED_MEDIA_TYPE (movie or show), UNIFIED_TITLE, UNIFIED_YEAR,
+# UNIFIED_TMDB_ID, UNIFIED_SEASON, UNIFIED_EPISODE, UNIFIED_TVDB_SEASON,
+# UNIFIED_TVDB_EPISODE, UNIFIED_EPISODE_TITLE, UNIFIED_RELEASE,
+# UNIFIED_ORIGINAL_LANGUAGE and UNIFIED_PROFILE in its environment. It runs
+# in the background, for at most 10 minutes. Only this file sets it, not the
+# web UI. Leave empty for none.
+on_import_command = ""
+# A URL that gets the same information as JSON in a POST for each imported
+# file. Leave empty for none.
+on_import_url = ""
 
 # Bind all torrent traffic to this network interface, so it stops instead of
 # leaking if the VPN drops. The Mullvad app on Linux uses "wg0-mullvad"; run

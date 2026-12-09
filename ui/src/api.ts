@@ -419,6 +419,10 @@ export interface Settings {
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string
+  /** Shell command run after each import; set in the config file only, so read-only here. */
+  onImportCommand: string
+  /** Receives a JSON POST about each imported file; empty: none. */
+  onImportUrl: string
   /** Jellyfin server whose users may request through the Seerr API; empty: off. */
   jellyfinUrl: string
   /** Lets unified tell Jellyfin about new and deleted files; empty: it doesn't. */
@@ -453,6 +457,7 @@ export interface SettingsUpdate {
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string
+  onImportUrl: string
   jellyfinUrl: string
   jellyfinApiKey: string
   episodeNumbering: 'tmdb' | 'tvdb'
