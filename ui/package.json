@@ -9,9 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/saira": "^5.3.1",
     "@fontsource-variable/source-serif-4": "^5.3.1",
-    "@fontsource/archivo-black": "^5.3.0",
-    "@fontsource/archivo-narrow": "^5.3.0",
     "react": "^19.2.9",
     "react-dom": "^19.2.9"
   },
