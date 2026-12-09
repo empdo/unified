@@ -133,11 +133,16 @@ first, and the largest releases it takes. There are two to begin with,
 or change it on its page; a change applies to what it downloads from then on.
 Profiles are edited under Settings → Quality, or as `[[profile]]` blocks in the
 config. A profile can upgrade until a resolution: 4K HDR does until 2160p, so
-a movie that came in 1080p is replaced when a 2160p release turns up. Preferred codecs and the minimum seeders apply to every profile.
+a movie that came in 1080p is replaced when a 2160p release turns up. It
+can also upgrade within a resolution: with `upgrade_to_bluray` a WEB file is
+replaced by a BluRay release (not a remux) and with `upgrade_to_hdr` a file
+without HDR by an HDR one; 4K HDR has the latter on. Both are checkboxes
+under Settings → Quality. Preferred codecs and the minimum seeders apply to every profile.
 
 Files already in the library can move to a profile's quality too: next to
 the profile, and per season, "Replace … with 2160p" wants them again. Only a
-release in a more preferred resolution than the file's is taken (the file's
+release in a more preferred resolution than the file's, or a better one in
+the same resolution when the profile upgrades to BluRay or HDR, is taken (the file's
 resolution comes from the release it was, else from an MKV's video track),
 and the file stays until the better one is imported. "Keep this file" stops
 looking.

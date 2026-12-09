@@ -975,7 +975,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			for _, p := range req.Profiles {
 				c.Profiles = append(c.Profiles, config.Profile{
 					ID: p.ID, Name: p.Name, Resolutions: p.Resolutions, MaxMovieGB: p.MaxMovieGB, MaxEpisodeGB: p.MaxEpisodeGB,
-					UpgradeUntil: p.UpgradeUntil,
+					UpgradeUntil: p.UpgradeUntil, UpgradeToBluRay: p.UpgradeToBluRay, UpgradeToHDR: p.UpgradeToHDR,
 				})
 			}
 		} else if len(c.Profiles) > 0 {
@@ -1200,12 +1200,16 @@ type profileView struct {
 	MaxMovieGB   float64  `json:"maxMovieGB"`
 	MaxEpisodeGB float64  `json:"maxEpisodeGB"`
 	UpgradeUntil string   `json:"upgradeUntil"`
+	// Whether a file in a profile's resolution is still replaced by a
+	// BluRay release of it when from WEB, or by an HDR one when without.
+	UpgradeToBluRay bool `json:"upgradeToBluRay"`
+	UpgradeToHDR    bool `json:"upgradeToHDR"`
 }
 
 func profileViews(ps []config.Profile) []profileView {
 	out := []profileView{}
 	for _, p := range ps {
-		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB, p.UpgradeUntil})
+		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB, p.UpgradeUntil, p.UpgradeToBluRay, p.UpgradeToHDR})
 	}
 	return out
 }

@@ -2,6 +2,7 @@ package release
 
 import (
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -244,15 +245,71 @@ func TestUpgradeOnlyBetter(t *testing.T) {
 		return out
 	}
 	// Has 1080p: only 2160p is better.
-	got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: "1080p"})
+	got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: Have{Resolution: "1080p"}})
 	if got["A"] != "" || !strings.Contains(got["B"], "not better than the 1080p") {
 		t.Errorf("upgrade from 1080p: %v", got)
 	}
 	// Has 2160p under a profile without it, as when moving to a smaller
 	// one: anything the profile accepts.
 	q.Resolutions = []string{"1080p", "720p"}
-	if got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: "2160p"}); got["B"] != "" {
+	if got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: Have{Resolution: "2160p"}}); got["B"] != "" {
 		t.Errorf("down from 2160p: %v", got)
+	}
+}
+
+func TestUpgradeSourceAndHDR(t *testing.T) {
+	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, MinSeeders: 1}
+	rels := []torznab.Release{
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.x265-A", Seeders: 10, Size: gb},
+		{Title: "Dune.Part.Two.2024.2160p.BluRay.x265-B", Seeders: 10, Size: gb},
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.HDR.x265-C", Seeders: 10, Size: gb},
+		{Title: "Dune.Part.Two.2024.1080p.BluRay.x264-D", Seeders: 10, Size: gb},
+	}
+	taken := func(have Have) string {
+		var out []string
+		for _, c := range Rank(q, Want{Title: "Dune Part Two", Year: 2024, Have: have}, rels, nil) {
+			if c.Reject == "" {
+				out = append(out, c.Info.Group)
+			}
+		}
+		sort.Strings(out)
+		return strings.Join(out, "")
+	}
+	web := Have{Resolution: "2160p", Source: "WEB-DL"}
+	// Without the options, only a more preferred resolution is better.
+	if got := taken(web); got != "" {
+		t.Errorf("no options: %q", got)
+	}
+	q.UpgradeToBluRay = true
+	if got := taken(web); got != "B" {
+		t.Errorf("to BluRay: %q", got)
+	}
+	// A BluRay file is not replaced by another.
+	if got := taken(Have{Resolution: "2160p", Source: "BluRay"}); got != "" {
+		t.Errorf("BluRay already: %q", got)
+	}
+	q.UpgradeToBluRay, q.UpgradeToHDR = false, true
+	if got := taken(web); got != "C" {
+		t.Errorf("to HDR: %q", got)
+	}
+	if got := taken(Have{Resolution: "2160p", Source: "WEB-DL", HDR: true}); got != "" {
+		t.Errorf("HDR already: %q", got)
+	}
+	// A lower resolution is never better, whatever its source.
+	q.UpgradeToBluRay = true
+	if got := taken(Have{Resolution: "2160p", Source: "WEB-DL", HDR: true}); got != "B" {
+		t.Errorf("both: %q", got)
+	}
+}
+
+func TestIsSource(t *testing.T) {
+	for src, want := range map[string][2]bool{
+		"BluRay": {true, false}, "UHD.BluRay": {true, false}, "BDRiP": {true, false}, "BRRip": {true, false},
+		"WEB": {false, true}, "WEB-DL": {false, true}, "WEBRiP": {false, true}, "HDTV": {false, false}, "": {false, false},
+	} {
+		if IsBluRay(src) != want[0] || IsWeb(src) != want[1] {
+			t.Errorf("%q: bluray %v, web %v", src, IsBluRay(src), IsWeb(src))
+		}
 	}
 }
 

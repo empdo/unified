@@ -240,7 +240,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   update({
                     profiles: [
                       ...form.profiles,
-                      { id: '', name: '', resolutions: ['1080p'], upgradeUntil: '', maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0 },
+                      { id: '', name: '', resolutions: ['1080p'], upgradeUntil: '', upgradeToBluRay: false, upgradeToHDR: false, maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0 },
                     ],
                   })
                 }
@@ -916,6 +916,14 @@ function ProfileEditor(props: {
           ))}
         </select>
       </Field>
+      <label className="check">
+        <input type="checkbox" checked={p.upgradeToBluRay} onChange={(e) => set({ upgradeToBluRay: e.target.checked })} />
+        Replace a WEB file with a BluRay release of the same resolution
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={p.upgradeToHDR} onChange={(e) => set({ upgradeToHDR: e.target.checked })} />
+        Replace a file without HDR with an HDR release of the same resolution
+      </label>
       {onRemove && (
         <div className="actions">
           <button type="button" className="button small danger" onClick={onRemove}>
