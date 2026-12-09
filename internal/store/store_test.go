@@ -138,3 +138,29 @@ func TestWantUpgrade(t *testing.T) {
 		t.Errorf("after stopping one: %s", it.State)
 	}
 }
+
+func TestFailedDownloadOfItemWithFile(t *testing.T) {
+	s := open(t)
+	id, _ := s.AddMedia(Media{Kind: "show", TMDBID: 1, Title: "Show"})
+	s.UpsertItem(id, 1, 1, "", "", true)
+	s.UpsertItem(id, 1, 2, "", "", true)
+	items, _ := s.Items(id)
+	for _, it := range items {
+		s.SetImported(it.ID, "/tv/"+it.Title)
+	}
+	// One is being upgraded, the other gets a PROPER of its release.
+	s.WantUpgrade([]int64{items[0].ID})
+	up, _ := s.CreateDownload("a", "Show.S01E01.2160p", "magnet:", []int64{items[0].ID})
+	proper, _ := s.CreateDownload("b", "Show.S01E02.PROPER", "magnet:", []int64{items[1].ID})
+	s.FailDownload(up.ID)
+	s.FailDownload(proper.ID)
+	got, _ := s.Items(id)
+	// The upgrade keeps looking; the PROPER that failed leaves the file be.
+	if got[0].State != Wanted || !got[0].Upgrade || got[1].State != Imported || got[1].Upgrade {
+		t.Errorf("after failing: %+v / %+v", got[0], got[1])
+	}
+	s.SetImported(items[0].ID, "/tv/new")
+	if it, _ := s.Item(items[0].ID); it.Upgrade {
+		t.Error("still upgrading after an import")
+	}
+}

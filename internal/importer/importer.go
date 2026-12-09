@@ -36,6 +36,41 @@ var subtitleExts = map[string]bool{
 	".srt": true, ".ass": true, ".ssa": true, ".sub": true, ".idx": true, ".vtt": true, ".sup": true,
 }
 
+// Extensions of programs and scripts, which a film or episode never comes
+// with: fake releases on public trackers carry them.
+var dangerousExts = map[string]bool{
+	".exe": true, ".scr": true, ".lnk": true, ".bat": true, ".cmd": true, ".com": true, ".pif": true,
+	".msi": true, ".vbs": true, ".vbe": true, ".js": true, ".jse": true, ".wsf": true, ".ps1": true,
+	".jar": true, ".apk": true, ".dmg": true, ".app": true, ".hta": true, ".cpl": true, ".reg": true,
+}
+
+// Check tells why a torrent's files are not a film or episodes worth
+// downloading, or "" when they are: a program or script among them, as
+// fake releases have, or no video but samples, as with only archives.
+func Check(files []File) string {
+	videos, samples := 0, 0
+	for _, f := range files {
+		ext := strings.ToLower(filepath.Ext(f.Path))
+		if dangerousExts[ext] {
+			return "it contains a program or script (" + filepath.Base(f.Path) + ")"
+		}
+		if videoExts[ext] {
+			if IsVideo(f.Path) {
+				videos++
+			} else {
+				samples++
+			}
+		}
+	}
+	switch {
+	case videos > 0:
+		return ""
+	case samples > 0:
+		return "it has only a sample"
+	}
+	return "it has no video file"
+}
+
 // IsVideo reports whether a file is a video, not counting samples.
 func IsVideo(path string) bool {
 	base := strings.ToLower(filepath.Base(path))

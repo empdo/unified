@@ -1,0 +1,186 @@
+package main
+
+// Indexers' RSS feeds: every few minutes unified reads each indexer's newest
+// releases, one request each, and grabs from them what is wanted, rather
+// than searching for every wanted item. Searching is left for catching up,
+// less often. A PROPER or REPACK of something downloaded lately, the same
+// release fixed, replaces it.
+
+import (
+	"strings"
+	"time"
+
+	"unified/internal/release"
+	"unified/internal/store"
+	"unified/internal/torznab"
+)
+
+const (
+	rssInterval = 15 * time.Minute
+	// How long after a download finished a PROPER of it still replaces it.
+	properWindow = 14 * 24 * time.Hour
+)
+
+// feed is the releases an RSS check read, each parsed once.
+type feed struct {
+	rels   []torznab.Release
+	parsed []release.Info
+}
+
+// matching are the feed's releases whose title is what w wants, for the
+// ranking to judge the rest by.
+func (f feed) matching(w release.Want) []torznab.Release {
+	var out []torznab.Release
+	for i, in := range f.parsed {
+		if release.Matches(w, in) {
+			out = append(out, f.rels[i])
+		}
+	}
+	return out
+}
+
+// checkRSS reads the indexers' newest releases and grabs from them what is
+// wanted, and PROPERs of what was downloaded lately.
+func (r *runner) checkRSS() {
+	c := r.cfg()
+	if len(c.Indexers) == 0 || !r.checkDisk() {
+		return
+	}
+	var f feed
+	for _, ix := range c.Indexers {
+		if _, down := r.indexers.down(ix.Name); down {
+			continue
+		}
+		rels, err := torznab.Recent(r.ctx, ix)
+		if err != nil {
+			until := r.indexers.fail(ix.Name, err)
+			r.logf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
+			continue
+		}
+		f.rels = append(f.rels, rels...)
+	}
+	for _, rel := range f.rels {
+		f.parsed = append(f.parsed, release.Parse(rel.Title))
+	}
+	if len(f.rels) == 0 {
+		return
+	}
+	if err := r.grabFromFeed(f); err != nil {
+		r.logf("rss: %v", err)
+	}
+	if err := r.replaceWithPropers(f); err != nil {
+		r.logf("rss: %v", err)
+	}
+}
+
+// grabFromFeed grabs what is wanted from a feed: a movie, a whole season
+// when all of it is wanted, else episodes.
+func (r *runner) grabFromFeed(f feed) error {
+	wanted, err := r.st.WantedItems()
+	if err != nil {
+		return err
+	}
+	for _, g := range bySeason(r.settleUpgrades(wanted)) {
+		items, err := r.stillWanted(g.items)
+		if err != nil || len(items) == 0 {
+			continue
+		}
+		m, err := r.st.Media(g.media)
+		if err != nil {
+			continue
+		}
+		try := func(items []store.Item, w release.Want) bool {
+			w.Have = haveResolution(r.st, items)
+			rels := f.matching(w)
+			if len(rels) == 0 {
+				return false
+			}
+			ok, _ := r.grabFrom(m, items, w, rels, true)
+			if ok {
+				r.logf("  (from the RSS feeds)")
+				r.setSearch(items, "", "")
+			}
+			return ok
+		}
+		if !m.IsShow() {
+			try(items, sceneWant(m, nil, 0, 0))
+			continue
+		}
+		all, err := r.st.Items(m.ID)
+		if err != nil {
+			continue
+		}
+		pack := sceneWant(m, all, g.season, 0)
+		if len(items) > 1 && len(items) == pack.Count && try(items, pack) {
+			continue
+		}
+		for _, it := range items {
+			if still, _ := r.stillWanted([]store.Item{it}); len(still) == 0 {
+				continue
+			}
+			season, episode := it.Scene()
+			try([]store.Item{it}, sceneWant(m, all, season, episode))
+		}
+	}
+	return nil
+}
+
+// replaceWithPropers grabs a PROPER or REPACK, from the same group in the
+// same resolution and source, of a download finished lately whose items are
+// all in the library. Importing it replaces their files.
+func (r *runner) replaceWithPropers(f feed) error {
+	dls, err := r.st.Downloads(false)
+	if err != nil {
+		return err
+	}
+	for _, dl := range dls {
+		if dl.State != store.Done || dl.FinishedAt.IsZero() || time.Since(dl.FinishedAt) > properWindow {
+			continue
+		}
+		orig := release.Parse(dl.Name)
+		if orig.Group == "" {
+			continue
+		}
+		var fixes []torznab.Release
+		for i, in := range f.parsed {
+			if in.Proper && f.rels[i].Title != dl.Name && strings.EqualFold(in.Group, orig.Group) &&
+				strings.EqualFold(in.Resolution, orig.Resolution) && strings.EqualFold(in.Source, orig.Source) {
+				fixes = append(fixes, f.rels[i])
+			}
+		}
+		if len(fixes) == 0 {
+			continue
+		}
+		items, err := r.st.ItemsOfDownload(dl.ID)
+		if err != nil || len(items) == 0 {
+			continue
+		}
+		inLibrary := true
+		for _, it := range items {
+			inLibrary = inLibrary && it.State == store.Imported && it.Path != ""
+		}
+		if !inLibrary {
+			continue
+		}
+		m, err := r.st.Media(items[0].MediaID)
+		if err != nil {
+			continue
+		}
+		w := sceneWant(m, nil, 0, 0)
+		if m.IsShow() {
+			all, err := r.st.Items(m.ID)
+			if err != nil {
+				continue
+			}
+			season, episode := items[0].Scene()
+			if len(items) > 1 {
+				episode = 0 // a season pack
+			}
+			w = sceneWant(m, all, season, episode)
+		}
+		if ok, _ := r.grabFrom(m, items, w, fixes, true); ok {
+			r.logf("  (a fixed release of %s, which it replaces)", dl.Name)
+		}
+	}
+	return nil
+}

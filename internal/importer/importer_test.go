@@ -224,3 +224,18 @@ func TestRemoveReplaced(t *testing.T) {
 		t.Error("removed a file outside the library")
 	}
 }
+
+func TestCheck(t *testing.T) {
+	for want, files := range map[string][]File{
+		"":                      {{Path: "Film.2020.1080p/Film.2020.1080p.mkv"}, {Path: "Film.2020.1080p/Sample/sample.mkv"}, {Path: "Film.2020.1080p/film.nfo"}},
+		"program or script":     {{Path: "Film.2020.1080p/Film.2020.1080p.mkv"}, {Path: "Film.2020.1080p/Codec Setup.exe"}},
+		"program or script (Fi": {{Path: "Film.2020.1080p.mp4.lnk"}},
+		"no video file":         {{Path: "Film.2020.1080p/film.rar"}, {Path: "Film.2020.1080p/film.r00"}, {Path: "readme.txt"}},
+		"only a sample":         {{Path: "Film/Film-sample.mkv"}},
+	} {
+		got := Check(files)
+		if want == "" && got != "" || want != "" && !strings.Contains(got, want) {
+			t.Errorf("Check(%v) = %q, want %q", files, got, want)
+		}
+	}
+}

@@ -30,6 +30,21 @@ type Info struct {
 	HDR, DV bool
 	// A disc's video and audio as they are, uncompressed: huge.
 	Remux bool
+	// Languages the release names, as ISO 639-1 codes: of its audio or
+	// subtitles, "NORDiC" standing for the Nordic ones.
+	Languages []string
+	// Dubbed into another language than the original.
+	Dubbed bool
+	// A PROPER or REPACK: the same release fixed.
+	Proper bool
+}
+
+// languageTags are the language words in release names, as the parser
+// writes them, and the languages they stand for.
+var languageTags = map[string][]string{
+	"NORDiC": {"sv", "da", "no", "fi"}, "SWEDiSH": {"sv"}, "DANiSH": {"da"}, "NORWEGiAN": {"no"},
+	"FiNNiSH": {"fi"}, "iCELANDiC": {"is"}, "ENGLiSH": {"en"}, "GERMAN": {"de"}, "FRENCH": {"fr"},
+	"SPANiSH": {"es"}, "iTALiAN": {"it"}, "DUTCH": {"nl"}, "POLiSH": {"pl"},
 }
 
 func Parse(name string) Info {
@@ -45,6 +60,20 @@ func Parse(name string) Info {
 		Group:      r.Group,
 		DV:         slices.Contains(r.HDR, "DV"),
 		Remux:      slices.Contains(r.Other, "REMUX"),
+		Dubbed:     slices.Contains(r.Language, "DUBBED"),
+	}
+	for _, tag := range r.Language {
+		for _, l := range languageTags[tag] {
+			if !slices.Contains(in.Languages, l) {
+				in.Languages = append(in.Languages, l)
+			}
+		}
+	}
+	for _, o := range r.Other {
+		switch o {
+		case "PROPER", "REPACK", "REREPACK", "RERiP":
+			in.Proper = true
+		}
 	}
 	// The parser takes "10bit" and "Hi10", colour depth, for HDR10, so the
 	// name's own words tell HDR.
@@ -63,6 +92,12 @@ func Parse(name string) Info {
 		// "BDRemux", "UHDRemux"
 		if strings.HasSuffix(w, "remux") {
 			in.Remux = true
+		}
+		// Swedish subtitles, which the parser does not know.
+		if w == "swesub" || w == "swesubs" {
+			if !slices.Contains(in.Languages, "sv") {
+				in.Languages = append(in.Languages, "sv")
+			}
 		}
 	}
 	return in
@@ -229,20 +264,38 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 		return "blocklisted", 0
 	}
 
-	// Resolution dominates, then preferred codec, then HDR, then seeders.
-	score = rank * 2000
+	// Resolution dominates, then a preferred language, then the preferred
+	// codec, then HDR, then a PROPER, then seeders. A dub, when avoided,
+	// ranks below every release that is not one.
+	score = rank * 10000
+	if q.AvoidDubbed && in.Dubbed {
+		score -= (len(q.Resolutions) + 1) * 10000
+	}
+	for _, l := range in.Languages {
+		if slices.Contains(q.PreferLanguages, l) {
+			score += 4000
+			break
+		}
+	}
 	for _, codec := range q.PreferCodecs {
 		if strings.Contains(strings.ToLower(in.Codec), strings.ToLower(codec)) {
-			score += 1000
+			score += 2000
 			break
 		}
 	}
 	if in.HDR {
+		score += 1000
+	}
+	if in.Proper {
 		score += 500
 	}
 	score += min(max(c.Seeders, 0), 499)
 	return "", score
 }
+
+// Matches reports whether a release, parsed, is of what is wanted by its
+// title: cheaply, before ranking a long list such as an RSS feed's.
+func Matches(w Want, in Info) bool { return sameTitle(w, in) }
 
 // sameTitle compares titles ignoring case and punctuation, accepting the
 // title or any alias. Releases often carry the year as part of the title

@@ -85,7 +85,7 @@ export default function ReleasesPage({ params }: { params: URLSearchParams }) {
                     <td>
                       <div className="release-name">{c.title}</div>
                       <div className="chips">
-                        {[c.resolution, c.hdr, c.source, c.codec, c.group].filter(Boolean).map((t) => (
+                        {[c.resolution, c.hdr, c.source, c.codec, ...(c.tags ?? []), c.group].filter(Boolean).map((t) => (
                           <span className="chip" key={t}>
                             {t}
                           </span>

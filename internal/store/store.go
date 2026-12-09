@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS items (
 	-- How releases number the episode, when that differs from TMDB; 0 otherwise.
 	scene_season  INTEGER NOT NULL DEFAULT 0,
 	scene_episode INTEGER NOT NULL DEFAULT 0,
+	-- 1 while wanted again for a release better than its file.
+	upgrade INTEGER NOT NULL DEFAULT 0,
 	UNIQUE (media_id, season, episode)
 );
 CREATE TABLE IF NOT EXISTS downloads (
@@ -126,6 +128,8 @@ type Item struct {
 	// The numbering releases use when it differs from TMDB's; see Scene.
 	SceneSeason  int
 	SceneEpisode int
+	// Wanted again, while its file stays, for a better release.
+	Upgrade bool
 }
 
 // Scene returns the season and episode releases use for the item, which are
@@ -186,6 +190,7 @@ func migrate(db *sql.DB) error {
 		{"downloads", "uploaded", `INTEGER NOT NULL DEFAULT 0`},
 		{"downloads", "seeding", `INTEGER NOT NULL DEFAULT 0`},
 		{"downloads", "finished_at", `TEXT NOT NULL DEFAULT ''`},
+		{"items", "upgrade", `INTEGER NOT NULL DEFAULT 0`},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.col).Scan(&n); err != nil {
@@ -194,6 +199,12 @@ func migrate(db *sql.DB) error {
 		if n == 0 {
 			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.col + ` ` + c.def); err != nil {
 				return err
+			}
+			// Before the flag, an item wanted with a file was being upgraded.
+			if c.col == "upgrade" {
+				if _, err := db.Exec(`UPDATE items SET upgrade = 1 WHERE state IN ('wanted', 'downloading') AND path != ''`); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -249,7 +260,7 @@ func (s *Store) UpsertItem(mediaID int64, season, episode int, title, airDate st
 
 // notWanted is the state of an item no longer wanted: in the library when it
 // has a file, as one wanted in better quality has, else ignored.
-const notWanted = `CASE WHEN path != '' THEN 'imported' ELSE 'ignored' END`
+const notWanted = `CASE WHEN path != '' THEN 'imported' ELSE 'ignored' END, upgrade = 0`
 
 // SetSeasonWanted wants every ignored episode of a season, or with want
 // false, stops wanting the ones not yet grabbed.
@@ -279,7 +290,7 @@ func (s *Store) SetItemWanted(itemID int64, want bool) error {
 // their file. The file stays theirs until a better one is imported.
 func (s *Store) WantUpgrade(ids []int64) error {
 	for _, id := range ids {
-		if _, err := s.db.Exec(`UPDATE items SET state = 'wanted' WHERE id = ? AND state = 'imported' AND path != ''`, id); err != nil {
+		if _, err := s.db.Exec(`UPDATE items SET state = 'wanted', upgrade = 1 WHERE id = ? AND state = 'imported' AND path != ''`, id); err != nil {
 			return err
 		}
 	}
@@ -348,7 +359,7 @@ func (s *Store) RemoveMedia(id int64) error {
 	return err
 }
 
-const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode`
+const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade`
 
 func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY media_id, season, episode`, args...)
@@ -359,7 +370,7 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	var out []Item
 	for rows.Next() {
 		var i Item
-		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode); err != nil {
+		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade); err != nil {
 			return nil, err
 		}
 		out = append(out, i)
@@ -504,7 +515,7 @@ func (s *Store) HasInfoHash(infohash string) bool {
 }
 
 func (s *Store) SetImported(itemID int64, path string) error {
-	_, err := s.db.Exec(`UPDATE items SET state = ?, path = ? WHERE id = ?`, Imported, path, itemID)
+	_, err := s.db.Exec(`UPDATE items SET state = ?, path = ?, upgrade = 0 WHERE id = ?`, Imported, path, itemID)
 	return err
 }
 
@@ -555,7 +566,7 @@ func (s *Store) CancelItems(ids []int64) error {
 	}
 	defer tx.Rollback()
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE items SET state = CASE WHEN path != '' THEN ? ELSE ? END, download_id = NULL WHERE id = ?`,
+		if _, err := tx.Exec(`UPDATE items SET state = CASE WHEN path != '' THEN ? ELSE ? END, download_id = NULL, upgrade = 0 WHERE id = ?`,
 			Imported, Ignored, id); err != nil {
 			return err
 		}
@@ -610,7 +621,10 @@ func (s *Store) closeDownload(id int64, state string, block bool) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE items SET state = 'wanted', download_id = NULL WHERE download_id = ? AND state = 'downloading'`, id); err != nil {
+	// Back to wanted, but for a file that stays unless being upgraded, as
+	// a PROPER of it, which failing just leaves.
+	if _, err := tx.Exec(`UPDATE items SET state = CASE WHEN path = '' OR upgrade = 1 THEN 'wanted' ELSE 'imported' END,
+		download_id = NULL WHERE download_id = ? AND state = 'downloading'`, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE downloads SET state = ? WHERE id = ?`, state, id); err != nil {

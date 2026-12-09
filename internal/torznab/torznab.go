@@ -58,6 +58,24 @@ func Search(ctx context.Context, ix config.Indexer, query string, category int) 
 	if err != nil {
 		return nil, err
 	}
+	return parse(ix, body)
+}
+
+// Recent lists an indexer's newest movie and TV releases, as its RSS feed
+// does: a search without words.
+func Recent(ctx context.Context, ix config.Indexer) ([]Release, error) {
+	body, err := get(ctx, ix, url.Values{
+		"t":     {"search"},
+		"cat":   {strconv.Itoa(Movies) + "," + strconv.Itoa(TV)},
+		"limit": {"100"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parse(ix, body)
+}
+
+func parse(ix config.Indexer, body []byte) ([]Release, error) {
 	var f feed
 	if err := xml.Unmarshal(body, &f); err != nil {
 		return nil, fmt.Errorf("%s: not a Torznab response, check the url (for Prowlarr it ends in /<id>/api)", ix.Name)

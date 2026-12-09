@@ -349,6 +349,8 @@ export interface Candidate {
   group: string
   /** "HDR", "DV HDR" or "DV". */
   hdr?: string
+  /** Languages it names ("SV"), "DUBBED", "PROPER". */
+  tags: string[]
   reject?: string
   link: string
 }
@@ -373,6 +375,8 @@ export interface Profile {
   resolutions: string[]
   maxMovieGB: number
   maxEpisodeGB: number
+  /** A resolution to keep looking for after one less preferred was downloaded; empty: none. */
+  upgradeUntil: string
 }
 
 export interface Quality {
@@ -381,6 +385,10 @@ export interface Quality {
   maxMovieGB: number
   maxEpisodeGB: number
   minSeeders: number
+  /** ISO 639-1 codes; releases naming one (NORDiC, SWEDiSH, Swesub …) rank higher. */
+  preferLanguages: string[]
+  /** Rank dubbed releases below all others. */
+  avoidDubbed: boolean
 }
 
 /** Speed limits in KiB/s and counts; 0 is no limit. */

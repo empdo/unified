@@ -1,6 +1,7 @@
 package release
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -31,7 +32,7 @@ func TestParse(t *testing.T) {
 			Info{Title: "Blade Runner 2049", Year: 2017, Resolution: "1080p", Source: "BluRay", Codec: "x264", Group: "GRP"}},
 	}
 	for _, tt := range tests {
-		if got := Parse(tt.name); got != tt.want {
+		if got := Parse(tt.name); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("Parse(%q)\n got %+v\nwant %+v", tt.name, got, tt.want)
 		}
 	}
@@ -252,5 +253,48 @@ func TestUpgradeOnlyBetter(t *testing.T) {
 	q.Resolutions = []string{"1080p", "720p"}
 	if got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: "2160p"}); got["B"] != "" {
 		t.Errorf("down from 2160p: %v", got)
+	}
+}
+
+func TestLanguagesDubsAndPropers(t *testing.T) {
+	for name, want := range map[string]Info{
+		"Film.2020.NORDiC.1080p.WEB-DL.H.264-GRP": {Languages: []string{"sv", "da", "no", "fi"}},
+		"Film.2020.1080p.WEB-DL.DDP5.1.SWE.H.264": {Languages: []string{"sv"}},
+		"Film.2020.1080p.WEB.h264.Swesub-GRP":     {Languages: []string{"sv"}},
+		"Show.S01E03.DUBBED.1080p.WEB.H264-GRP":   {Dubbed: true},
+		"Show.S01E03.1080p.CR.WEB-DL.DUAL.H264":   {},
+		"Show.S01E02.REPACK.1080p.WEB.h264-GRP":   {Proper: true},
+		"Show.S01E02.PROPER.1080p.WEB.h264-GRP":   {Proper: true},
+		"Show.S01E02.REPACK2.1080p.WEB.h264-GRP":  {Proper: true},
+	} {
+		got := Parse(name)
+		if !reflect.DeepEqual(got.Languages, want.Languages) || got.Dubbed != want.Dubbed || got.Proper != want.Proper {
+			t.Errorf("%s: languages %v, dubbed %v, proper %v", name, got.Languages, got.Dubbed, got.Proper)
+		}
+	}
+
+	// A preferred language comes after resolution, before codec and HDR;
+	// a dub, avoided, after everything else.
+	q := config.Quality{
+		Resolutions: []string{"2160p", "1080p"}, PreferCodecs: []string{"x265"}, MinSeeders: 1,
+		PreferLanguages: []string{"sv"}, AvoidDubbed: true,
+	}
+	got := Rank(q, Want{Title: "Film", Year: 2020}, []torznab.Release{
+		{Title: "Film.2020.1080p.WEB-DL.HDR.x265-PLAIN", Seeders: 400, Size: gb},
+		{Title: "Film.2020.NORDiC.1080p.WEB-DL.x264-NORDIC", Seeders: 5, Size: gb},
+		{Title: "Film.2020.2160p.WEB-DL.DUBBED.x265-DUB", Seeders: 400, Size: gb},
+		{Title: "Film.2020.2160p.WEB-DL.x264-TOP", Seeders: 5, Size: gb},
+		{Title: "Film.2020.1080p.WEB-DL.x264-OLD", Seeders: 5, Size: gb},
+		{Title: "Film.2020.REPACK.1080p.WEB-DL.x264-OLD", Seeders: 5, Size: gb},
+	}, nil)
+	var order []string
+	for _, c := range got {
+		order = append(order, c.Info.Group)
+	}
+	if want := "TOP NORDIC PLAIN OLD OLD DUB"; strings.Join(order, " ") != want {
+		t.Errorf("order %v, want %s", order, want)
+	}
+	if !got[3].Info.Proper {
+		t.Error("the REPACK does not come before the release it fixes")
 	}
 }

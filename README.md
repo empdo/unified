@@ -9,9 +9,11 @@ and a hardlinking importer, with a terminal interface and a web UI.
     ./unified serve                      # http://127.0.0.1:8080
     ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; set password in the config
 
-`serve` keeps running: it downloads, imports and seeds, and searches again
-every 30 minutes for wanted items still missing (including newly aired
-episodes). Don't run `unified run` at the same time.
+`serve` keeps running: it downloads, imports and seeds. Every 15 minutes it
+reads each indexer's RSS feed, its newest releases, and grabs from it what
+is wanted; every 3 hours, and when something is added, it searches for
+everything still missing (including newly aired episodes). Don't run
+`unified run` at the same time.
 
 The UI has the library with posters, a page per movie or show, search, the
 releases found for anything (Grab downloads one of them yourself, even one
@@ -104,13 +106,23 @@ libraries. Test, next to the key, shows what it found.
 ### Which release is chosen
 
 Releases of an accepted resolution, size and seeder count are ranked by
-resolution, then the preferred codecs, then HDR (HDR10, HDR10+ or HLG), then
-seeders. Never chosen by themselves: cinema copies and screeners (CAM, TS,
+resolution, then a preferred language (Settings → Quality: releases naming
+it, as NORDiC, SWEDiSH or Swesub do, often have subtitles or audio in it),
+then the preferred codecs, then HDR (HDR10, HDR10+ or HLG), then whether it
+is a PROPER or REPACK, then seeders. Dubbed releases rank last unless that
+is turned off. Never chosen by themselves: cinema copies and screeners (CAM, TS,
 TC, SCR and their HD forms, workprints), remuxes, and Dolby Vision without
 HDR (`DV`/`DoVi` in the name and no `HDR`), which screens without Dolby
 Vision show with wrong colours. Unified looks for a film before it is out,
 so cinema copies would otherwise turn up first. The releases page shows why
 a release was turned down; Grab still takes it if you want it.
+
+Once a torrent's file list is known, before anything is downloaded, one
+with a program or script in it (`.exe`, `.lnk`, `.scr` ...), or no video but
+archives or samples, is given up on and blocklisted: fakes on public
+trackers look like that. A PROPER or REPACK of something downloaded in the
+last two weeks, from the same group in the same resolution and source,
+replaces it when it turns up in an RSS feed.
 
 ### Quality profiles
 
@@ -120,7 +132,8 @@ first, and the largest releases it takes. There are two to begin with,
 (2160p, else 1080p). The first is the default. Pick one when adding a title
 or change it on its page; a change applies to what it downloads from then on.
 Profiles are edited under Settings → Quality, or as `[[profile]]` blocks in the
-config. Preferred codecs and the minimum seeders apply to every profile.
+config. A profile can upgrade until a resolution: 4K HDR does until 2160p, so
+a movie that came in 1080p is replaced when a 2160p release turns up. Preferred codecs and the minimum seeders apply to every profile.
 
 Files already in the library can move to a profile's quality too: next to
 the profile, and per season, "Replace … with 2160p" wants them again. Only a
@@ -279,11 +292,19 @@ The image builds for amd64 and arm64:
 
 ## Layout
 
-    main.go, run.go        CLI and the wanted -> downloading -> imported loop
+    main.go                CLI
+    run.go                 the runner and its loop: wanted -> downloading -> imported
+    search.go              searching indexers and picking the best release
+    downloads.go           starting, following, failing and importing downloads
+    seeding.go             seeding until the seed ratio
+    remove.go              removing, deleting and cancelling
+    checks.go              free space, the VPN, and whether a release fits
+    status.go              what the web UI shows of the runner
     scan.go                taking files already in the library folders into the library
     lists.go               following Trakt and TMDB lists
     queue.go               download and seeding slots, speed limits, connections
     storage.go             the download folder's limit, and its copies
+    rss.go                 indexers' RSS feeds, and PROPERs
     indexers.go            backing off indexers that fail
     api.go, api_library.go JSON API for the web UI, and serving the built app
     seerr.go               Seerr-compatible API for requests from apps

@@ -237,7 +237,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   update({
                     profiles: [
                       ...form.profiles,
-                      { id: '', name: '', resolutions: ['1080p'], maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0 },
+                      { id: '', name: '', resolutions: ['1080p'], upgradeUntil: '', maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0 },
                     ],
                   })
                 }
@@ -260,6 +260,30 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   }
                 />
               </Field>
+              <Field
+                label="Preferred release languages"
+                help="Two-letter codes, such as sv. Releases naming one (NORDiC, SWEDiSH, Swesub …) rank just after resolution: they often have subtitles or audio in it."
+              >
+                <input
+                  value={form.quality.preferLanguages.join(', ')}
+                  onChange={(e) =>
+                    updateQuality({
+                      preferLanguages: e.target.value
+                        .split(/[\s,]+/)
+                        .map((l) => l.trim().toLowerCase())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </Field>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={form.quality.avoidDubbed}
+                  onChange={(e) => updateQuality({ avoidDubbed: e.target.checked })}
+                />
+                Rank dubbed releases last
+              </label>
               <Field label="Min seeders">
                 <NumberInput
                   value={form.quality.minSeeders}
@@ -838,7 +862,12 @@ function ProfileEditor(props: {
         )}
       </div>
       <Field label="Resolutions" help="Accepted resolutions, most preferred first." group>
-        <ResolutionList value={p.resolutions} onChange={(resolutions) => set({ resolutions })} />
+        <ResolutionList
+          value={p.resolutions}
+          onChange={(resolutions) =>
+            set({ resolutions, upgradeUntil: resolutions.includes(p.upgradeUntil) ? p.upgradeUntil : '' })
+          }
+        />
       </Field>
       <div className="field-row">
         <Field label="Max movie size (GB)" help="0 is no limit.">
@@ -848,6 +877,19 @@ function ProfileEditor(props: {
           <NumberInput value={p.maxEpisodeGB} onChange={(maxEpisodeGB) => set({ maxEpisodeGB })} />
         </Field>
       </div>
+      <Field
+        label="Upgrade until"
+        help="After a less preferred resolution was downloaded, keep looking for this one and replace the file when it comes."
+      >
+        <select value={p.upgradeUntil} onChange={(e) => set({ upgradeUntil: e.target.value })}>
+          <option value="">Don't upgrade</option>
+          {p.resolutions.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+      </Field>
       {onRemove && (
         <div className="actions">
           <button type="button" className="button small danger" onClick={onRemove}>

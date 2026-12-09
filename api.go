@@ -718,17 +718,29 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 		Codec      string `json:"codec"`
 		Group      string `json:"group"`
 		// "HDR", "DV HDR" or "DV"; "" for neither.
-		HDR    string `json:"hdr,omitempty"`
-		Reject string `json:"reject,omitempty"`
-		Link   string `json:"link"`
+		HDR string `json:"hdr,omitempty"`
+		// Languages it names, DUBBED and PROPER, for the list to show.
+		Tags   []string `json:"tags"`
+		Reject string   `json:"reject,omitempty"`
+		Link   string   `json:"link"`
 	}
 	out := []candidateView{}
 	rels, _ := searchAll(r.Context(), cfg, want, collect, nil)
 	for _, c := range release.Rank(cfg.QualityFor(m.Profile), want, rels, s.st.Blocked) {
 		hdr := strings.TrimSpace(map[bool]string{true: "DV"}[c.Info.DV] + " " + map[bool]string{true: "HDR"}[c.Info.HDR])
+		tags := []string{}
+		for _, l := range c.Info.Languages {
+			tags = append(tags, strings.ToUpper(l))
+		}
+		if c.Info.Dubbed {
+			tags = append(tags, "DUBBED")
+		}
+		if c.Info.Proper {
+			tags = append(tags, "PROPER")
+		}
 		out = append(out, candidateView{
 			c.Title, c.Indexer, c.Size, c.Seeders,
-			c.Info.Resolution, c.Info.Source, c.Info.Codec, c.Info.Group, hdr, c.Reject, c.Link,
+			c.Info.Resolution, c.Info.Source, c.Info.Codec, c.Info.Group, hdr, tags, c.Reject, c.Link,
 		})
 	}
 	writeJSON(w, map[string]any{"query": want.Query(), "errors": errs, "candidates": out})
@@ -818,6 +830,9 @@ type qualityView struct {
 	MaxMovieGB   float64  `json:"maxMovieGB"`
 	MaxEpisodeGB float64  `json:"maxEpisodeGB"`
 	MinSeeders   int      `json:"minSeeders"`
+	// ISO 639-1 codes of languages releases naming them are preferred for.
+	PreferLanguages []string `json:"preferLanguages"`
+	AvoidDubbed     bool     `json:"avoidDubbed"`
 }
 
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
@@ -834,6 +849,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"quality": qualityView{
 			Resolutions: nonNil(c.Quality.Resolutions), PreferCodecs: nonNil(c.Quality.PreferCodecs),
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
+			PreferLanguages: nonNil(c.Quality.PreferLanguages), AvoidDubbed: c.Quality.AvoidDubbed,
 		},
 		"profiles":       profileViews(c.Profiles),
 		"seedRatio":      c.SeedRatio,
@@ -920,12 +936,24 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,
 			MaxMovieGB: req.Quality.MaxMovieGB, MaxEpisodeGB: req.Quality.MaxEpisodeGB, MinSeeders: req.Quality.MinSeeders,
+			AvoidDubbed: req.Quality.AvoidDubbed,
+		}
+		for _, l := range req.Quality.PreferLanguages {
+			l = strings.ToLower(strings.TrimSpace(l))
+			if l == "" || slices.Contains(c.Quality.PreferLanguages, l) {
+				continue
+			}
+			if importer.LanguageCode(l) != l {
+				return fmt.Errorf("%q is not a two-letter language code, such as sv", l)
+			}
+			c.Quality.PreferLanguages = append(c.Quality.PreferLanguages, l)
 		}
 		if req.Profiles != nil {
 			c.Profiles = nil
 			for _, p := range req.Profiles {
 				c.Profiles = append(c.Profiles, config.Profile{
 					ID: p.ID, Name: p.Name, Resolutions: p.Resolutions, MaxMovieGB: p.MaxMovieGB, MaxEpisodeGB: p.MaxEpisodeGB,
+					UpgradeUntil: p.UpgradeUntil,
 				})
 			}
 		} else if len(c.Profiles) > 0 {
@@ -1146,12 +1174,13 @@ type profileView struct {
 	Resolutions  []string `json:"resolutions"`
 	MaxMovieGB   float64  `json:"maxMovieGB"`
 	MaxEpisodeGB float64  `json:"maxEpisodeGB"`
+	UpgradeUntil string   `json:"upgradeUntil"`
 }
 
 func profileViews(ps []config.Profile) []profileView {
 	out := []profileView{}
 	for _, p := range ps {
-		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB})
+		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB, p.UpgradeUntil})
 	}
 	return out
 }

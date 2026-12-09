@@ -90,6 +90,7 @@ var defaults = map[string]func(*Config){
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
 	"jellyfin_url":         func(c *Config) { c.JellyfinURL = DefaultJellyfinURL },
 	"subtitles.languages":  func(c *Config) { c.Subtitles.Languages = []string{"sv", "en"} },
+	"quality.avoid_dubbed": func(c *Config) { c.Quality.AvoidDubbed = true },
 }
 
 // DefaultJellyfinURL is Jellyfin's address in a Docker network where it runs
@@ -136,6 +137,9 @@ type Profile struct {
 	Resolutions  []string `toml:"resolutions"`
 	MaxMovieGB   float64  `toml:"max_movie_gb"`
 	MaxEpisodeGB float64  `toml:"max_episode_gb"`
+	// A resolution of Resolutions to keep looking for after something was
+	// downloaded in a less preferred one, replacing it; "" looks no more.
+	UpgradeUntil string `toml:"upgrade_until"`
 }
 
 // DefaultProfiles are the profiles of a config without any: 1080p, as the
@@ -154,7 +158,7 @@ func DefaultProfiles(q Quality) []Profile {
 	}
 	return []Profile{
 		{ID: "1080p", Name: "1080p", Resolutions: slices.Clone(res), MaxMovieGB: q.MaxMovieGB, MaxEpisodeGB: q.MaxEpisodeGB},
-		{ID: "4k", Name: "4K HDR", Resolutions: []string{"2160p", "1080p"}, MaxMovieGB: big(q.MaxMovieGB, 60), MaxEpisodeGB: big(q.MaxEpisodeGB, 15)},
+		{ID: "4k", Name: "4K HDR", Resolutions: []string{"2160p", "1080p"}, MaxMovieGB: big(q.MaxMovieGB, 60), MaxEpisodeGB: big(q.MaxEpisodeGB, 15), UpgradeUntil: "2160p"},
 	}
 }
 
@@ -196,9 +200,14 @@ type Quality struct {
 	// Accepted resolutions, most preferred first.
 	Resolutions  []string `toml:"resolutions"`
 	PreferCodecs []string `toml:"prefer_codecs"`
-	MaxMovieGB   float64  `toml:"max_movie_gb"`
-	MaxEpisodeGB float64  `toml:"max_episode_gb"`
-	MinSeeders   int      `toml:"min_seeders"`
+	// Languages, as ISO 639-1 codes, that releases naming them (NORDiC,
+	// SWEDiSH, Swesub ...) are preferred for: of their audio or subtitles.
+	PreferLanguages []string `toml:"prefer_languages"`
+	// Rank dubbed releases below all others.
+	AvoidDubbed  bool    `toml:"avoid_dubbed"`
+	MaxMovieGB   float64 `toml:"max_movie_gb"`
+	MaxEpisodeGB float64 `toml:"max_episode_gb"`
+	MinSeeders   int     `toml:"min_seeders"`
 }
 
 type Indexer struct {
@@ -316,6 +325,11 @@ subdl_api_key          = ""
 [quality]
 resolutions    = ["1080p", "720p"]   # most preferred first
 prefer_codecs  = ["x265", "HEVC", "H.265"]
+# Releases naming one of these languages (NORDiC, SWEDiSH, Swesub ...) rank
+# higher: they often have subtitles or audio in it. ISO 639-1 codes.
+prefer_languages = []
+# Rank dubbed releases below all others.
+avoid_dubbed   = true
 max_movie_gb   = 15.0
 max_episode_gb = 4.0
 min_seeders    = 2
@@ -335,6 +349,7 @@ name           = "4K HDR"
 resolutions    = ["2160p", "1080p"]   # 1080p when there is no 2160p
 max_movie_gb   = 60.0
 max_episode_gb = 15.0
+upgrade_until  = "2160p"   # and replaced by 2160p when it comes
 
 # One block per Torznab indexer, same details as in Sonarr/Radarr.
 # For Prowlarr the URL looks like http://localhost:9696/1/api
@@ -458,6 +473,8 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("quality profile %q accepts no resolution", p.Name)
 		case p.MaxMovieGB < 0 || p.MaxEpisodeGB < 0:
 			return fmt.Errorf("quality profile %q: sizes cannot be negative", p.Name)
+		case p.UpgradeUntil != "" && !slices.ContainsFunc(p.Resolutions, func(r string) bool { return strings.EqualFold(r, p.UpgradeUntil) }):
+			return fmt.Errorf("quality profile %q upgrades until %s, which it does not accept", p.Name, p.UpgradeUntil)
 		}
 		seen[p.ID] = true
 	}
@@ -500,6 +517,7 @@ func FromEnv(setting string) bool {
 func (c *Config) clone() *Config {
 	n := *c
 	n.Indexers = slices.Clone(c.Indexers)
+	n.Quality.PreferLanguages = slices.Clone(c.Quality.PreferLanguages)
 	n.OIDC.Users = slices.Clone(c.OIDC.Users)
 	n.Profiles = slices.Clone(c.Profiles)
 	for i := range n.Profiles {
