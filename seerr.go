@@ -77,6 +77,21 @@ func (s *server) seerrRoutes() http.Handler {
 	// Without a Jellyfin server nobody can sign in, so the API is off and
 	// apps looking for Seerr here move on.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Apps that run in a browser, such as mako on the web, call from
+		// another origin with the session cookie.
+		if origin := r.Header.Get("Origin"); origin != "" {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Credentials", "true")
+			h.Add("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				h.Set("Access-Control-Allow-Headers", "Content-Type, Accept, X-Api-Key")
+				h.Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		if s.conf.Get().JellyfinURL == "" {
 			seerrError(w, http.StatusNotFound, "requests are off: set jellyfin_url in unified's settings")
 			return
@@ -204,11 +219,16 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
+	// Over HTTPS the cookie is also sent by apps on other sites, such as
+	// mako in a browser; browsers only allow that for secure cookies.
+	cookie := &http.Cookie{
 		Name: seerrCookie, Value: token, Path: "/", Expires: expires, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-	})
+	}
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		cookie.Secure, cookie.SameSite = true, http.SameSiteNoneMode
+	}
+	http.SetCookie(w, cookie)
 	s.run.logf("%s signed in to make requests", u.Name)
 	writeJSON(w, newSeerrUser(u))
 }

@@ -172,6 +172,32 @@ func TestSeerrOffWithoutJellyfin(t *testing.T) {
 	}
 }
 
+func TestSeerrCORS(t *testing.T) {
+	_, h := newSeerrServer(t)
+	r := httptest.NewRequest("OPTIONS", "/api/v1/request", nil)
+	r.Header.Set("Origin", "https://mako.example")
+	r.Header.Set("Access-Control-Request-Method", "POST")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "https://mako.example" ||
+		w.Header().Get("Access-Control-Allow-Credentials") != "true" ||
+		!strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
+		t.Errorf("preflight: %d %v", w.Code, w.Header())
+	}
+
+	// A sign-in over HTTPS gives a cookie other sites' pages may send.
+	r = httptest.NewRequest("POST", "/api/v1/auth/jellyfin", strings.NewReader(`{"username":"alice","password":"pw"}`))
+	r.Header.Set("Origin", "https://mako.example")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	cookies := w.Result().Cookies()
+	if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "https://mako.example" ||
+		len(cookies) != 1 || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteNoneMode {
+		t.Errorf("sign-in from another origin: %d %v", w.Code, w.Header())
+	}
+}
+
 func TestSeerrSignIn(t *testing.T) {
 	_, h := newSeerrServer(t)
 	c := &client{t: t, h: h}
@@ -371,4 +397,3 @@ func TestSeerrWithdraw(t *testing.T) {
 		t.Errorf("imported episode: %s", items[0].State)
 	}
 }
-
