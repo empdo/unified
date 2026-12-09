@@ -686,15 +686,18 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 		Source     string `json:"source"`
 		Codec      string `json:"codec"`
 		Group      string `json:"group"`
-		Reject     string `json:"reject,omitempty"`
-		Link       string `json:"link"`
+		// "HDR", "DV HDR" or "DV"; "" for neither.
+		HDR    string `json:"hdr,omitempty"`
+		Reject string `json:"reject,omitempty"`
+		Link   string `json:"link"`
 	}
 	out := []candidateView{}
 	rels, _ := searchAll(r.Context(), cfg, want, collect, nil)
 	for _, c := range release.Rank(cfg.Quality, want, rels, s.st.Blocked) {
+		hdr := strings.TrimSpace(map[bool]string{true: "DV"}[c.Info.DV] + " " + map[bool]string{true: "HDR"}[c.Info.HDR])
 		out = append(out, candidateView{
 			c.Title, c.Indexer, c.Size, c.Seeders,
-			c.Info.Resolution, c.Info.Source, c.Info.Codec, c.Info.Group, c.Reject, c.Link,
+			c.Info.Resolution, c.Info.Source, c.Info.Codec, c.Info.Group, hdr, c.Reject, c.Link,
 		})
 	}
 	writeJSON(w, map[string]any{"query": want.Query(), "errors": errs, "candidates": out})

@@ -158,3 +158,73 @@ func TestReject(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceAndHDRRules(t *testing.T) {
+	movie := Want{Title: "Dune Part Two", Year: 2024}
+	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, PreferCodecs: []string{"x265"}, MinSeeders: 1}
+	judgeOne := func(name string) Candidate {
+		return Rank(q, movie, []torznab.Release{{Title: name, Seeders: 50, Size: gb}}, nil)[0]
+	}
+	for name, want := range map[string]string{
+		// Copies from before the home release.
+		"Dune.Part.Two.2024.1080p.HDCAM.x264-GRP":    "cinema copy",
+		"Dune Part Two 2024 CAM x264":                "cinema copy",
+		"Dune.Part.Two.2024.CAMRip.x264-GRP":         "cinema copy",
+		"Dune.Part.Two.2024.1080p.TELESYNC.x264-GRP": "cinema copy",
+		"Dune.Part.Two.2024.1080p.HDTS.x264-GRP":     "cinema copy",
+		"Dune.Part.Two.2024.1080p.HDTC.x264-GRP":     "cinema copy",
+		"Dune.Part.Two.2024.1080p.DVDSCR.x264-GRP":   "cinema copy",
+		"Dune.Part.Two.2024.1080p.WEBSCREENER.x264":  "cinema copy",
+		"Dune.Part.Two.2024.1080p.SCREENER.x264-GRP": "cinema copy",
+		// Remuxes.
+		"Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.HEVC-GRP": "remux",
+		"Dune.Part.Two.2024.1080p.BDRemux.AVC-GRP":           "remux",
+		// Dolby Vision alone.
+		"Dune.Part.Two.2024.2160p.WEB-DL.DV.H265-GRP":           "Dolby Vision",
+		"Dune.Part.Two.2024.2160p.WEB-DL.DoVi.H265-GRP":         "Dolby Vision",
+		"Dune.Part.Two.2024.2160p.WEB-DL.Dolby.Vision.H265-GRP": "Dolby Vision",
+		// Not HDR, though the parser calls 10-bit colour HDR10.
+		"Dune.Part.Two.2024.2160p.WEB-DL.DV.10bit.H265-GRP": "Dolby Vision",
+		// Fine: DV with HDR to fall back on, plain HDR, and groups whose
+		// names look like sources.
+		"Dune.Part.Two.2024.2160p.WEB-DL.DV.HDR.H265-GRP":       "",
+		"Dune.Part.Two.2024.2160p.WEB-DL.DoVi.HDR10.H265-GRP":   "",
+		"Dune.Part.Two.2024.2160p.WEB-DL.HDR10Plus.H265-GRP":    "",
+		"Dune.Part.Two.2024.1080p.WEB-DL.x264-TSG":              "",
+		"Dune.Part.Two.2024.1080p.BluRay.x264-TS":               "",
+		"Dune.Part.Two.2024.1080p.WEB-DL.DDP5.1.Atmos.H.264-DV": "",
+	} {
+		c := judgeOne(name)
+		if want == "" && c.Reject != "" || want != "" && !strings.Contains(c.Reject, want) {
+			t.Errorf("%s: rejected %q, want %q", name, c.Reject, want)
+		}
+	}
+
+	for name, hdr := range map[string]bool{
+		"Dune.Part.Two.2024.2160p.WEB-DL.HDR.H265-GRP":    true,
+		"Dune.Part.Two.2024.2160p.WEB-DL.HDR10+.H265-GRP": true,
+		"Dune.Part.Two.2024.2160p.WEB-DL.HLG.H265-GRP":    true,
+		"Dune.Part.Two.2024.1080p.WEB-DL.10bit.x265-GRP":  false,
+		"Dune.Part.Two.2024.1080p.BluRay.Hi10P.x264-GRP":  false,
+		"Dune.Part.Two.2024.1080p.WEB-DL.x264-HDR":        false, // a group's name
+	} {
+		if got := Parse(name).HDR; got != hdr {
+			t.Errorf("%s: HDR %v, want %v", name, got, hdr)
+		}
+	}
+
+	// HDR comes after resolution and the preferred codec, before seeders.
+	got := Rank(q, movie, []torznab.Release{
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.x265-SDR", Seeders: 400, Size: gb},
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.HDR.x265-HDR", Seeders: 5, Size: gb},
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.HDR.x264-HDRAVC", Seeders: 400, Size: gb},
+		{Title: "Dune.Part.Two.2024.1080p.WEB-DL.HDR.x265-LOWRES", Seeders: 400, Size: gb},
+	}, nil)
+	var order []string
+	for _, c := range got {
+		order = append(order, c.Info.Group)
+	}
+	if want := []string{"HDR", "SDR", "HDRAVC", "LOWRES"}; strings.Join(order, " ") != strings.Join(want, " ") {
+		t.Errorf("order %v, want %v", order, want)
+	}
+}

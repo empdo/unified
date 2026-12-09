@@ -3,6 +3,7 @@ package release
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -24,11 +25,16 @@ type Info struct {
 	Source     string
 	Codec      string
 	Group      string
+	// HDR10, HDR10+ or HLG, which any HDR screen shows; DV is Dolby Vision,
+	// which only Dolby Vision screens show right unless HDR comes with it.
+	HDR, DV bool
+	// A disc's video and audio as they are, uncompressed: huge.
+	Remux bool
 }
 
 func Parse(name string) Info {
 	r := rls.ParseString(name)
-	return Info{
+	in := Info{
 		Title:      r.Title,
 		Year:       r.Year,
 		Season:     r.Series,
@@ -37,7 +43,40 @@ func Parse(name string) Info {
 		Source:     r.Source,
 		Codec:      strings.Join(r.Codec, " "),
 		Group:      r.Group,
+		DV:         slices.Contains(r.HDR, "DV"),
+		Remux:      slices.Contains(r.Other, "REMUX"),
 	}
+	// The parser takes "10bit" and "Hi10", colour depth, for HDR10, so the
+	// name's own words tell HDR.
+	words := strings.FieldsFunc(strings.ToLower(name), func(c rune) bool {
+		return !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '+'
+	})
+	// The group's name, last, is not a tag.
+	if n := len(words); n > 0 && r.Group != "" && words[n-1] == strings.ToLower(r.Group) {
+		words = words[:n-1]
+	}
+	for _, w := range words {
+		switch w {
+		case "hdr", "hdr10", "hdr10+", "hdr10plus", "hdr+", "hlg":
+			in.HDR = true
+		}
+		// "BDRemux", "UHDRemux"
+		if strings.HasSuffix(w, "remux") {
+			in.Remux = true
+		}
+	}
+	return in
+}
+
+// Copies made before a film's home release: filmed in a cinema (CAM,
+// telesync), from a film print (telecine), from screeners sent to critics,
+// or from unfinished cuts. They look and sound poor.
+var preRelease = map[string]bool{
+	"CAM": true, "CAMRiP": true, "HDCAM": true,
+	"TS": true, "HDTS": true,
+	"TC": true, "HDTC": true,
+	"DVDSCR": true, "DVDSCRRiP": true, "BDSCR": true, "WEBSCR": true,
+	"PDVD": true, "WORKPRiNT": true,
 }
 
 // Want describes what we are looking for. For a show, Episode 0 asks for a
@@ -138,6 +177,16 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 		}
 	}
 
+	if preRelease[in.Source] {
+		return "a cinema copy or screener (" + in.Source + ")", 0
+	}
+	if in.Remux {
+		return "a remux", 0
+	}
+	if in.DV && !in.HDR {
+		return "Dolby Vision without HDR, which other screens show with wrong colours", 0
+	}
+
 	rank := -1
 	for i, res := range q.Resolutions {
 		if strings.EqualFold(res, in.Resolution) {
@@ -165,13 +214,16 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 		return "blocklisted", 0
 	}
 
-	// Resolution dominates, then preferred codec, then seeders.
-	score = rank * 1000
+	// Resolution dominates, then preferred codec, then HDR, then seeders.
+	score = rank * 2000
 	for _, codec := range q.PreferCodecs {
 		if strings.Contains(strings.ToLower(in.Codec), strings.ToLower(codec)) {
-			score += 500
+			score += 1000
 			break
 		}
+	}
+	if in.HDR {
+		score += 500
 	}
 	score += min(max(c.Seeders, 0), 499)
 	return "", score

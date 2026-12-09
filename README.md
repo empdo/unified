@@ -101,6 +101,17 @@ the one with the same folder name) and has Jellyfin scan just the changed
 folder. When it can't tell where a change is, Jellyfin scans all its
 libraries. Test, next to the key, shows what it found.
 
+### Which release is chosen
+
+Releases of an accepted resolution, size and seeder count are ranked by
+resolution, then the preferred codecs, then HDR (HDR10, HDR10+ or HLG), then
+seeders. Never chosen by themselves: cinema copies and screeners (CAM, TS,
+TC, SCR and their HD forms, workprints), remuxes, and Dolby Vision without
+HDR (`DV`/`DoVi` in the name and no `HDR`), which screens without Dolby
+Vision show with wrong colours. Unified looks for a film before it is out,
+so cinema copies would otherwise turn up first. The releases page shows why
+a release was turned down; Grab still takes it if you want it.
+
 ### Movies and shows you already have
 
     ./unified scan                       # what the movie and TV folders hold that the library lacks

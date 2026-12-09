@@ -317,6 +317,8 @@ export interface Candidate {
   source: string
   codec: string
   group: string
+  /** "HDR", "DV HDR" or "DV". */
+  hdr?: string
   reject?: string
   link: string
 }
