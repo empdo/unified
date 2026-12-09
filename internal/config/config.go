@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/BurntSushi/toml"
@@ -71,6 +72,8 @@ type Config struct {
 	// or "tvdb", as with Jellyfin's TheTVDB plugin. They differ for much
 	// anime, which TMDB keeps in one long season and TVDB splits.
 	EpisodeNumbering string `toml:"episode_numbering"`
+	// How folders and files in the library are named; see Naming.
+	Naming Naming `toml:"naming"`
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
 	// it replaces the password.
 	OIDC      OIDC      `toml:"oidc"`
@@ -218,6 +221,61 @@ type Indexer struct {
 	Name   string `toml:"name"`
 	URL    string `toml:"url"`
 	APIKey string `toml:"api_key"`
+	// How long to wait for an answer, in seconds; 0 is the default. Sites
+	// behind FlareSolverr can take a minute the first time.
+	TimeoutSeconds int `toml:"timeout_seconds"`
+}
+
+// Naming is how library folders and files are named, as patterns of
+// {Title}, {Year}, {Season}, {Episode} (or {Season:00}, {Episode:00} for two
+// digits), {EpisodeTitle}, {Quality}, {Resolution} and {Source}. What a
+// value leaves empty, as brackets or a trailing " - ", is dropped. An empty
+// pattern is the default. A show or movie already in a folder, as one found
+// by a scan, stays in it; so does a season.
+type Naming struct {
+	ShowFolder string `toml:"show_folder"`
+	// "." puts episodes straight in the show's folder.
+	SeasonFolder string `toml:"season_folder"`
+	EpisodeFile  string `toml:"episode_file"`
+	MovieFolder  string `toml:"movie_folder"`
+	MovieFile    string `toml:"movie_file"`
+}
+
+// DefaultNaming is how unified names folders and files unless told.
+var DefaultNaming = Naming{
+	ShowFolder:   "{Title} ({Year})",
+	SeasonFolder: "Season {Season:00}",
+	EpisodeFile:  "{Title} - S{Season:00}E{Episode:00} - {EpisodeTitle}",
+	MovieFolder:  "{Title} ({Year})",
+	MovieFile:    "{Title} ({Year})",
+}
+
+// Or fills in the patterns left empty from the defaults.
+func (n Naming) Or(d Naming) Naming {
+	for _, p := range []struct {
+		v *string
+		d string
+	}{
+		{&n.ShowFolder, d.ShowFolder}, {&n.SeasonFolder, d.SeasonFolder}, {&n.EpisodeFile, d.EpisodeFile},
+		{&n.MovieFolder, d.MovieFolder}, {&n.MovieFile, d.MovieFile},
+	} {
+		if strings.TrimSpace(*p.v) == "" {
+			*p.v = p.d
+		}
+	}
+	return n
+}
+
+// DefaultIndexerTimeout is how long an indexer may take to answer unless it
+// says otherwise.
+const DefaultIndexerTimeout = 90 * time.Second
+
+// Timeout is how long to wait for this indexer.
+func (ix Indexer) Timeout() time.Duration {
+	if ix.TimeoutSeconds > 0 {
+		return time.Duration(ix.TimeoutSeconds) * time.Second
+	}
+	return DefaultIndexerTimeout
 }
 
 const template = `# unified configuration
@@ -304,6 +362,18 @@ jellyfin_api_key = ""
 # episodes by default, or "tvdb" (Show - S02E01), as with Jellyfin's TheTVDB
 # plugin. They differ for much anime, which TMDB keeps in one long season.
 episode_numbering = "tmdb"
+
+# How library folders and files are named, of {Title}, {Year}, {Season},
+# {Episode}, {Season:00}, {Episode:00}, {EpisodeTitle}, {Quality},
+# {Resolution} and {Source}; empty brackets and dashes left by an empty value
+# are dropped. A show or movie already in a folder stays in it, and a new
+# season follows the style of the show's other season folders.
+[naming]
+show_folder   = "{Title} ({Year})"
+season_folder = "Season {Season:00}"   # "." for none
+episode_file  = "{Title} - S{Season:00}E{Episode:00} - {EpisodeTitle}"
+movie_folder  = "{Title} ({Year})"
+movie_file    = "{Title} ({Year})"
 
 # Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
 # Authentik, Keycloak...) instead of the password, which then no longer works.
@@ -445,6 +515,14 @@ func (c *Config) normalize() error {
 	}
 	if c.MaxDownloadGB < 0 {
 		return fmt.Errorf("max_download_gb cannot be negative")
+	}
+	for name, p := range map[string]string{
+		"show_folder": c.Naming.ShowFolder, "season_folder": c.Naming.SeasonFolder, "episode_file": c.Naming.EpisodeFile,
+		"movie_folder": c.Naming.MovieFolder, "movie_file": c.Naming.MovieFile,
+	} {
+		if strings.ContainsAny(p, `/\`) || strings.Contains(p, "..") {
+			return fmt.Errorf("naming.%s is a name, without / or ..", name)
+		}
 	}
 	switch c.EpisodeNumbering {
 	case "":

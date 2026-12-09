@@ -144,3 +144,52 @@ func (r *runner) settleUpgrades(items []store.Item) []store.Item {
 	}
 	return out
 }
+
+// backfillFolders gives movies and shows in the library without a folder
+// on record the folder their files are in, as for those added before
+// unified kept it, so new files join them rather than a new folder.
+func (r *runner) backfillFolders() {
+	media, err := r.st.AllMedia()
+	if err != nil {
+		return
+	}
+	c := r.cfg()
+	for _, m := range media {
+		if m.Folder != "" {
+			continue
+		}
+		base := c.MoviesDir
+		if m.IsShow() {
+			base = c.TVDir
+		}
+		items, err := r.st.Items(m.ID)
+		if err != nil {
+			continue
+		}
+		for _, it := range items {
+			if folder := topFolder(base, it.Path); folder != "" {
+				if err := r.st.SetFolder(m.ID, folder); err == nil {
+					r.logf("%s is in %s", m.Title, folder)
+				}
+				break
+			}
+		}
+	}
+}
+
+// topFolder is the folder right under base that holds path, or "" when
+// path is not in one there.
+func topFolder(base, path string) string {
+	if base == "" || path == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	first, rest, ok := strings.Cut(filepath.ToSlash(rel), "/")
+	if !ok || rest == "" {
+		return "" // a file straight in base
+	}
+	return filepath.Join(base, first)
+}

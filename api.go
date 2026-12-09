@@ -830,6 +830,8 @@ type indexerView struct {
 	Name   string `json:"name"`
 	URL    string `json:"url"`
 	APIKey string `json:"apiKey"`
+	// Seconds to wait for an answer; 0 is the default.
+	TimeoutSeconds int `json:"timeoutSeconds"`
 }
 
 // transferView is how much bandwidth and how many connections torrents use.
@@ -860,7 +862,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	live := s.conf.Get()
 	indexers := []indexerView{}
 	for _, ix := range c.Indexers {
-		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey})
+		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds})
 	}
 	writeJSON(w, map[string]any{
 		"tmdbKey":       c.TMDBKey,
@@ -883,6 +885,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"jellyfinUrl":      c.JellyfinURL,
 		"jellyfinApiKey":   c.JellyfinAPIKey,
 		"episodeNumbering": c.EpisodeNumbering,
+		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      live.Password != "",
 		"oidcIssuer":       oidcIssuer(live),
 		"subtitles": subtitleSettings{
@@ -927,6 +930,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		JellyfinURL   *string             `json:"jellyfinUrl"`
 		JellyfinKey   *string             `json:"jellyfinApiKey"`
 		Numbering     *string             `json:"episodeNumbering"`
+		Naming        *namingView         `json:"naming"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
 		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
@@ -953,7 +957,10 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			if ix.URL == "" {
 				return fmt.Errorf("indexer %q has no URL", ix.Name)
 			}
-			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey})
+			if ix.TimeoutSeconds < 0 {
+				return fmt.Errorf("indexer %q: the timeout cannot be negative", ix.Name)
+			}
+			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds})
 		}
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,
@@ -1012,6 +1019,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 				SubdlKey: strings.TrimSpace(sub.SubdlKey),
 			}
 		}
+		if n := req.Naming; n != nil {
+			c.Naming = config.Naming(*n)
+		}
 		if req.Numbering != nil {
 			c.EpisodeNumbering = *req.Numbering
 		}
@@ -1053,9 +1063,11 @@ func (s *server) testIndexer(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &ix) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	// As long as the indexer may take, which behind FlareSolverr is long.
+	test := config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds}
+	ctx, cancel := context.WithTimeout(r.Context(), test.Timeout()+5*time.Second)
 	defer cancel()
-	if err := torznab.Test(ctx, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey}); err != nil {
+	if err := torznab.Test(ctx, test); err != nil {
 		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -1380,4 +1392,13 @@ func (s *server) setSeasonWanted(items []store.Item, season int, want bool) erro
 		}
 	}
 	return nil
+}
+
+// namingView is how library folders and files are named; see config.Naming.
+type namingView struct {
+	ShowFolder   string `json:"showFolder"`
+	SeasonFolder string `json:"seasonFolder"`
+	EpisodeFile  string `json:"episodeFile"`
+	MovieFolder  string `json:"movieFolder"`
+	MovieFile    string `json:"movieFile"`
 }

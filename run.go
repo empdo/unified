@@ -278,6 +278,7 @@ func (r *runner) loop(keepRunning bool) error {
 	if err := r.resume(keepRunning); err != nil {
 		return err
 	}
+	r.backfillFolders()
 	r.refreshScenes()
 	r.applyRateLimits()
 	tick := time.NewTicker(5 * time.Second)

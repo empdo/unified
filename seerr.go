@@ -129,7 +129,8 @@ func (s *server) seerrPublicSettings(w http.ResponseWriter, r *http.Request) {
 		"initialized": true, "applicationTitle": "unified", "applicationUrl": "",
 		"mediaServerType": 2, // Jellyfin
 		"localLogin":      false, "mediaServerLogin": true,
-		"movie4kEnabled": false, "series4kEnabled": false,
+		// Apps offer 4K when a profile prefers 2160p; a 4K request gets it.
+		"movie4kEnabled": s.conf.Get().Profile4K() != nil, "series4kEnabled": s.conf.Get().Profile4K() != nil,
 		"partialRequestsEnabled": true, "enableSpecialEpisodes": false,
 		"locale": "en", "region": "", "originalLanguage": "",
 	})
@@ -531,6 +532,13 @@ func (s *server) mediaInfoOf(m store.Media, running map[int64][]Progress, withRe
 		ID: m.ID, TMDBID: m.TMDBID, MediaType: seerrType(m.Kind), Status: status, Status4k: statusUnknown,
 		DownloadStatus: s.downloadStatus(m, running[m.ID]), DownloadStatus4k: []seerrDownload{}, Seasons: seasons,
 	}
+	// Unified has one library: a title in the 4K profile is its 4K copy too.
+	if s.is4K(m) {
+		info.Status4k, info.DownloadStatus4k = status, info.DownloadStatus
+		for i := range info.Seasons {
+			info.Seasons[i].Status4k = info.Seasons[i].Status
+		}
+	}
 	if withRequests {
 		info.Requests = []seerrRequestOut{}
 		if req, ok := s.requestOf(m, items); ok {
@@ -874,6 +882,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	// What was wanted or in the library before, to tell whether the request
 	// adds anything.
 	before := map[[2]int]bool{}
+	upgraded := 0
 	if id := s.st.MediaByTMDB(kind, req.MediaID); id != 0 {
 		items, err := s.st.Items(id)
 		if err != nil {
@@ -882,6 +891,25 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 		for _, it := range items {
 			before[[2]int{it.Season, it.Episode}] = it.State != store.Ignored
+		}
+		// Asked for in another profile, as 4K: it gets that profile, and
+		// what it has is replaced in its quality, as Seerr would add a 4K
+		// copy. Its files stay until then.
+		if m, err := s.st.Media(id); err == nil && profile != "" && cfg.Profile(m.Profile).ID != profile {
+			if err := s.st.SetProfile(id, profile); err != nil {
+				seerrError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			m.Profile = profile
+			var ids []int64
+			for _, it := range upgradable(cfg, s.st, m, items) {
+				ids = append(ids, it.ID)
+			}
+			if err := s.st.WantUpgrade(ids); err != nil {
+				seerrError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			upgraded = len(ids)
 		}
 	}
 	want := func(season, episode int) bool {
@@ -894,7 +922,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	// Seerr refuses a request that asks for nothing new before changing
 	// anything; here that is only known for titles already in the library.
-	if len(before) > 0 && kind == "movie" && before[[2]int{0, 0}] {
+	if len(before) > 0 && kind == "movie" && before[[2]int{0, 0}] && upgraded == 0 {
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
 	}
@@ -919,12 +947,19 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 			added = append(added, it)
 		}
 	}
-	if len(added) == 0 {
+	if len(added) == 0 && upgraded == 0 {
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
 	}
-	s.st.AddEvent(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
-	s.run.logf("%s requested %s", u.Name, describe(m, added))
+	if upgraded > 0 {
+		s.st.AddEvent(store.EventAdded, id, describe(m, nil),
+			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, upgraded))
+		s.run.logf("%s requested %s in %s", u.Name, m.Title, cfg.Profile(profile).Name)
+	}
+	if len(added) > 0 {
+		s.st.AddEvent(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
+		s.run.logf("%s requested %s", u.Name, describe(m, added))
+	}
 	s.run.Wake()
 	s.writeRequest(w, http.StatusCreated, m)
 }
@@ -1061,6 +1096,14 @@ func (s *server) requestOf(m store.Media, items []store.Item) (seerrRequestOut, 
 	req, ok := request(m, items)
 	if ok {
 		req.ProfileID = seerrProfileID(s.conf.Get(), m.Profile)
+		req.Is4k = s.is4K(m)
 	}
 	return req, ok
+}
+
+// is4K reports whether a title has the profile 4K requests get.
+func (s *server) is4K(m store.Media) bool {
+	c := s.conf.Get()
+	p4k := c.Profile4K()
+	return p4k != nil && c.Profile(m.Profile).ID == p4k.ID
 }

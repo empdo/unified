@@ -368,6 +368,8 @@ export interface Indexer {
   name: string
   url: string
   apiKey: string
+  /** Seconds to wait for an answer; 0 is the default (90). */
+  timeoutSeconds: number
 }
 
 /** A quality profile: resolutions, most preferred first, and the largest releases accepted. */
@@ -425,6 +427,7 @@ export interface Settings {
   jellyfinApiKey: string
   /** How episode files are numbered: as TMDB (Jellyfin's default) or TheTVDB. */
   episodeNumbering: 'tmdb' | 'tvdb'
+  naming: Naming
   subtitles: SubtitleSettings
   transfer: Transfer
   passwordSet: boolean
@@ -456,6 +459,7 @@ export interface SettingsUpdate {
   jellyfinUrl: string
   jellyfinApiKey: string
   episodeNumbering: 'tmdb' | 'tvdb'
+  naming: Naming
   subtitles: SubtitleSettings
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */
@@ -580,4 +584,13 @@ export interface DownloadFolder {
   maxGB: number
   /** When full, new downloads wait rather than seeding stopping early. */
   wait: boolean
+}
+
+/** How library folders and files are named, as patterns of {Title}, {Year}, {Season:00} … */
+export interface Naming {
+  showFolder: string
+  seasonFolder: string
+  episodeFile: string
+  movieFolder: string
+  movieFile: string
 }

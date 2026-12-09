@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
+	"unified/internal/importer"
 
 	"unified/internal/store"
 )
@@ -155,5 +157,48 @@ func TestFits(t *testing.T) {
 	r.cfg().MaxDownloadGB = 0.001
 	if ok, why := r.fits(10 << 20); ok || why != "folder" {
 		t.Errorf("past the folder limit: %v %q", ok, why)
+	}
+}
+
+// A show added before unified kept folders, in a folder of its own name:
+// on start it gets that folder, and new episodes go there.
+func TestBackfillFolders(t *testing.T) {
+	r := loopRunner(t)
+	cfg := r.cfg()
+	id, _ := r.st.AddMedia(store.Media{Kind: "show", TMDBID: 1405, Title: "Dexter", Year: 2006})
+	r.st.UpsertItem(id, 1, 1, "Dexter", "2006-10-01", false)
+	r.st.UpsertItem(id, 9, 1, "Cold Snap", "2021-11-07", true)
+	items, _ := r.st.Items(id)
+	old := filepath.Join(cfg.TVDir, "Dexter", "Season 1", "Dexter.S01E01.mkv")
+	os.MkdirAll(filepath.Dir(old), 0o755)
+	os.WriteFile(old, []byte("x"), 0o644)
+	r.st.SetImported(items[0].ID, old)
+
+	r.backfillFolders()
+	m, _ := r.st.Media(id)
+	if m.Folder != filepath.Join(cfg.TVDir, "Dexter") {
+		t.Fatalf("folder %q", m.Folder)
+	}
+	// The new episode's file goes into that folder, as Season 9.
+	dl := filepath.Join(cfg.DownloadDir, "Dexter.S09E01.1080p.WEB.h264-GRP", "Dexter.S09E01.mkv")
+	os.MkdirAll(filepath.Dir(dl), 0o755)
+	os.WriteFile(dl, make([]byte, 64<<10), 0o644)
+	results, err := importer.Import(cfg, m, items[1:], "Dexter.S09E01.1080p.WEB.h264-GRP",
+		[]importer.File{{Path: "Dexter.S09E01.1080p.WEB.h264-GRP/Dexter.S09E01.mkv", Size: 64 << 10}})
+	if err != nil || len(results) != 1 {
+		t.Fatalf("import: %v %v", results, err)
+	}
+	if want := filepath.Join(cfg.TVDir, "Dexter", "Season 9", "Dexter - S09E01 - Cold Snap.mkv"); results[0].Dest != want {
+		t.Errorf("new episode at %s, want %s", results[0].Dest, want)
+	}
+
+	for path, want := range map[string]string{
+		filepath.Join(cfg.TVDir, "Show", "S1", "e.mkv"): filepath.Join(cfg.TVDir, "Show"),
+		filepath.Join(cfg.TVDir, "loose.mkv"):           "",
+		"/elsewhere/Show/e.mkv":                         "",
+	} {
+		if got := topFolder(cfg.TVDir, path); got != want {
+			t.Errorf("topFolder(%s) = %q, want %q", path, got, want)
+		}
 	}
 }

@@ -456,3 +456,23 @@ func TestSeasonsAsTVDB(t *testing.T) {
 		t.Errorf("unknown numbering: %d", w.Code)
 	}
 }
+
+func TestNamingSettings(t *testing.T) {
+	s, h := newTestServer(t, "")
+	var got struct{ Naming namingView }
+	json.Unmarshal(do(h, "GET", "/api/settings", "", "").Body.Bytes(), &got)
+	if got.Naming.SeasonFolder != "Season {Season:00}" {
+		t.Errorf("default naming %+v", got.Naming)
+	}
+	body := `{"quality":{"resolutions":["1080p"]},"naming":{"episodeFile":"{Title} {Season}x{Episode:00}","seasonFolder":"."}}`
+	if w := do(h, "PUT", "/api/settings", body, ""); w.Code != 204 {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	if n := s.conf.Get().Naming; n.EpisodeFile != "{Title} {Season}x{Episode:00}" || n.SeasonFolder != "." {
+		t.Errorf("saved %+v", n)
+	}
+	bad := `{"quality":{"resolutions":["1080p"]},"naming":{"showFolder":"../{Title}"}}`
+	if w := do(h, "PUT", "/api/settings", bad, ""); w.Code != 400 {
+		t.Errorf("a pattern leaving the library: %d", w.Code)
+	}
+}

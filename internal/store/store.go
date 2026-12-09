@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS media (
 	overview TEXT NOT NULL DEFAULT '',
 	aliases  TEXT NOT NULL DEFAULT '',  -- other release titles, one per line
 	profile  TEXT NOT NULL DEFAULT '',  -- quality profile id; '' is the default
+	folder   TEXT NOT NULL DEFAULT '',  -- its folder in the library, once it has one
 	UNIQUE (kind, tmdb_id)
 );
 -- A movie has exactly one item (season 0, episode 0); a show has one per episode.
@@ -114,6 +115,8 @@ type Media struct {
 	Aliases  []string
 	// Its quality profile; "" for the default one.
 	Profile string
+	// Its folder in the library, where its files go; "" until it has one.
+	Folder string
 }
 
 func (m Media) IsShow() bool { return m.Kind == "show" }
@@ -200,6 +203,7 @@ func migrate(db *sql.DB) error {
 		{"media", "overview", `TEXT NOT NULL DEFAULT ''`},
 		{"media", "aliases", `TEXT NOT NULL DEFAULT ''`},
 		{"media", "profile", `TEXT NOT NULL DEFAULT ''`},
+		{"media", "folder", `TEXT NOT NULL DEFAULT ''`},
 		{"items", "scene_season", `INTEGER NOT NULL DEFAULT 0`},
 		{"items", "scene_episode", `INTEGER NOT NULL DEFAULT 0`},
 		{"downloads", "downloaded", `INTEGER NOT NULL DEFAULT 0`},
@@ -246,6 +250,12 @@ func (s *Store) AddMedia(m Media) (int64, error) {
 	var id int64
 	err = s.db.QueryRow(`SELECT id FROM media WHERE kind = ? AND tmdb_id = ?`, m.Kind, m.TMDBID).Scan(&id)
 	return id, err
+}
+
+// SetFolder records a movie's or show's folder in the library.
+func (s *Store) SetFolder(id int64, folder string) error {
+	_, err := s.db.Exec(`UPDATE media SET folder = ? WHERE id = ?`, folder, id)
+	return err
 }
 
 // SetProfile gives a movie or show a quality profile; "" is the default.
@@ -345,12 +355,12 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]i
 	return tx.Commit()
 }
 
-const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile`
+const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile, folder`
 
 func scanMedia(row interface{ Scan(...any) error }) (Media, error) {
 	var m Media
 	var aliases string
-	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile)
+	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile, &m.Folder)
 	if aliases != "" {
 		m.Aliases = strings.Split(aliases, "\n")
 	}

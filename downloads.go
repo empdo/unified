@@ -221,6 +221,12 @@ func (r *runner) finishImport(d importDone) error {
 	}
 	var imported []store.Item
 	var dests []string
+	if m.Folder == "" && len(results) > 0 && results[0].Root != "" {
+		// Its folder from now on, whatever the naming says later.
+		if err := r.st.SetFolder(m.ID, results[0].Root); err == nil {
+			m.Folder = results[0].Root
+		}
+	}
 	for _, res := range results {
 		if err := r.st.SetImported(res.ItemID, res.Dest); err != nil {
 			return err

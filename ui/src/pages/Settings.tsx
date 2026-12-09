@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type DownloadFolder, type Indexer, type JellyfinCheck, type Profile, type Quality, type Settings, type Transfer } from '../api'
+import { api, type DownloadFolder, type Indexer, type JellyfinCheck, type Naming, type Profile, type Quality, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
@@ -20,6 +20,7 @@ interface Form {
   jellyfinUrl: string
   jellyfinApiKey: string
   episodeNumbering: 'tmdb' | 'tvdb'
+  naming: Naming
   subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
   transfer: Transfer
   newPassword: string
@@ -39,6 +40,7 @@ const toForm = (s: Settings): Form => ({
   jellyfinUrl: s.jellyfinUrl,
   jellyfinApiKey: s.jellyfinApiKey,
   episodeNumbering: s.episodeNumbering,
+  naming: s.naming,
   subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
   transfer: s.transfer,
   newPassword: '',
@@ -53,7 +55,7 @@ const TABS = [
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
-  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering'] },
+  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering', 'naming'] },
   { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
@@ -107,6 +109,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
   const updateQuality = (change: Partial<Quality>) => update({ quality: { ...form.quality, ...change } })
   const updateTransfer = (change: Partial<Transfer>) => update({ transfer: { ...form.transfer, ...change } })
   const updateSubs = (change: Partial<Form['subtitles']>) => update({ subtitles: { ...form.subtitles, ...change } })
+  const updateNaming = (change: Partial<Naming>) => update({ naming: { ...form.naming, ...change } })
   const whole = (v: number) => Math.max(0, Math.round(v))
 
   const submit = async () => {
@@ -114,7 +117,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
       api.saveSettings({
         tmdbKey: form.tmdbKey.trim(),
         traktClientId: form.traktClientId.trim(),
-        indexers: form.indexers.map((ix) => ({ name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
+        indexers: form.indexers.map((ix) => ({ ...ix, name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
         quality: {
           ...form.quality,
           resolutions: form.profiles[0]?.resolutions ?? [],
@@ -129,6 +132,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         jellyfinUrl: form.jellyfinUrl.trim(),
         jellyfinApiKey: form.jellyfinApiKey.trim(),
         episodeNumbering: form.episodeNumbering,
+        naming: form.naming,
         subtitles: {
           ...form.subtitles,
           languages: form.subtitles.languages.split(/[\s,]+/).filter(Boolean),
@@ -182,7 +186,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               ))}
               <button
                 className="button"
-                onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '' }] })}
+                onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0 }] })}
               >
                 Add indexer
               </button>
@@ -505,7 +509,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
             </Section>
 
             <Section
-              title="Episode file names"
+              title="Folders and file names"
               hint="Much anime is one long season on TMDB and split into seasons on TheTVDB: Frieren's 29th episode is S01E29 on one and S02E01 on the other. Files must be numbered as your Jellyfin numbers episodes, or it matches them to the wrong ones. Unified shows seasons the TheTVDB way either way."
             >
               <Field
@@ -520,6 +524,31 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   <option value="tvdb">TheTVDB: Show - S02E01 (Jellyfin with the TheTVDB plugin)</option>
                 </select>
               </Field>
+              <p className="small muted">
+                Names are patterns of {'{Title}'}, {'{Year}'}, {'{Season}'}, {'{Episode}'} ({'{Season:00}'} for two digits),{' '}
+                {'{EpisodeTitle}'}, {'{Quality}'}, {'{Resolution}'} and {'{Source}'}. Brackets and dashes an empty value leaves
+                are dropped. A show or movie already in a folder stays in it, and a new season follows the style of the show's
+                other season folders.
+              </p>
+              <div className="field-row">
+                <Field label="Show folder">
+                  <input value={form.naming.showFolder} onChange={(e) => updateNaming({ showFolder: e.target.value })} />
+                </Field>
+                <Field label="Season folder" help='"." for none'>
+                  <input value={form.naming.seasonFolder} onChange={(e) => updateNaming({ seasonFolder: e.target.value })} />
+                </Field>
+              </div>
+              <Field label="Episode file">
+                <input value={form.naming.episodeFile} onChange={(e) => updateNaming({ episodeFile: e.target.value })} />
+              </Field>
+              <div className="field-row">
+                <Field label="Movie folder">
+                  <input value={form.naming.movieFolder} onChange={(e) => updateNaming({ movieFolder: e.target.value })} />
+                </Field>
+                <Field label="Movie file">
+                  <input value={form.naming.movieFile} onChange={(e) => updateNaming({ movieFile: e.target.value })} />
+                </Field>
+              </div>
             </Section>
 
             <Section
@@ -758,6 +787,13 @@ function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; 
           />
         </Field>
       </div>
+      <Field label="Timeout (seconds)" help="How long to wait for an answer. 0 is the default, 90: enough for sites behind FlareSolverr, whose first search can take a minute.">
+        <NumberInput
+          value={indexer.timeoutSeconds ?? 0}
+          step={10}
+          onChange={(v) => onChange({ ...indexer, timeoutSeconds: Math.max(0, Math.round(v)) })}
+        />
+      </Field>
       <Field label="API key" group>
         <SecretInput label="API key" value={indexer.apiKey} onChange={(apiKey) => onChange({ ...indexer, apiKey })} />
       </Field>

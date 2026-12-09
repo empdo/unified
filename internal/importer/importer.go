@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -26,6 +28,8 @@ type File struct {
 type Result struct {
 	ItemID int64
 	Dest   string
+	// The movie's or show's folder in the library.
+	Root string
 }
 
 var videoExts = map[string]bool{
@@ -124,7 +128,7 @@ func Import(cfg *config.Config, m store.Media, items []store.Item, torrentName s
 		if !ok {
 			continue
 		}
-		dest := destination(cfg, m, it, filepath.Ext(v.Path))
+		dest, root := destination(cfg, m, it, filepath.Ext(v.Path), torrentName)
 		if err := link(filepath.Join(cfg.DownloadDir, v.Path), dest); err != nil {
 			return out, fmt.Errorf("importing %s: %w", v.Path, err)
 		}
@@ -140,7 +144,7 @@ func Import(cfg *config.Config, m store.Media, items []store.Item, torrentName s
 				return out, fmt.Errorf("importing %s: %w", sub.Path, err)
 			}
 		}
-		out = append(out, Result{ItemID: it.ID, Dest: dest})
+		out = append(out, Result{ItemID: it.ID, Dest: dest, Root: root})
 	}
 	return out, nil
 }
@@ -308,20 +312,112 @@ func matches(m store.Media, it store.Item, v File, torrentName string, videoCoun
 	return info.Season == season && info.Episode == episode
 }
 
-func destination(cfg *config.Config, m store.Media, it store.Item, ext string) string {
-	name := fmt.Sprintf("%s (%d)", clean(m.Title), m.Year)
+// destination is where an item's file goes in the library, and the folder
+// of its movie or show there. A movie or show with a folder, as one found by
+// a scan, keeps it, and a season keeps its folder; otherwise the naming
+// patterns make the names. Release is the name of the release, for the
+// quality in names.
+func destination(cfg *config.Config, m store.Media, it store.Item, ext, rel string) (dest, root string) {
+	n := cfg.Naming.Or(config.DefaultNaming)
+	info := release.Parse(rel)
+	v := nameValues{
+		"Title": m.Title, "Year": "", "EpisodeTitle": it.Title,
+		"Resolution": info.Resolution, "Source": info.Source,
+		"Quality": strings.TrimSpace(info.Source + " " + info.Resolution),
+	}
+	if m.Year > 0 {
+		v["Year"] = strconv.Itoa(m.Year)
+	}
 	if !m.IsShow() {
-		return filepath.Join(cfg.MoviesDir, name, name+ext)
+		root = m.Folder
+		if root == "" {
+			root = filepath.Join(cfg.MoviesDir, render(n.MovieFolder, v, 0, 0))
+		}
+		return filepath.Join(root, render(n.MovieFile, v, 0, 0)+ext), root
 	}
 	season, episode := it.Season, it.Episode
 	if cfg.EpisodeNumbering == "tvdb" {
 		season, episode = it.TVDB()
 	}
-	file := fmt.Sprintf("%s - S%02dE%02d", clean(m.Title), season, episode)
-	if t := clean(it.Title); t != "" {
-		file += " - " + t
+	root = m.Folder
+	if root == "" {
+		root = filepath.Join(cfg.TVDir, render(n.ShowFolder, v, season, episode))
 	}
-	return filepath.Join(cfg.TVDir, name, fmt.Sprintf("Season %02d", season), file+ext)
+	dir := filepath.Join(root, seasonFolder(root, season, render(n.SeasonFolder, v, season, episode)))
+	return filepath.Join(dir, render(n.EpisodeFile, v, season, episode)+ext), root
+}
+
+type nameValues map[string]string
+
+var nameToken = regexp.MustCompile(`\{(\w+)(?::(0+))?\}`)
+
+// render fills in a naming pattern, then drops what an empty value left:
+// empty brackets, and dashes and dots at the ends.
+func render(pattern string, v nameValues, season, episode int) string {
+	out := nameToken.ReplaceAllStringFunc(pattern, func(tok string) string {
+		m := nameToken.FindStringSubmatch(tok)
+		num := map[string]int{"Season": season, "Episode": episode}
+		if n, ok := num[m[1]]; ok {
+			return fmt.Sprintf("%0*d", max(len(m[2]), 1), n)
+		}
+		val, ok := v[m[1]]
+		if !ok {
+			return tok // not a name it knows: left as written
+		}
+		return clean(val)
+	})
+	for _, empty := range []string{"()", "[]", "{}", "( )", "[ ]"} {
+		out = strings.ReplaceAll(out, empty, "")
+	}
+	out = strings.Join(strings.Fields(out), " ")
+	for {
+		trimmed := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(out), "-."))
+		// A dash with nothing after it, but brackets or another dash.
+		trimmed = strings.NewReplacer(" - - ", " - ", " - [", " [", " - (", " (").Replace(trimmed)
+		if trimmed == out {
+			break
+		}
+		out = trimmed
+	}
+	return clean(out)
+}
+
+var seasonDir = regexp.MustCompile(`(?i)^(season|series|staffel|säsong|saison|s)([ ._-]*)(\d{1,3})$`)
+
+// seasonFolder is the name of a season's folder in a show's folder: the
+// one there already, as "Season 1", "Season 01" or "S01"; else one in the
+// style of the show's other season folders; else the pattern's.
+func seasonFolder(show string, season int, pattern string) string {
+	entries, _ := os.ReadDir(show)
+	example := ""
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if season == 0 && strings.EqualFold(name, "Specials") {
+			return name
+		}
+		m := seasonDir.FindStringSubmatch(name)
+		if m == nil {
+			continue
+		}
+		if n, _ := strconv.Atoi(m[3]); n == season {
+			return name
+		}
+		if example == "" {
+			example = name
+		}
+	}
+	if example == "" {
+		return pattern
+	}
+	m := seasonDir.FindStringSubmatch(example)
+	number := strconv.Itoa(season)
+	if strings.HasPrefix(m[3], "0") {
+		number = fmt.Sprintf("%0*d", len(m[3]), season)
+	}
+	return m[1] + m[2] + number
 }
 
 // clean removes characters that are invalid or awkward in file names.

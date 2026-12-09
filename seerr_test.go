@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -444,4 +446,42 @@ func TestSeerrProfiles(t *testing.T) {
 		return nil
 	})
 	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":100,"seasons":[2],"is4k":true}`, 400, nil)
+}
+
+func TestSeerr4KForExistingTitle(t *testing.T) {
+	s, h := newSeerrServer(t)
+	bob := signIn(t, h, false)
+
+	var public struct{ Movie4kEnabled, Series4kEnabled bool }
+	bob.json("GET", "/api/v1/settings/public", "", 200, &public)
+	if !public.Movie4kEnabled || !public.Series4kEnabled {
+		t.Errorf("4K off with a 4K profile: %+v", public)
+	}
+
+	// In the library in 1080p.
+	var req seerrRequestOut
+	bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603}`, 201, &req)
+	items, _ := s.st.Items(req.ID)
+	file := filepath.Join(s.conf.Get().MoviesDir, "The Matrix (1999)", "The Matrix (1999).mkv")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte("x"), 0o644)
+	s.st.SetImported(items[0].ID, file)
+
+	// Asked for in 4K: the 4K profile, and the file wanted in its quality.
+	bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603,"is4k":true}`, 201, &req)
+	m, _ := s.st.Media(req.ID)
+	it, _ := s.st.Item(items[0].ID)
+	if m.Profile != "4k" || it.State != store.Wanted || !it.Upgrade || it.Path != file {
+		t.Errorf("after a 4K request: profile %q, item %+v", m.Profile, it)
+	}
+	if !req.Is4k {
+		t.Error("the request is not marked 4K")
+	}
+	var movie seerrTitle
+	bob.json("GET", "/api/v1/movie/603", "", 200, &movie)
+	if movie.MediaInfo == nil || movie.MediaInfo.Status4k != movie.MediaInfo.Status {
+		t.Errorf("4K status %+v", movie.MediaInfo)
+	}
+	// Asked again: nothing new.
+	bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603,"is4k":true}`, 409, nil)
 }
