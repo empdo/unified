@@ -415,6 +415,11 @@ export interface Settings {
   quality: Quality
   /** 0 means no limit. */
   seedRatio: number
+  seedWhileInLibrary: boolean
+  /** 0 means no limit. */
+  seedDays: number
+  /** 0 means no minimum. */
+  minSeedHours: number
   /** 0 turns the free space check off. */
   minFreeGB: number
   downloadFolder: DownloadFolder
@@ -450,6 +455,9 @@ export interface SettingsUpdate {
   indexers: Indexer[]
   quality: Quality
   seedRatio: number
+  seedWhileInLibrary: boolean
+  seedDays: number
+  minSeedHours: number
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string

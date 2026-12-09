@@ -14,6 +14,9 @@ interface Form {
   quality: Quality
   profiles: Profile[]
   seedRatio: number
+  seedWhileInLibrary: boolean
+  seedDays: number
+  minSeedHours: number
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string
@@ -33,6 +36,9 @@ const toForm = (s: Settings): Form => ({
   quality: s.quality,
   profiles: s.profiles,
   seedRatio: s.seedRatio,
+  seedWhileInLibrary: s.seedWhileInLibrary,
+  seedDays: s.seedDays,
+  minSeedHours: s.minSeedHours,
   minFreeGB: s.minFreeGB,
   downloadFolder: s.downloadFolder,
   notifyURL: s.notifyURL,
@@ -50,7 +56,7 @@ const toForm = (s: Settings): Form => ({
 const TABS = [
   { id: 'sources', label: 'Sources', hint: 'Indexers, TMDB, Trakt', keys: ['indexers', 'tmdbKey', 'traktClientId'] },
   { id: 'quality', label: 'Quality', hint: 'Profiles, codecs, sizes', keys: ['quality', 'profiles'] },
-  { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB', 'downloadFolder'] },
+  { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'seedWhileInLibrary', 'seedDays', 'minSeedHours', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
   { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering'] },
@@ -123,6 +129,9 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         },
         profiles: form.profiles.map((p) => ({ ...p, name: p.name.trim() })),
         seedRatio: form.seedRatio,
+        seedWhileInLibrary: form.seedWhileInLibrary,
+        seedDays: form.seedDays,
+        minSeedHours: form.minSeedHours,
         minFreeGB: form.minFreeGB,
         downloadFolder: form.downloadFolder,
         notifyURL: form.notifyURL.trim(),
@@ -305,6 +314,26 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                 help="Stop seeding once a download has uploaded this many times its size. 0 seeds until unified stops."
               >
                 <NumberInput value={form.seedRatio} onChange={(seedRatio) => update({ seedRatio })} />
+              </Field>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={form.seedWhileInLibrary}
+                  onChange={(e) => update({ seedWhileInLibrary: e.target.checked })}
+                />
+                Seed without limit while the files are hardlinked into the library
+              </label>
+              <Field
+                label="Seed days"
+                help="Also stop seeding after this many days. 0 sets no limit."
+              >
+                <NumberInput value={form.seedDays} onChange={(seedDays) => update({ seedDays })} />
+              </Field>
+              <Field
+                label="Minimum seed hours"
+                help="Never stop seeding, by ratio or days, before this many hours. 0 sets no minimum."
+              >
+                <NumberInput value={form.minSeedHours} onChange={(minSeedHours) => update({ minSeedHours })} />
               </Field>
             </Section>
 

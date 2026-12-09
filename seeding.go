@@ -21,7 +21,7 @@ import (
 // Seeds whose files are gone, as when they were deleted while unified was
 // not running, are stopped too.
 func (r *runner) stopSeeding() {
-	limit := r.cfg().SeedRatio
+	cfg := r.cfg()
 	for id, a := range r.seeding {
 		if a.resumed && engine.HasInfo(a.t) {
 			a.resumed = false
@@ -31,16 +31,60 @@ func (r *runner) stopSeeding() {
 				continue
 			}
 		}
-		if ratio := a.ratio(); limit > 0 && ratio >= limit {
-			r.logf("[%d] reached seed ratio %.2f, stopped seeding", id, ratio)
+		if cfg.SeedRatio <= 0 && cfg.SeedDays <= 0 {
+			continue
+		}
+		ratio := a.ratio()
+		seeded := time.Since(a.seedSince)
+		var reason string
+		switch {
+		case seeded < time.Duration(cfg.MinSeedHours*float64(time.Hour)):
+		case cfg.SeedWhileInLibrary && r.inLibrary(a):
+		case cfg.SeedRatio > 0 && ratio >= cfg.SeedRatio:
+			reason = fmt.Sprintf("reached seed ratio %.2f", ratio)
+		case cfg.SeedDays > 0 && seeded >= time.Duration(cfg.SeedDays*24*float64(time.Hour)):
+			reason = fmt.Sprintf("seeded for %.1f days", seeded.Hours()/24)
+		}
+		if reason != "" {
+			r.logf("[%d] %s, stopped seeding", id, reason)
 			_, up := a.transferred()
 			r.record(store.EventSeeded, a.mediaID, r.mediaTitle(a.mediaID, a.dl.Name),
-				fmt.Sprintf("%s: uploaded %s, ratio %.2f", a.dl.Name, engine.Size(up), ratio))
+				fmt.Sprintf("%s: uploaded %s, ratio %.2f (%s)", a.dl.Name, engine.Size(up), ratio, reason))
 			files := r.torrentFiles(a)
 			r.stopSeed(a)
 			r.dropCopy(a.dl, files)
 		}
 	}
+}
+
+// inLibrary tells whether any file the seed serves is the same file as a
+// library file the download brought, a hardlink that costs no extra space.
+// Seeds are checked every few seconds, so the answer is kept for a minute.
+func (r *runner) inLibrary(a *activeDownload) bool {
+	if !a.inLibraryChecked.IsZero() && time.Since(a.inLibraryChecked) < time.Minute {
+		return a.inLibrary
+	}
+	a.inLibraryChecked = time.Now()
+	a.inLibrary = false
+	items, err := r.st.ItemsOfDownload(a.dl.ID)
+	if err != nil {
+		r.logf("[%d] %v", a.dl.ID, err)
+		return false
+	}
+	files := r.torrentFiles(a)
+	for _, it := range items {
+		lib, err := os.Stat(it.Path)
+		if it.Path == "" || err != nil {
+			continue
+		}
+		for _, f := range files {
+			if fi, err := os.Stat(f); err == nil && os.SameFile(fi, lib) {
+				a.inLibrary = true
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // stopSeed removes a seed from the client for good: it is not seeded again
