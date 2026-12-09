@@ -14,6 +14,7 @@ import SettingsPage from './pages/Settings'
 import HistoryPage from './pages/History'
 import ScanPage from './pages/Scan'
 import DiscoverPage from './pages/Discover'
+import SubtitlesPage from './pages/Subtitles'
 import { rate } from './format'
 
 export default function App() {
@@ -56,6 +57,9 @@ export default function App() {
     case 'scan':
       page = <ScanPage />
       break
+    case 'subtitles':
+      page = <SubtitlesPage id={Number(route.parts[1])} />
+      break
     case 'discover':
       page = <DiscoverPage view={route.parts[1] === 'lists' ? 'lists' : 'browse'} params={route.params} />
       break
@@ -76,7 +80,7 @@ export default function App() {
           <SearchBox key={route.params.get('q') ?? ''} query={section === 'add' ? (route.params.get('q') ?? '') : ''} />
         </div>
         <nav className="tabs">
-          <a className={section === undefined || section === 'media' || section === 'scan' ? 'current' : ''} href={href('/')}>
+          <a className={section === undefined || section === 'media' || section === 'scan' || section === 'subtitles' ? 'current' : ''} href={href('/')}>
             Library
           </a>
           <a className={section === 'discover' ? 'current' : ''} href={href('/discover')}>

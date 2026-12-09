@@ -32,6 +32,28 @@ The Downloads page shows how much has been downloaded and uploaded in all,
 and since unified started, and what is moving right now; while anything
 downloads or uploads, its speed is also shown next to the tabs.
 
+### Subtitles
+
+Like Bazarr, unified finds subtitles for what is in the library. Under
+Settings → Subtitles, choose the languages (`sv, en`) and set up the sites:
+OpenSubtitles.com, which is tried first, needs an API key (a free "consumer"
+at opensubtitles.com) and an account to download, about 20 a day for free;
+Subdl, a free API key from subdl.com, is used when OpenSubtitles has nothing
+or no downloads left.
+
+Subtitles are looked for right after something is imported, and again once a
+day while a language is missing (up to 60 movies and episodes every six
+hours). The best match is saved next to the video as `Movie (2020).sv.srt`:
+one made for the very same file (by its OpenSubtitles hash) first, then one
+for the same release group and source, and plain over SDH. Subtitles in other
+encodings are saved as UTF-8. Languages a video already has count, in a file
+next to it or as a track inside an MKV; forced subtitles, which only cover
+lines in another language, don't.
+
+Each movie and episode shows its languages; under Subtitles you can search
+and pick one yourself, delete one, or find the missing ones now, and a show's
+page finds them for every episode at once.
+
 ### Signing in with OIDC
 
 Instead of the password, the web UI can sign in through an OpenID Connect
@@ -198,6 +220,7 @@ The image builds for amd64 and arm64:
     api.go, api_library.go JSON API for the web UI, and serving the built app
     seerr.go               Seerr-compatible API for requests from apps
     oidc.go                signing in to the web UI with OpenID Connect
+    subs.go                finding subtitles for the library
     ui/                    the web UI (React, TypeScript, Vite)
     Dockerfile, docker/    container image and its startup script
     internal/config        TOML config
@@ -205,6 +228,7 @@ The image builds for amd64 and arm64:
     internal/tmdb          metadata lookups, browsing and lists
     internal/trakt         Trakt watchlists and lists
     internal/jellyfin      signing in with a Jellyfin account
+    internal/subtitles     OpenSubtitles.com and Subdl, MKV subtitle tracks
     internal/xem           scene numbering and names from TheXEM
     internal/torznab       indexer search
     internal/release       release name parsing and ranking

@@ -16,6 +16,7 @@ const (
 	EventDeleted   = "deleted"   // files were deleted
 	EventRemoved   = "removed"   // removed from the library
 	EventSeeded    = "seeded"    // stopped seeding at the seed ratio
+	EventSubtitle  = "subtitle"  // a subtitle was downloaded
 )
 
 // Event is one entry of the history.

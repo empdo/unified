@@ -5,6 +5,7 @@ import { airDate, episodeCode, plural } from './format'
 import { ItemStatus } from './itemstate'
 import { useAction } from './hooks'
 import { href } from './router'
+import { SubtitleChips } from './subtitles'
 
 type Season = MediaDetail['seasons'][number]
 
@@ -146,6 +147,7 @@ function SeasonPanel(props: { media: MediaDetail; season: Season; downloads: Pro
             <span className="ep-date">{airDate(e.airDate) || 'Date TBA'}</span>
             <span className="ep-state">
               <ItemStatus item={e} download={downloads.find((p) => p.id === e.downloadId)} />
+              <SubtitleChips subtitles={e.subtitles} />
             </span>
             <span className="ep-actions">
               {e.state === 'ignored' && (
@@ -164,6 +166,11 @@ function SeasonPanel(props: { media: MediaDetail; season: Season; downloads: Pro
                     {e.state === 'downloading' ? 'Cancel' : 'Delete'}
                   </Busy>
                 </button>
+              )}
+              {e.subtitles && (
+                <a className="link" href={href(`/subtitles/${e.id}`)}>
+                  Subtitles
+                </a>
               )}
               <a className="link" href={href(`/releases?media=${media.id}&season=${e.season}&episode=${e.episode}`)}>
                 Releases

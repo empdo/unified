@@ -158,6 +158,9 @@ type runner struct {
 	printProgress bool
 	// Indexers that failed recently are skipped for a while.
 	indexers indexerHealth
+	// Told the movies and episodes just imported, for their subtitles; it
+	// must not block.
+	imported func(items []int64)
 
 	wake    chan struct{}
 	fails   chan int64
@@ -1418,6 +1421,13 @@ func (r *runner) finish(a *activeDownload) error {
 	}
 	if len(imported) > 0 {
 		r.notify("Imported", describe(m, imported)+" is in your library.")
+		if r.imported != nil {
+			var ids []int64
+			for _, it := range imported {
+				ids = append(ids, it.ID)
+			}
+			r.imported(ids)
+		}
 	}
 	if err != nil {
 		return err

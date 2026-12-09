@@ -221,6 +221,13 @@ var languages = func() map[string]string {
 	return m
 }()
 
+// LanguageCode is the ISO 639-1 code for a language name or code, such as
+// "Swedish", "swe" or "sv", or "" when it is not one.
+func LanguageCode(word string) string { return languages[strings.ToLower(word)] }
+
+// IsSubtitle reports whether a file name is a subtitle file.
+func IsSubtitle(name string) bool { return subtitleExts[strings.ToLower(filepath.Ext(name))] }
+
 // sidecars lists the subtitle files named after a library video.
 func sidecars(video string) []string {
 	stem := strings.TrimSuffix(filepath.Base(video), filepath.Ext(video)) + "."

@@ -238,6 +238,58 @@ export interface Item {
   downloadId?: number
   /** Where the search for it stands, while it is wanted. */
   search?: { state: 'queued' | 'searching' | 'notFound'; at: string; note?: string }
+  /** Its subtitles, once in the library. */
+  subtitles?: Subtitles
+}
+
+/** A subtitle a video has: a file next to it, or a track inside it (no file). */
+export interface SubtitleTrack {
+  /** ISO 639-1, e.g. "sv"; empty when unknown. */
+  language: string
+  hearingImpaired: boolean
+  forced: boolean
+  file?: string
+}
+
+export interface Subtitles {
+  tracks: SubtitleTrack[]
+  /** Wanted languages it has no subtitle in. */
+  missing: string[]
+}
+
+export interface ItemSubtitles extends Subtitles {
+  title: string
+  mediaId: number
+  file: string
+  /** The wanted languages. */
+  languages: string[]
+  /** The subtitle sites set up, in the order they are tried. */
+  providers: string[]
+}
+
+/** A subtitle a site has. */
+export interface SubtitleResult {
+  provider: string
+  id: string
+  language: string
+  release: string
+  hearingImpaired: boolean
+  forced: boolean
+  /** Made for a file identical to this one, so in sync with it. */
+  hashMatch: boolean
+  downloads: number
+  season?: number
+  episode?: number
+  /** Below zero: for another episode, or forced. */
+  score: number
+}
+
+export interface SubtitleSettings {
+  languages: string[]
+  openSubtitlesKey: string
+  openSubtitlesUser: string
+  openSubtitlesPassword: string
+  subdlKey: string
 }
 
 export interface MediaDetail extends MediaSummary {
@@ -312,6 +364,7 @@ export interface Settings {
   notifyURL: string
   /** Jellyfin server whose users may request through the Seerr API; empty: off. */
   jellyfinUrl: string
+  subtitles: SubtitleSettings
   transfer: Transfer
   passwordSet: boolean
   passwordFromEnv: boolean
@@ -338,6 +391,7 @@ export interface SettingsUpdate {
   minFreeGB: number
   notifyURL: string
   jellyfinUrl: string
+  subtitles: SubtitleSettings
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */
   password?: string
@@ -378,6 +432,16 @@ const q = (params: Record<string, string | number | undefined>) => {
 export const api = {
   status: () => request<StatusResponse>('GET', 'api/status'),
   signOut: () => request<void>('POST', 'auth/logout'),
+  itemSubtitles: (id: number) => request<ItemSubtitles>('GET', `api/items/${id}/subtitles`),
+  searchSubtitles: (id: number, lang: string) =>
+    request<{ results: SubtitleResult[]; errors: string[] }>('GET', `api/items/${id}/subtitles/search?${q({ lang })}`),
+  downloadSubtitle: (id: number, result: SubtitleResult) =>
+    request<{ file: string }>('POST', `api/items/${id}/subtitles`, result),
+  deleteSubtitle: (id: number, file: string) =>
+    request<void>('DELETE', `api/items/${id}/subtitles/${encodeURIComponent(file)}`),
+  findSubtitles: (id: number) =>
+    request<{ found: string[]; missing: string[] }>('POST', `api/items/${id}/subtitles/find`),
+  findMediaSubtitles: (mediaId: number) => request<{ items: number }>('POST', `api/media/${mediaId}/subtitles/find`),
   library: () => request<MediaSummary[]>('GET', 'api/library'),
   media: (id: number) => request<MediaDetail>('GET', `api/media/${id}`),
   addMedia: (kind: Kind, tmdbId: number, wantAll: boolean) =>

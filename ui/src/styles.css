@@ -159,7 +159,7 @@ code { font-size: 12.5px; overflow-wrap: anywhere; }
   align-items: center;
   gap: 4px 28px;
   margin-top: 12px;
-  border-bottom: 3px double var(--ink);
+  border-bottom: 1px solid var(--line-strong);
 }
 .tabs > a:not(.vpn):not(.rates) {
   font: 700 semi-condensed 16px var(--narrow);
@@ -168,10 +168,10 @@ code { font-size: 12.5px; overflow-wrap: anywhere; }
   color: var(--muted);
   padding: 10px 0 7px;
   border-bottom: 4px solid transparent;
-  margin-bottom: -3px;
+  margin-bottom: -1px;
 }
 .tabs > a:not(.vpn):not(.rates):hover { color: var(--text); text-decoration: none; }
-.tabs > a.current { color: var(--text); border-bottom-color: var(--accent); }
+.tabs > a.current:not(.vpn):not(.rates) { color: var(--text); border-bottom-color: var(--accent); }
 
 .vpn {
   margin-left: auto;
@@ -974,3 +974,30 @@ table { width: 100%; border-collapse: collapse; }
   .lead-overview { -webkit-line-clamp: 4; }
   .total-value { font-size: 22px; }
 }
+
+/* Subtitles */
+.sub-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.sub-chip {
+  font: 700 semi-condensed 11px/1 var(--narrow); letter-spacing: 0.04em;
+  padding: 3px 5px; border-radius: 4px;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong);
+}
+.sub-chip.inside { background: transparent; border-style: dashed; }
+.sub-chip.missing { background: transparent; color: var(--muted); border-color: var(--line); text-decoration: line-through; }
+.chip-good { background: color-mix(in srgb, var(--imported) 18%, transparent); color: var(--imported); }
+.subs-section { margin: 24px 0; }
+.subs-section h2 { margin-bottom: 10px; }
+.subs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.subs-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--radius);
+}
+.subs-what { flex: 1; min-width: 0; }
+.subs-file { overflow-wrap: anywhere; }
+.subs-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.subs-missing p { margin: 0; }
+.subs-langs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.subs-other { display: flex; gap: 6px; align-items: center; }
+.subs-other input { width: 7.5em; }
+.subs-started { flex-basis: 100%; margin: 0; }
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 16px; }

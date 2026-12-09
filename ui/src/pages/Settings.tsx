@@ -15,6 +15,7 @@ interface Form {
   minFreeGB: number
   notifyURL: string
   jellyfinUrl: string
+  subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
   transfer: Transfer
   newPassword: string
   removePassword: boolean
@@ -29,6 +30,7 @@ const toForm = (s: Settings): Form => ({
   minFreeGB: s.minFreeGB,
   notifyURL: s.notifyURL,
   jellyfinUrl: s.jellyfinUrl,
+  subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
   transfer: s.transfer,
   newPassword: '',
   removePassword: false,
@@ -56,6 +58,7 @@ export default function SettingsPage() {
   }
   const updateQuality = (change: Partial<Quality>) => update({ quality: { ...form.quality, ...change } })
   const updateTransfer = (change: Partial<Transfer>) => update({ transfer: { ...form.transfer, ...change } })
+  const updateSubs = (change: Partial<Form['subtitles']>) => update({ subtitles: { ...form.subtitles, ...change } })
   const whole = (v: number) => Math.max(0, Math.round(v))
 
   const submit = async () => {
@@ -69,6 +72,13 @@ export default function SettingsPage() {
         minFreeGB: form.minFreeGB,
         notifyURL: form.notifyURL.trim(),
         jellyfinUrl: form.jellyfinUrl.trim(),
+        subtitles: {
+          ...form.subtitles,
+          languages: form.subtitles.languages.split(/[\s,]+/).filter(Boolean),
+          openSubtitlesKey: form.subtitles.openSubtitlesKey.trim(),
+          openSubtitlesUser: form.subtitles.openSubtitlesUser.trim(),
+          subdlKey: form.subtitles.subdlKey.trim(),
+        },
         transfer: { ...form.transfer, altSchedule: form.transfer.altSchedule.trim() },
         password: form.removePassword ? '' : form.newPassword || undefined,
       }),
@@ -262,6 +272,65 @@ export default function SettingsPage() {
           group
         >
           <NotifyInput value={form.notifyURL} onChange={(notifyURL) => update({ notifyURL })} />
+        </Field>
+      </Section>
+
+      <Section
+        title="Subtitles"
+        hint="Subtitles for what is in your library: looked for right after each import, and again every day while missing. Subtitles inside a video file count."
+      >
+        <Field label="Languages" help="Two-letter codes, most wanted first: sv, en. Empty looks for none.">
+          <input value={form.subtitles.languages} placeholder="sv, en" onChange={(e) => updateSubs({ languages: e.target.value })} />
+        </Field>
+        <Field
+          label="OpenSubtitles.com API key"
+          help={
+            <>
+              Tried first. Make a free API consumer at{' '}
+              <a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noreferrer">
+                opensubtitles.com/consumers
+              </a>
+              . Downloads also need an account there: about 20 a day for free.
+            </>
+          }
+          group
+        >
+          <SecretInput
+            label="OpenSubtitles.com API key"
+            value={form.subtitles.openSubtitlesKey}
+            onChange={(v) => updateSubs({ openSubtitlesKey: v })}
+          />
+        </Field>
+        <div className="field-row">
+          <Field label="OpenSubtitles.com user name">
+            <input
+              autoComplete="off"
+              value={form.subtitles.openSubtitlesUser}
+              onChange={(e) => updateSubs({ openSubtitlesUser: e.target.value })}
+            />
+          </Field>
+          <Field label="Password" group>
+            <SecretInput
+              label="OpenSubtitles.com password"
+              value={form.subtitles.openSubtitlesPassword}
+              onChange={(v) => updateSubs({ openSubtitlesPassword: v })}
+            />
+          </Field>
+        </div>
+        <Field
+          label="Subdl API key"
+          help={
+            <>
+              Used when OpenSubtitles has nothing or no downloads left. Free at{' '}
+              <a href="https://subdl.com" target="_blank" rel="noreferrer">
+                subdl.com
+              </a>
+              .
+            </>
+          }
+          group
+        >
+          <SecretInput label="Subdl API key" value={form.subtitles.subdlKey} onChange={(v) => updateSubs({ subdlKey: v })} />
         </Field>
       </Section>
 

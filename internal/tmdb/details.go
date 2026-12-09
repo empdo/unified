@@ -102,3 +102,17 @@ func (c *Client) Season(showID, season int) (SeasonDetails, error) {
 	err := c.get(fmt.Sprintf("/tv/%d/season/%d", showID, season), nil, &s)
 	return s, err
 }
+
+// IMDBID returns the IMDb id ("tt0133093") of a movie (kind "movie") or
+// show (kind "show"), or "" when TMDB does not know it.
+func (c *Client) IMDBID(kind string, id int) (string, error) {
+	path := "/movie/"
+	if kind == "show" {
+		path = "/tv/"
+	}
+	var ids struct {
+		IMDB string `json:"imdb_id"`
+	}
+	err := c.get(path+strconv.Itoa(id)+"/external_ids", nil, &ids)
+	return ids.IMDB, err
+}

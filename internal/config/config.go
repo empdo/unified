@@ -57,9 +57,10 @@ type Config struct {
 	JellyfinURL string `toml:"jellyfin_url"`
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
 	// it replaces the password.
-	OIDC     OIDC      `toml:"oidc"`
-	Quality  Quality   `toml:"quality"`
-	Indexers []Indexer `toml:"indexer"`
+	OIDC      OIDC      `toml:"oidc"`
+	Subtitles Subtitles `toml:"subtitles"`
+	Quality   Quality   `toml:"quality"`
+	Indexers  []Indexer `toml:"indexer"`
 }
 
 // Defaults for settings a config file leaves out, as files written before
@@ -86,6 +87,20 @@ type OIDC struct {
 	// Who may sign in, by email or user name. Empty: anyone the provider
 	// signs in for this client.
 	Users []string `toml:"users"`
+}
+
+// Subtitles is which subtitles to find for what is in the library, and the
+// sites to find them on: OpenSubtitles.com, then Subdl when it has none.
+type Subtitles struct {
+	// ISO 639-1 codes, such as ["sv", "en"]. Empty finds none.
+	Languages []string `toml:"languages"`
+	// An API key from opensubtitles.com (a "consumer"), and an account
+	// there, which downloads need.
+	OpenSubtitlesKey      string `toml:"opensubtitles_api_key"`
+	OpenSubtitlesUser     string `toml:"opensubtitles_username"`
+	OpenSubtitlesPassword string `toml:"opensubtitles_password"`
+	// A free API key from subdl.com.
+	SubdlKey string `toml:"subdl_api_key"`
 }
 
 // Enabled reports whether the web UI signs in with OIDC.
@@ -189,6 +204,17 @@ client_secret = ""
 users         = []
 # Only needed if unified can't tell its own address, e.g. behind some proxies.
 # redirect_url = "https://unified.example.com/auth/callback"
+
+# Subtitles for what is in the library, in these languages (ISO 639-1 codes,
+# e.g. ["sv", "en"]). Found on OpenSubtitles.com, which needs an API key (a
+# "consumer" at opensubtitles.com) and an account to download, and on Subdl
+# (a free API key from subdl.com) when OpenSubtitles has none.
+[subtitles]
+languages              = []
+opensubtitles_api_key  = ""
+opensubtitles_username = ""
+opensubtitles_password = ""
+subdl_api_key          = ""
 
 [quality]
 resolutions    = ["1080p", "720p"]   # most preferred first
@@ -333,6 +359,7 @@ func (c *Config) clone() *Config {
 	n := *c
 	n.Indexers = slices.Clone(c.Indexers)
 	n.OIDC.Users = slices.Clone(c.OIDC.Users)
+	n.Subtitles.Languages = slices.Clone(c.Subtitles.Languages)
 	n.Quality.Resolutions = slices.Clone(c.Quality.Resolutions)
 	n.Quality.PreferCodecs = slices.Clone(c.Quality.PreferCodecs)
 	return &n

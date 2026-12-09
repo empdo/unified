@@ -8,6 +8,7 @@ import { ItemStatus } from '../itemstate'
 import { ShowSeasons } from '../seasons'
 import { useActiveByMedia } from '../status'
 import { MediaHistory } from './History'
+import { SubtitleChips } from '../subtitles'
 
 export default function MediaPage({ id }: { id: number }) {
   const media = useData(() => api.media(id), [id], 5000)
@@ -48,6 +49,12 @@ export default function MediaPage({ id }: { id: number }) {
                 Browse releases
               </a>
             )}
+            {m.movie?.subtitles && (
+              <a className="button" href={href(`/subtitles/${m.movie.id}`)}>
+                Subtitles
+              </a>
+            )}
+            <FindSubtitlesButton media={m} />
             <button className="button danger" onClick={() => setRemoving(!removing)} aria-expanded={removing}>
               Remove…
             </button>
@@ -133,10 +140,39 @@ function RemovePanel(props: { media: MediaDetail; downloading: number; close: ()
   )
 }
 
+/** Looks for the missing subtitles of the movie or every episode, in the background. */
+function FindSubtitlesButton({ media: m }: { media: MediaDetail }) {
+  const action = useAction()
+  const [started, setStarted] = useState<number>()
+  const items = m.movie ? [m.movie] : m.seasons.flatMap((s) => s.episodes)
+  const lacking = items.filter((it) => (it.subtitles?.missing.length ?? 0) > 0).length
+  if (lacking === 0 && started === undefined) return null
+  const find = async () => {
+    const out: { n?: number } = {}
+    if (await action.run(async () => (out.n = (await api.findMediaSubtitles(m.id)).items))) setStarted(out.n)
+  }
+  return (
+    <>
+      <button className="button" disabled={action.busy || started !== undefined} onClick={find}>
+        <Busy on={action.busy} label="Starting…">
+          {m.movie ? 'Find missing subtitles' : `Find missing subtitles (${plural(lacking, 'episode')})`}
+        </Busy>
+      </button>
+      {started !== undefined && (
+        <p className="small muted subs-started">
+          Looking for subtitles for {m.movie ? 'the movie' : plural(started, 'episode')}; they show up here as they are found.
+        </p>
+      )}
+      {action.error && <Notice kind="error">{action.error}</Notice>}
+    </>
+  )
+}
+
 function MovieStatus({ item }: { item: Item }) {
   return (
     <div className="movie-status">
       <ItemStatus item={item} />
+      <SubtitleChips subtitles={item.subtitles} />
       {item.path && <code className="path">{item.path}</code>}
     </div>
   )

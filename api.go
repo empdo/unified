@@ -19,6 +19,7 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/disk"
+	"unified/internal/importer"
 	"unified/internal/notify"
 	"unified/internal/release"
 	"unified/internal/store"
@@ -45,6 +46,7 @@ type server struct {
 	// The last storage report; walking the library takes a moment.
 	// Sign-ins to the web UI with OIDC.
 	oidc oidcAuth
+	subs *subtitler
 
 	storageMu   sync.Mutex
 	storageAt   time.Time
@@ -73,11 +75,13 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 		return err
 	}
 	defer r.Close()
-	s := &server{conf: conf, st: st, run: r}
+	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.logf)}
+	r.imported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
 	srv := &http.Server{Handler: s.routes()}
 	go srv.Serve(ln)
 	go s.fillArt(ctx)
 	go s.syncListsEvery(ctx, listInterval)
+	go s.subs.sweepEvery(ctx, subtitleSweep)
 	fmt.Printf("web UI at http://%s\n", ln.Addr())
 
 	err = r.loop(true)
@@ -100,6 +104,12 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/media/{id}/seasons/{season}/cancel", s.cancelSeason)
 	api.HandleFunc("POST /api/items/{id}", s.wantItem)
 	api.HandleFunc("DELETE /api/items/{id}/files", s.deleteItemFiles)
+	api.HandleFunc("GET /api/items/{id}/subtitles", s.itemSubtitles)
+	api.HandleFunc("GET /api/items/{id}/subtitles/search", s.searchSubtitles)
+	api.HandleFunc("POST /api/items/{id}/subtitles", s.downloadSubtitle)
+	api.HandleFunc("POST /api/items/{id}/subtitles/find", s.findSubtitles)
+	api.HandleFunc("DELETE /api/items/{id}/subtitles/{file}", s.deleteSubtitle)
+	api.HandleFunc("POST /api/media/{id}/subtitles/find", s.findMediaSubtitles)
 	api.HandleFunc("GET /api/find", s.find)
 	api.HandleFunc("GET /api/releases", s.releases)
 	api.HandleFunc("POST /api/releases/grab", s.grabRelease)
@@ -342,6 +352,8 @@ type itemView struct {
 	DownloadID int64 `json:"downloadId,omitempty"`
 	// Where the search for it stands, while it is wanted.
 	Search *ItemSearch `json:"search,omitempty"`
+	// Its subtitles, once in the library.
+	Subtitles *subtitleView `json:"subtitles,omitempty"`
 }
 
 type seasonView struct {
@@ -380,6 +392,7 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		if search, ok := searches[it.ID]; ok && it.State == store.Wanted {
 			iv.Search = &search
 		}
+		iv.Subtitles = s.subtitleView(it)
 		if !m.IsShow() {
 			out.Movie = &iv
 			break
@@ -790,10 +803,15 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			c.MaxDownloadKBps, c.MaxUploadKBps, c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule,
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
 		},
-		"notifyURL":       c.NotifyURL,
-		"jellyfinUrl":     c.JellyfinURL,
-		"passwordSet":     live.Password != "",
-		"oidcIssuer":      oidcIssuer(live),
+		"notifyURL":   c.NotifyURL,
+		"jellyfinUrl": c.JellyfinURL,
+		"passwordSet": live.Password != "",
+		"oidcIssuer":  oidcIssuer(live),
+		"subtitles": subtitleSettings{
+			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
+			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
+			SubdlKey: c.Subtitles.SubdlKey,
+		},
 		"passwordFromEnv": config.FromEnv("password"),
 		// Shown for reference; these change in the config file and need a restart.
 		"fixed": map[string]any{
@@ -823,12 +841,13 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		Indexers []indexerView `json:"indexers"`
 		Quality  qualityView   `json:"quality"`
 		// nil leaves these as they are.
-		TraktClientID *string       `json:"traktClientId"`
-		SeedRatio     *float64      `json:"seedRatio"`
-		MinFreeGB     *float64      `json:"minFreeGB"`
-		NotifyURL     *string       `json:"notifyURL"`
-		JellyfinURL   *string       `json:"jellyfinUrl"`
-		Transfer      *transferView `json:"transfer"`
+		TraktClientID *string           `json:"traktClientId"`
+		SeedRatio     *float64          `json:"seedRatio"`
+		MinFreeGB     *float64          `json:"minFreeGB"`
+		NotifyURL     *string           `json:"notifyURL"`
+		JellyfinURL   *string           `json:"jellyfinUrl"`
+		Subtitles     *subtitleSettings `json:"subtitles"`
+		Transfer      *transferView     `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
 	}
@@ -860,6 +879,24 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.NotifyURL != nil {
 			c.NotifyURL = *req.NotifyURL
+		}
+		if sub := req.Subtitles; sub != nil {
+			var langs []string
+			for _, l := range sub.Languages {
+				l = strings.ToLower(strings.TrimSpace(l))
+				if l == "" || slices.Contains(langs, l) {
+					continue
+				}
+				if importer.LanguageCode(l) != l {
+					return fmt.Errorf("%q is not a two-letter language code, such as sv or en", l)
+				}
+				langs = append(langs, l)
+			}
+			c.Subtitles = config.Subtitles{
+				Languages: langs, OpenSubtitlesKey: strings.TrimSpace(sub.OpenSubtitlesKey),
+				OpenSubtitlesUser: strings.TrimSpace(sub.OpenSubtitlesUser), OpenSubtitlesPassword: sub.OpenSubtitlesPassword,
+				SubdlKey: strings.TrimSpace(sub.SubdlKey),
+			}
 		}
 		if req.JellyfinURL != nil {
 			u := strings.TrimRight(strings.TrimSpace(*req.JellyfinURL), "/")
@@ -1008,4 +1045,12 @@ func oidcIssuer(c *config.Config) string {
 		return c.OIDC.Issuer
 	}
 	return ""
+}
+
+type subtitleSettings struct {
+	Languages             []string `json:"languages"`
+	OpenSubtitlesKey      string   `json:"openSubtitlesKey"`
+	OpenSubtitlesUser     string   `json:"openSubtitlesUser"`
+	OpenSubtitlesPassword string   `json:"openSubtitlesPassword"`
+	SubdlKey              string   `json:"subdlKey"`
 }

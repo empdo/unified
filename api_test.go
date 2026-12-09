@@ -40,6 +40,7 @@ password = "` + password + `"
 	}
 	t.Cleanup(func() { st.Close() })
 	s := &server{conf: conf, st: st, run: &runner{wake: make(chan struct{}, 1)}}
+	s.subs = newSubtitler(conf.Get, st, s.run.logf)
 	return s, s.routes()
 }
 

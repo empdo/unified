@@ -1,0 +1,184 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"unified/internal/store"
+	"unified/internal/subtitles"
+)
+
+// subtitleView is where a movie's or episode's subtitles stand.
+type subtitleView struct {
+	Tracks  []subtitles.Track `json:"tracks"`
+	Missing []string          `json:"missing"`
+}
+
+func (s *server) subtitleView(it store.Item) *subtitleView {
+	if it.State != store.Imported || it.Path == "" {
+		return nil
+	}
+	v := &subtitleView{Tracks: s.subs.Have(it), Missing: s.subs.Missing(it)}
+	if v.Tracks == nil {
+		v.Tracks = []subtitles.Track{}
+	}
+	if v.Missing == nil {
+		v.Missing = []string{}
+	}
+	return v
+}
+
+// subtitleItem is the movie or episode a request is about, in the library.
+func (s *server) subtitleItem(w http.ResponseWriter, r *http.Request) (store.Media, store.Item, bool) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return store.Media{}, store.Item{}, false
+	}
+	it, err := s.st.Item(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, errors.New("no such movie or episode"))
+		return store.Media{}, store.Item{}, false
+	}
+	if it.State != store.Imported || it.Path == "" {
+		writeError(w, http.StatusConflict, errors.New("it is not in the library yet"))
+		return store.Media{}, store.Item{}, false
+	}
+	m, err := s.st.Media(it.MediaID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, errors.New("no such movie or show"))
+		return store.Media{}, store.Item{}, false
+	}
+	return m, it, true
+}
+
+func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
+	m, it, ok := s.subtitleItem(w, r)
+	if !ok {
+		return
+	}
+	providers := []string{}
+	for _, p := range s.subs.providers() {
+		providers = append(providers, p.Name())
+	}
+	v := s.subtitleView(it)
+	writeJSON(w, map[string]any{
+		"title": describe(m, []store.Item{it}), "mediaId": m.ID, "file": filepath.Base(it.Path),
+		"tracks": v.Tracks, "missing": v.Missing,
+		"languages": nonNil(s.subs.languages()), "providers": providers,
+	})
+}
+
+func (s *server) searchSubtitles(w http.ResponseWriter, r *http.Request) {
+	m, it, ok := s.subtitleItem(w, r)
+	if !ok {
+		return
+	}
+	lang := strings.ToLower(r.FormValue("lang"))
+	if lang == "" {
+		writeError(w, http.StatusBadRequest, errors.New("which language?"))
+		return
+	}
+	if len(s.subs.providers()) == 0 {
+		writeError(w, http.StatusBadRequest, errors.New("set up a subtitle site in Settings first"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	results, errs := s.subs.Search(ctx, m, it, lang)
+	if results == nil {
+		results = []subtitles.Result{}
+	}
+	writeJSON(w, map[string]any{"results": results, "errors": nonNil(errs)})
+}
+
+// downloadSubtitle saves a subtitle picked from a search, replacing one of
+// the same language and kind.
+func (s *server) downloadSubtitle(w http.ResponseWriter, r *http.Request) {
+	m, it, ok := s.subtitleItem(w, r)
+	if !ok {
+		return
+	}
+	var res subtitles.Result
+	if !readJSON(w, r, &res) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	file, err := s.subs.Fetch(ctx, m, it, res)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, map[string]string{"file": file})
+}
+
+func (s *server) deleteSubtitle(w http.ResponseWriter, r *http.Request) {
+	m, it, ok := s.subtitleItem(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("file")
+	// Only a subtitle file next to this video, by its exact name.
+	var found bool
+	for _, t := range subtitles.Sidecars(it.Path) {
+		found = found || t.File == name
+	}
+	if !found || name != filepath.Base(name) {
+		writeError(w, http.StatusNotFound, errors.New("no such subtitle file"))
+		return
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(it.Path), name)); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.run.logf("subtitles: deleted %s", name)
+	s.st.AddEvent(store.EventDeleted, m.ID, describe(m, []store.Item{it}), name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// findSubtitles looks for the missing subtitles of one movie or episode now.
+func (s *server) findSubtitles(w http.ResponseWriter, r *http.Request) {
+	m, it, ok := s.subtitleItem(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	found, err := s.subs.FindMissing(ctx, m, it)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, map[string]any{"found": nonNil(found), "missing": nonNil(s.subs.Missing(it))})
+}
+
+// findMediaSubtitles looks for the missing subtitles of a movie or every
+// episode of a show in the library, in the background.
+func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	items, err := s.st.Items(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(s.subs.languages()) == 0 || len(s.subs.providers()) == 0 {
+		writeError(w, http.StatusBadRequest, errors.New("set up subtitle languages and a subtitle site in Settings first"))
+		return
+	}
+	var ids []int64
+	for _, it := range items {
+		if len(s.subs.Missing(it)) > 0 {
+			ids = append(ids, it.ID)
+		}
+	}
+	go s.subs.findForItems(context.Background(), ids)
+	writeJSONStatus(w, http.StatusAccepted, map[string]int{"items": len(ids)})
+}
