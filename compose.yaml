@@ -2,6 +2,8 @@ services:
   unified:
     build: .
     image: unified:latest
+    # Or use the published image instead of building (remove `build` above):
+    # image: ghcr.io/<owner>/unified:latest
     container_name: unified
     restart: unless-stopped
     # Needed to create the WireGuard interface.

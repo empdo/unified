@@ -303,6 +303,27 @@ The image builds for amd64 and arm64:
 
     docker buildx build --platform linux/amd64,linux/arm64 -t unified .
 
+### Published image
+
+Every push to the default branch and every version tag publishes a
+multi-arch (amd64, arm64) image to `ghcr.io/<owner>/unified`. To use it
+instead of building from source, in `compose.yaml` remove `build: .` and set:
+
+    image: ghcr.io/<owner>/unified:latest
+
+Tags: `latest` is the newest release, `X.Y.Z` and `X.Y` follow release tags,
+`edge` is the newest commit on the default branch and `sha-<short>` is one
+specific commit. To be able to roll back, pin a version (for example
+`ghcr.io/<owner>/unified:1.4.2`) and change it back if an update misbehaves.
+
+Releases are made with:
+
+    git tag vX.Y.Z && git push --tags
+
+For automatic nightly updates, point any image updater (Watchtower, Diun,
+Renovate and the like) at the container; use `latest` or `edge` to follow
+along, or a pinned tag if you want to approve updates yourself.
+
 ## Layout
 
     main.go                CLI
