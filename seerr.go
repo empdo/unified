@@ -63,6 +63,7 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/jellyfin/quickconnect/authenticate", s.seerrQuickConnectDone)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.seerrSignOut)
 	mux.HandleFunc("GET /api/v1/auth/me", s.signedIn(s.seerrMe))
+	mux.HandleFunc("GET /api/v1/user/{id}/quota", s.signedIn(s.seerrQuota))
 	mux.HandleFunc("GET /api/v1/search", s.signedIn(s.seerrSearch))
 	mux.HandleFunc("GET /api/v1/movie/{id}", s.signedIn(s.seerrMovie))
 	mux.HandleFunc("GET /api/v1/tv/{id}", s.signedIn(s.seerrShow))
@@ -898,6 +899,15 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
 	}
+	if !u.Admin {
+		if msg, err := s.overQuota(u, kind, req.MediaID, all, seasons, before); err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		} else if msg != "" {
+			seerrError(w, http.StatusForbidden, msg)
+			return
+		}
+	}
 	id, _, _, err := addToLibrary(cfg, s.st, kind, pick, profile, want)
 	if err != nil {
 		seerrError(w, http.StatusInternalServerError, err.Error())
@@ -922,6 +932,17 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	if len(added) == 0 {
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
+	}
+	count := 1
+	if kind == "show" {
+		distinct := map[int]bool{}
+		for _, it := range added {
+			distinct[it.Season] = true
+		}
+		count = len(distinct)
+	}
+	if err := s.st.LogRequest(u.ID, id, kind, count, time.Now()); err != nil {
+		s.run.logf("could not log the request of %s: %v", describe(m, added), err)
 	}
 	s.st.AddEvent(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
 	s.run.logf("%s requested %s", u.Name, describe(m, added))
@@ -1061,6 +1082,9 @@ func (s *server) requestOf(m store.Media, items []store.Item) (seerrRequestOut, 
 	req, ok := request(m, items)
 	if ok {
 		req.ProfileID = seerrProfileID(s.conf.Get(), m.Profile)
+		if u, found, err := s.st.Requester(m.ID); err == nil && found {
+			req.RequestedBy = newSeerrUser(u)
+		}
 	}
 	return req, ok
 }

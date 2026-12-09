@@ -89,6 +89,15 @@ the web UI or from a list, with download progress. Jellyfin admins can
 withdraw a request, which stops its downloads and removes it from the library
 if nothing of it is there yet. Specials and 4K requests aren't supported.
 
+Request quotas work as in Seerr: `[requests]` in the config (Settings →
+Jellyfin) limits how many movies and how many seasons of shows each person may
+request within a number of days, for example `movie_limit = 5` with
+`movie_days = 7`; 0 is no limit. The same page gives a person limits of their
+own, and shows what each has used. A request over the limit is refused with
+"Movie Quota exceeded." or "Series Quota exceeded."; Jellyfin admins have no
+limits. A show counts the seasons the request adds. Apps read their quota from
+`/api/v1/user/{id}/quota`, and requests show who made them.
+
 This API does not use the web UI's password; without `jellyfin_url` it is off.
 
 ### Jellyfin library updates

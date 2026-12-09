@@ -182,7 +182,7 @@ func Open(dataDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + usersSchema + subtitlesSchema); err != nil {
+	if _, err := db.Exec(schema + usersSchema + subtitlesSchema + quotaSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -209,6 +209,11 @@ func migrate(db *sql.DB) error {
 		{"items", "upgrade", `INTEGER NOT NULL DEFAULT 0`},
 		{"items", "tvdb_season", `INTEGER NOT NULL DEFAULT 0`},
 		{"items", "tvdb_episode", `INTEGER NOT NULL DEFAULT 0`},
+		// A user's own request limits; NULL uses the default from the config.
+		{"users", "movie_limit", `INTEGER`},
+		{"users", "movie_days", `INTEGER`},
+		{"users", "season_limit", `INTEGER`},
+		{"users", "season_days", `INTEGER`},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.col).Scan(&n); err != nil {

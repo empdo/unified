@@ -74,6 +74,7 @@ type Config struct {
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
 	// it replaces the password.
 	OIDC      OIDC      `toml:"oidc"`
+	Requests  Requests  `toml:"requests"`
 	Subtitles Subtitles `toml:"subtitles"`
 	Quality   Quality   `toml:"quality"`
 	// Quality profiles a movie or show can have, the first the default.
@@ -93,6 +94,8 @@ var defaults = map[string]func(*Config){
 	"max_active_seeds":     func(c *Config) { c.MaxActiveSeeds = 3 },
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
 	"jellyfin_url":         func(c *Config) { c.JellyfinURL = DefaultJellyfinURL },
+	"requests.movie_days":  func(c *Config) { c.Requests.MovieDays = DefaultQuotaDays },
+	"requests.season_days": func(c *Config) { c.Requests.SeasonDays = DefaultQuotaDays },
 	"subtitles.languages":  func(c *Config) { c.Subtitles.Languages = []string{"sv", "en"} },
 	"quality.avoid_dubbed": func(c *Config) { c.Quality.AvoidDubbed = true },
 }
@@ -100,6 +103,22 @@ var defaults = map[string]func(*Config){
 // DefaultJellyfinURL is Jellyfin's address in a Docker network where it runs
 // as a container named jellyfin.
 const DefaultJellyfinURL = "http://jellyfin:8096"
+
+// DefaultQuotaDays is how many days back a request quota counts requests.
+const DefaultQuotaDays = 7
+
+// Requests is how much each person who requests through the Seerr API may
+// request, as Seerr's request limits. They apply to everyone without limits
+// of their own, but never to Jellyfin admins.
+type Requests struct {
+	// Movies a person may request within MovieDays days; 0 is no limit.
+	MovieLimit int `toml:"movie_limit"`
+	MovieDays  int `toml:"movie_days"`
+	// Seasons of shows a person may request within SeasonDays days; 0 is no
+	// limit.
+	SeasonLimit int `toml:"season_limit"`
+	SeasonDays  int `toml:"season_days"`
+}
 
 // OIDC is an OpenID Connect provider for signing in to the web UI, such as
 // Pocket ID, Authelia, Authentik or Keycloak.
@@ -319,6 +338,16 @@ users         = []
 # Only needed if unified can't tell its own address, e.g. behind some proxies.
 # redirect_url = "https://unified.example.com/auth/callback"
 
+# How much each person requesting through the Seerr API may request: at most
+# this many movies, and this many seasons of shows, within this many days. 0
+# is no limit. Jellyfin admins have none, and each person can be given limits
+# of their own in the settings.
+[requests]
+movie_limit  = 0
+movie_days   = 7
+season_limit = 0
+season_days  = 7
+
 # Subtitles for what is in the library, in these languages (ISO 639-1 codes,
 # e.g. ["sv", "en"]). Found on OpenSubtitles.com, which needs an API key (a
 # "consumer" at opensubtitles.com) and an account to download, and on Subdl
@@ -445,6 +474,21 @@ func (c *Config) normalize() error {
 	}
 	if c.MaxDownloadGB < 0 {
 		return fmt.Errorf("max_download_gb cannot be negative")
+	}
+	for name, v := range map[string]int{
+		"requests.movie_limit": c.Requests.MovieLimit, "requests.movie_days": c.Requests.MovieDays,
+		"requests.season_limit": c.Requests.SeasonLimit, "requests.season_days": c.Requests.SeasonDays,
+	} {
+		if v < 0 {
+			return fmt.Errorf("%s cannot be negative", name)
+		}
+	}
+	// A window of no days would count nothing.
+	if c.Requests.MovieDays == 0 {
+		c.Requests.MovieDays = DefaultQuotaDays
+	}
+	if c.Requests.SeasonDays == 0 {
+		c.Requests.SeasonDays = DefaultQuotaDays
 	}
 	switch c.EpisodeNumbering {
 	case "":
