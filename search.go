@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"unified/internal/engine"
+	"unified/internal/library"
 	"unified/internal/release"
 	"unified/internal/store"
 	"unified/internal/torznab"
@@ -65,7 +66,7 @@ func (r *runner) refreshScenes(ctx context.Context) {
 		if !m.IsShow() || ctx.Err() != nil {
 			continue
 		}
-		if err := refreshScene(r.cfg(), r.st, m); err != nil {
+		if err := library.RefreshScene(r.cfg(), r.st, m); err != nil {
 			r.warnf("could not look up scene numbering for %s: %v", m.Title, err)
 		}
 	}
@@ -219,7 +220,7 @@ func (r *runner) nextSearch() (*searchJob, error) {
 			continue
 		}
 		// With every indexer failing, the rest wait until one is back.
-		if until, down := r.indexers.allDown(names); down {
+		if until, down := r.indexers.AllDown(names); down {
 			rest := items
 			for _, t := range r.plan {
 				rest = append(rest, t.group.items...)
@@ -236,8 +237,8 @@ func (r *runner) nextSearch() (*searchJob, error) {
 		}
 		job := &searchJob{task: t, m: m, items: items}
 		if !m.IsShow() {
-			job.want = sceneWant(m, nil, 0, 0)
-			job.want.Have = haveOf(r.st, items)
+			job.want = library.SceneWant(m, nil, 0, 0)
+			job.want.Have = library.HaveOf(r.st, items)
 			return job, nil
 		}
 		all, err := r.st.Items(m.ID)
@@ -246,13 +247,13 @@ func (r *runner) nextSearch() (*searchJob, error) {
 		}
 		if t.single {
 			season, episode := items[0].Scene()
-			job.want = sceneWant(m, all, season, episode)
-			job.want.Have = haveOf(r.st, items)
+			job.want = library.SceneWant(m, all, season, episode)
+			job.want.Have = library.HaveOf(r.st, items)
 			return job, nil
 		}
-		pack := sceneWant(m, all, t.group.season, 0)
+		pack := library.SceneWant(m, all, t.group.season, 0)
 		if len(items) > 1 && len(items) == pack.Count {
-			pack.Have = haveOf(r.st, items)
+			pack.Have = library.HaveOf(r.st, items)
 			job.want, job.pack = pack, true
 			return job, nil
 		}
@@ -275,7 +276,7 @@ func (r *runner) searchEpisodes(media int64, items []store.Item) {
 func (r *runner) beginSearch(job *searchJob) {
 	r.setSearch(job.items, "searching", "")
 	r.mu.Lock()
-	r.searching = &SearchView{MediaID: job.m.ID, Label: describe(job.m, job.items)}
+	r.searching = &SearchView{MediaID: job.m.ID, Label: library.Describe(job.m, job.items)}
 	r.mu.Unlock()
 }
 
@@ -283,7 +284,7 @@ func (r *runner) beginSearch(job *searchJob) {
 // worker runs it.
 func (r *runner) runSearch(ctx context.Context, job searchJob) searchResult {
 	r.logf("searching: %s", job.want.Query())
-	rels, answered := searchAll(ctx, r.cfg(), job.want, r.warnf, &r.indexers)
+	rels, answered := library.Search(ctx, r.cfg(), job.want, r.warnf, &r.indexers)
 	// Go easy on the indexers.
 	select {
 	case <-time.After(searchPause):
@@ -443,7 +444,7 @@ func (r *runner) grabFrom(m store.Media, items []store.Item, w release.Want, rel
 			continue
 		}
 		r.logf("  grabbed [%d] %s (%s, %d seeders)", dl.ID, c.Title, engine.Size(c.Size), c.Seeders)
-		r.record(store.EventGrabbed, m.ID, describe(m, items),
+		r.record(store.EventGrabbed, m.ID, library.Describe(m, items),
 			fmt.Sprintf("%s (%s, %d seeders, from %s)", c.Title, engine.Size(c.Size), c.Seeders, c.Indexer))
 		return true, ""
 	}

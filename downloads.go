@@ -14,6 +14,7 @@ import (
 
 	"unified/internal/engine"
 	"unified/internal/importer"
+	"unified/internal/library"
 	"unified/internal/store"
 )
 
@@ -84,7 +85,7 @@ func (r *runner) start(ids []int64, title, link string, size int64) (store.Downl
 // step advances one download and reports whether it left the active set.
 func (r *runner) step(a *activeDownload) (finished bool, err error) {
 	if r.printProgress {
-		fmt.Printf("[%d] %-50s %s\n", a.dl.ID, clip(a.dl.Name, 50), engine.Status(a.t))
+		fmt.Printf("[%d] %-50s %s\n", a.dl.ID, library.Clip(a.dl.Name, 50), engine.Status(a.t))
 	}
 	if a.importing {
 		return false, nil
@@ -260,7 +261,7 @@ func (r *runner) finishImport(d importDone) error {
 		for _, it := range items {
 			if it.ID == res.ItemID {
 				imported = append(imported, it)
-				r.record(store.EventImported, m.ID, describe(m, []store.Item{it}), res.Dest)
+				r.record(store.EventImported, m.ID, library.Describe(m, []store.Item{it}), res.Dest)
 				now := it
 				now.Path, now.Download = res.Dest, sql.NullInt64{Int64: a.dl.ID, Valid: true}
 				r.autoUpgrade(m, now)
@@ -270,7 +271,7 @@ func (r *runner) finishImport(d importDone) error {
 	}
 	r.reportChanged(dests)
 	if len(imported) > 0 {
-		r.notify("Imported", describe(m, imported)+" is in your library.")
+		r.notify("Imported", library.Describe(m, imported)+" is in your library.")
 		if r.imported != nil {
 			var ids []int64
 			for _, it := range imported {

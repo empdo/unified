@@ -1,4 +1,4 @@
-package main
+package library
 
 import (
 	"cmp"
@@ -27,9 +27,9 @@ import (
 // the TV folder a show, named "Title (Year)" or anything the release parser
 // understands. Files stay where they are.
 
-// scanEntry is a movie or show found in the library folders, with the TMDB
+// ScanEntry is a movie or show found in the library folders, with the TMDB
 // matches proposed for it.
-type scanEntry struct {
+type ScanEntry struct {
 	Kind  string `json:"kind"`
 	Path  string `json:"path"`
 	Name  string `json:"name"`
@@ -44,11 +44,11 @@ type scanEntry struct {
 	// Video files the library has already.
 	Known int `json:"known"`
 	// From TMDB, best first; empty when nothing matched.
-	Matches []scanMatch `json:"matches"`
+	Matches []ScanMatch `json:"matches"`
 	Error   string      `json:"error,omitempty"`
 }
 
-type scanMatch struct {
+type ScanMatch struct {
 	TMDBID    int    `json:"tmdbId"`
 	Title     string `json:"title"`
 	Year      int    `json:"year"`
@@ -65,10 +65,10 @@ type scanFile struct {
 	Episode int
 }
 
-// scanFolders lists what the movie and TV folders hold, without looking
+// ScanFolders lists what the movie and TV folders hold, without looking
 // anything up.
-func scanFolders(cfg *config.Config) ([]scanEntry, map[string][]scanFile, error) {
-	var entries []scanEntry
+func ScanFolders(cfg *config.Config) ([]ScanEntry, map[string][]scanFile, error) {
+	var entries []ScanEntry
 	files := map[string][]scanFile{}
 	for _, root := range []struct{ kind, dir string }{{"movie", cfg.MoviesDir}, {"show", cfg.TVDir}} {
 		des, err := os.ReadDir(root.dir)
@@ -97,10 +97,10 @@ func scanFolders(cfg *config.Config) ([]scanEntry, map[string][]scanFile, error)
 
 // scanOne reads one movie or show: its title from the name, and its video
 // files.
-func scanOne(kind, path string) (scanEntry, []scanFile) {
+func scanOne(kind, path string) (ScanEntry, []scanFile) {
 	name := filepath.Base(path)
 	info := release.Parse(strings.TrimSuffix(name, filepath.Ext(name)))
-	e := scanEntry{Kind: kind, Path: path, Name: name, Title: cmp.Or(info.Title, name), Year: info.Year, Unknown: []string{}, Matches: []scanMatch{}}
+	e := ScanEntry{Kind: kind, Path: path, Name: name, Title: cmp.Or(info.Title, name), Year: info.Year, Unknown: []string{}, Matches: []ScanMatch{}}
 	var files []scanFile
 	filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !importer.IsVideo(p) {
@@ -151,10 +151,10 @@ func episodeOf(path string) (season, episode int) {
 	return season, episode
 }
 
-// scanLibrary lists the movies and shows in the library folders with their
+// Scan lists the movies and shows in the library folders with their
 // best TMDB matches, and how many of their files the library knows.
-func scanLibrary(ctx context.Context, cfg *config.Config, st *store.Store) ([]scanEntry, error) {
-	entries, files, err := scanFolders(cfg)
+func Scan(ctx context.Context, cfg *config.Config, st *store.Store) ([]ScanEntry, error) {
+	entries, files, err := ScanFolders(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func scanLibrary(ctx context.Context, cfg *config.Config, st *store.Store) ([]sc
 				return
 			}
 			for _, r := range rankMatches(results, e.Year)[:min(len(results), 5)] {
-				e.Matches = append(e.Matches, scanMatch{
+				e.Matches = append(e.Matches, ScanMatch{
 					TMDBID: r.ID, Title: r.Title, Year: r.Year, Poster: tmdb.ImageURL(r.Poster, "w92"),
 					LibraryID: st.MediaByTMDB(e.Kind, r.ID),
 				})
@@ -225,15 +225,15 @@ func rankMatches(results []tmdb.Result, year int) []tmdb.Result {
 	return out
 }
 
-// scanChoice is a scanned movie or show to take into the library, as the
+// ScanChoice is a scanned movie or show to take into the library, as the
 // TMDB movie or show chosen for it.
-type scanChoice struct {
+type ScanChoice struct {
 	Kind   string `json:"kind"`
 	Path   string `json:"path"`
 	TMDBID int    `json:"tmdbId"`
 }
 
-type scanResult struct {
+type ScanResult struct {
 	Path     string `json:"path"`
 	MediaID  int64  `json:"mediaId,omitempty"`
 	Title    string `json:"title,omitempty"`
@@ -241,11 +241,11 @@ type scanResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// importScanned adds each chosen movie or show to the library, with its
+// ImportScanned adds each chosen movie or show to the library, with its
 // files as what the library has. With wantMissing, what has no file is
 // wanted; otherwise it is not.
-func importScanned(cfg *config.Config, st *store.Store, choices []scanChoice, wantMissing bool) []scanResult {
-	var out []scanResult
+func ImportScanned(cfg *config.Config, st *store.Store, choices []ScanChoice, wantMissing bool) []ScanResult {
+	var out []ScanResult
 	for _, c := range choices {
 		res, err := importOne(cfg, st, c, wantMissing)
 		if err != nil {
@@ -256,8 +256,8 @@ func importScanned(cfg *config.Config, st *store.Store, choices []scanChoice, wa
 	return out
 }
 
-func importOne(cfg *config.Config, st *store.Store, c scanChoice, wantMissing bool) (scanResult, error) {
-	res := scanResult{Path: c.Path}
+func importOne(cfg *config.Config, st *store.Store, c ScanChoice, wantMissing bool) (ScanResult, error) {
+	res := ScanResult{Path: c.Path}
 	root := cfg.MoviesDir
 	if c.Kind == "show" {
 		root = cfg.TVDir
@@ -279,7 +279,7 @@ func importOne(cfg *config.Config, st *store.Store, c scanChoice, wantMissing bo
 	}
 	// Nothing is wanted until the files are in, or the runner could grab
 	// what is already there.
-	id, _, _, err := addToLibrary(cfg, st, c.Kind, pick, "", func(int, int) bool { return false })
+	id, _, _, err := Add(cfg, st, c.Kind, pick, "", func(int, int) bool { return false })
 	if err != nil {
 		return res, err
 	}
@@ -287,7 +287,7 @@ func importOne(cfg *config.Config, st *store.Store, c scanChoice, wantMissing bo
 	if err != nil {
 		return res, err
 	}
-	res.MediaID, res.Title = id, describe(m, nil)
+	res.MediaID, res.Title = id, Describe(m, nil)
 	// Its files are here: so is its folder, for what comes later.
 	if fi, err := os.Stat(path); err == nil && fi.IsDir() && m.Folder == "" {
 		if err := st.SetFolder(id, path); err != nil {
@@ -378,63 +378,4 @@ func matchFiles(m store.Media, items []store.Item, files []scanFile, numbering s
 		}
 	}
 	return out
-}
-
-// cmdScan lists what the library folders hold that the library lacks, and
-// with --import takes the best match of each into the library.
-func cmdScan(cfg *config.Config, st *store.Store, args []string) error {
-	doImport, wantMissing := false, false
-	for _, a := range args {
-		switch a {
-		case "--import":
-			doImport = true
-		case "--want-missing":
-			wantMissing = true
-		default:
-			return fmt.Errorf("usage: unified scan [--import] [--want-missing]")
-		}
-	}
-	entries, err := scanLibrary(context.Background(), cfg, st)
-	if err != nil {
-		return err
-	}
-	var choices []scanChoice
-	for _, e := range entries {
-		if e.Known == e.Files {
-			continue
-		}
-		what := fmt.Sprintf("%d files", e.Files)
-		if e.Kind == "show" {
-			what = fmt.Sprintf("%d episodes", e.Episodes)
-			if len(e.Unknown) > 0 {
-				what += fmt.Sprintf(", %d files not recognized", len(e.Unknown))
-			}
-		}
-		switch {
-		case e.Error != "":
-			fmt.Printf("%-5s %s: %s\n", e.Kind, e.Name, e.Error)
-		case len(e.Matches) == 0:
-			fmt.Printf("%-5s %s: no match on TMDB\n", e.Kind, e.Name)
-		default:
-			best := e.Matches[0]
-			fmt.Printf("%-5s %s -> %s (%d), %s\n", e.Kind, e.Name, best.Title, best.Year, what)
-			choices = append(choices, scanChoice{Kind: e.Kind, Path: e.Path, TMDBID: best.TMDBID})
-		}
-	}
-	if len(choices) == 0 {
-		fmt.Println("nothing new in the library folders")
-		return nil
-	}
-	if !doImport {
-		fmt.Println("\nrun `unified scan --import` to add these, or check the matches in the web UI first")
-		return nil
-	}
-	for _, r := range importScanned(cfg, st, choices, wantMissing) {
-		if r.Error != "" {
-			fmt.Printf("%s: %s\n", r.Path, r.Error)
-		} else {
-			fmt.Printf("added [%d] %s: %d files\n", r.MediaID, r.Title, r.Imported)
-		}
-	}
-	return nil
 }

@@ -18,6 +18,7 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/importer"
+	"unified/internal/library"
 	"unified/internal/store"
 	"unified/internal/subtitles"
 	"unified/internal/tmdb"
@@ -157,7 +158,7 @@ func (s *subtitler) embedded(path string) []subtitles.Track {
 func fileGone(m store.Media, it store.Item) string {
 	if _, err := os.Stat(it.Path); err != nil {
 		return fmt.Sprintf("the file of %s is no longer at %s; scan the library folders or download it again",
-			describe(m, []store.Item{it}), it.Path)
+			library.Describe(m, []store.Item{it}), it.Path)
 	}
 	return ""
 }
@@ -260,7 +261,7 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 	if s.changed != nil {
 		s.changed([]string{filepath.Join(filepath.Dir(it.Path), file)})
 	}
-	title := describe(m, []store.Item{it})
+	title := library.Describe(m, []store.Item{it})
 	s.logf("subtitles: saved %s for %s from %s", file, title, r.Provider)
 	if err := s.st.AddEvent(store.EventSubtitle, m.ID, title, fmt.Sprintf("%s from %s: %s", strings.ToUpper(r.Language), r.Provider, r.Release)); err != nil {
 		s.warnf("subtitles: could not add to the history: %v", err)
@@ -343,7 +344,7 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 			// Unsaved, it is looked for again at the next sweep rather than
 			// a day later: wasteful, not wrong.
 			if err := s.st.SetSubtitleSearched(it.ID, l, now); err != nil {
-				s.warnf("subtitles: could not save when %s was searched: %v", describe(m, []store.Item{it}), err)
+				s.warnf("subtitles: could not save when %s was searched: %v", library.Describe(m, []store.Item{it}), err)
 			}
 		}
 	}
@@ -431,7 +432,7 @@ func (s *subtitler) run(ctx context.Context, m store.Media, items []store.Item, 
 		stage("looking")
 		found, err := s.FindMissing(ctx, m, it, stage)
 		if err != nil {
-			s.warnf("subtitles for %s: %v", describe(m, []store.Item{it}), err)
+			s.warnf("subtitles for %s: %v", library.Describe(m, []store.Item{it}), err)
 		}
 		s.update(j, func(j *subtitleJob) {
 			j.Done++

@@ -1,4 +1,4 @@
-package main
+package library
 
 import (
 	"path/filepath"
@@ -24,7 +24,7 @@ func TestSceneNumbersByAbsoluteOrder(t *testing.T) {
 			Scene: xem.Episode{Season: s, Episode: e, Absolute: e},
 		})
 	}
-	got, _ := sceneNumbers(items, maps)
+	got, _ := SceneNumbers(items, maps)
 	if len(got) != 10 {
 		t.Fatalf("mapped %d episodes, want 10: %v", len(got), got)
 	}
@@ -42,7 +42,7 @@ func TestSceneNumbersBySeasonAndEpisode(t *testing.T) {
 		{TVDB: xem.Episode{Season: 1, Episode: 2, Absolute: 2}, Scene: xem.Episode{Season: 1, Episode: 2}},
 		{TVDB: xem.Episode{Season: 2, Episode: 1, Absolute: 3}, Scene: xem.Episode{Season: 1, Episode: 3}},
 	}
-	got, _ := sceneNumbers(items, maps)
+	got, _ := SceneNumbers(items, maps)
 	if len(got) != 1 || got[[2]int{2, 1}] != [2]int{1, 3} {
 		t.Errorf("got %v, want only S02E01 -> S01E03", got)
 	}
@@ -63,18 +63,18 @@ func TestWantForUsesSceneNumbering(t *testing.T) {
 	}
 	m, _ := st.Media(id)
 
-	w, _ := wantFor(st, m, 1, 4)
+	w, _ := WantFor(st, m, 1, 4)
 	if w.Season != 2 || w.Episode != 2 || len(w.Aliases) != 1 {
 		t.Errorf("S01E04: want = %+v, want scene S02E02 with the alias", w)
 	}
-	if pack, _ := wantFor(st, m, 1, 0); pack.Season != 1 || pack.Count != 2 {
+	if pack, _ := WantFor(st, m, 1, 0); pack.Season != 1 || pack.Count != 2 {
 		t.Errorf("season 1 pack = %+v, want scene season 1 of 2 episodes", pack)
 	}
 
 	// Refreshing with no mapping puts the TMDB numbers back.
 	st.SetScene(id, nil, nil, nil)
 	m, _ = st.Media(id)
-	if w, _ := wantFor(st, m, 1, 4); w.Season != 1 || w.Episode != 4 || len(w.Aliases) != 0 {
+	if w, _ := WantFor(st, m, 1, 4); w.Season != 1 || w.Episode != 4 || len(w.Aliases) != 0 {
 		t.Errorf("after clearing: want = %+v", w)
 	}
 }
@@ -96,7 +96,7 @@ func TestTVDBNumbers(t *testing.T) {
 		scene.Absolute = ep.Episode
 		maps = append(maps, xem.Mapping{TVDB: ep, Scene: scene})
 	}
-	scene, tvdb := sceneNumbers(items, maps)
+	scene, tvdb := SceneNumbers(items, maps)
 	if len(tvdb) != 10 || tvdb[[2]int{1, 29}] != [2]int{2, 1} || tvdb[[2]int{1, 38}] != [2]int{2, 10} {
 		t.Errorf("tvdb %v", tvdb)
 	}

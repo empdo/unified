@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"unified/internal/config"
+	"unified/internal/library"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 	"unified/internal/trakt"
@@ -148,14 +149,14 @@ func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.
 				warnf("list %s: could not look up %s: %v", l.Name, e.Title, err)
 				continue // tried again on the next sync
 			}
-			id, _, _, err := addToLibrary(cfg, st, e.Kind, pick, "", listWant(l.Want))
+			id, _, _, err := library.Add(cfg, st, e.Kind, pick, "", listWant(l.Want))
 			if err != nil {
 				warnf("list %s: could not add %s: %v", l.Name, pick.Title, err)
 				continue
 			}
 			title := pick.Title
 			if m, err := st.Media(id); err == nil {
-				title = describe(m, nil)
+				title = library.Describe(m, nil)
 			}
 			if err := st.AddEvent(store.EventAdded, id, title, "from "+l.Name); err != nil {
 				warnf("list %s: could not add to the history: %v", l.Name, err)

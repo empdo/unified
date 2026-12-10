@@ -1,4 +1,4 @@
-package main
+package library
 
 import (
 	"testing"
@@ -19,7 +19,7 @@ func TestDescribe(t *testing.T) {
 		{show, []store.Item{{Season: 2, Episode: 1}, {Season: 2, Episode: 2}}, "Severance season 2 (2 episodes)"},
 		{show, []store.Item{{Season: 1, Episode: 9}, {Season: 2, Episode: 1}}, "Severance (2 episodes)"},
 	} {
-		if got := describe(c.m, c.items); got != c.want {
+		if got := Describe(c.m, c.items); got != c.want {
 			t.Errorf("describe = %q, want %q", got, c.want)
 		}
 	}

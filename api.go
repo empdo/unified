@@ -30,6 +30,7 @@ import (
 	"unified/internal/config"
 	"unified/internal/disk"
 	"unified/internal/importer"
+	"unified/internal/library"
 	"unified/internal/notify"
 	"unified/internal/release"
 	"unified/internal/store"
@@ -588,7 +589,7 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	if top := cfg.Profile(m.Profile).Resolutions; len(top) > 0 {
 		out.BestResolution = top[0]
 	}
-	for _, it := range upgradable(cfg, s.st, m, items) {
+	for _, it := range library.Upgradable(cfg, s.st, m, items) {
 		out.Upgradable[it.Season]++
 	}
 	searches := s.run.Searches()
@@ -649,13 +650,13 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("no quality profile %q", req.Profile))
 		return
 	}
-	id, _, _, err := addToLibrary(cfg, s.st, req.Kind, pick, req.Profile, func(int, int) bool { return req.WantAll })
+	id, _, _, err := library.Add(cfg, s.st, req.Kind, pick, req.Profile, func(int, int) bool { return req.WantAll })
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
 	if m, err := s.st.Media(id); err == nil {
-		s.record(store.EventAdded, id, describe(m, nil), "")
+		s.record(store.EventAdded, id, library.Describe(m, nil), "")
 	}
 	s.run.Wake()
 	writeJSON(w, map[string]int64{"id": id})
@@ -893,7 +894,7 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 	}
 	season, _ := strconv.Atoi(r.FormValue("season"))
 	episode, _ := strconv.Atoi(r.FormValue("episode"))
-	want, err := wantFor(s.st, m, season, episode)
+	want, err := library.WantFor(s.st, m, season, episode)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -921,7 +922,7 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 		Link   string   `json:"link"`
 	}
 	out := []candidateView{}
-	rels, _ := searchAll(r.Context(), cfg, want, collect, nil)
+	rels, _ := library.Search(r.Context(), cfg, want, collect, nil)
 	for _, c := range release.Rank(cfg.QualityFor(m.Profile), want, rels, s.st.Blocked) {
 		hdr := strings.TrimSpace(map[bool]string{true: "DV"}[c.Info.DV] + " " + map[bool]string{true: "HDR"}[c.Info.HDR])
 		tags := []string{}
@@ -973,7 +974,7 @@ func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	// The release is named in scene numbering, so it covers the items in
 	// the scene season or episode the page searched for.
-	want, err := wantFor(s.st, m, req.Season, req.Episode)
+	want, err := library.WantFor(s.st, m, req.Season, req.Episode)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1594,7 +1595,7 @@ func (s *server) upgradeMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	season := r.FormValue("season")
 	var ids []int64
-	for _, it := range upgradable(s.conf.Get(), s.st, m, items) {
+	for _, it := range library.Upgradable(s.conf.Get(), s.st, m, items) {
 		if n, err := strconv.Atoi(season); season == "" || err == nil && inSeason(it, n) {
 			ids = append(ids, it.ID)
 		}

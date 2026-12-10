@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"unified/internal/library"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 )
@@ -117,21 +118,21 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	entries, err := scanLibrary(ctx, cfg, s.st)
+	entries, err := library.Scan(ctx, cfg, s.st)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
 	if entries == nil {
-		entries = []scanEntry{}
+		entries = []library.ScanEntry{}
 	}
 	writeJSON(w, map[string]any{"entries": entries, "moviesDir": cfg.MoviesDir, "tvDir": cfg.TVDir})
 }
 
 func (s *server) scanImport(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Choices     []scanChoice `json:"choices"`
-		WantMissing bool         `json:"wantMissing"`
+		Choices     []library.ScanChoice `json:"choices"`
+		WantMissing bool                 `json:"wantMissing"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -141,7 +142,7 @@ func (s *server) scanImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.scanMu.Unlock()
-	results := importScanned(s.conf.Get(), s.st, req.Choices, req.WantMissing)
+	results := library.ImportScanned(s.conf.Get(), s.st, req.Choices, req.WantMissing)
 	files := 0
 	for _, res := range results {
 		files += res.Imported
@@ -151,7 +152,7 @@ func (s *server) scanImport(w http.ResponseWriter, r *http.Request) {
 		s.run.Wake()
 	}
 	if results == nil {
-		results = []scanResult{}
+		results = []library.ScanResult{}
 	}
 	writeJSON(w, results)
 }

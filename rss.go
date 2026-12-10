@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"unified/internal/config"
+	"unified/internal/library"
 	"unified/internal/release"
 	"unified/internal/store"
 	"unified/internal/torznab"
@@ -66,12 +67,12 @@ type feedPart struct {
 func (r *runner) fetchFeeds(ctx context.Context, indexers []config.Indexer) []feedPart {
 	var out []feedPart
 	for _, ix := range indexers {
-		if _, down := r.indexers.down(ix.Name); down {
+		if _, down := r.indexers.Down(ix.Name); down {
 			continue
 		}
 		rels, err := torznab.Recent(ctx, ix)
 		if err != nil {
-			until := r.indexers.fail(ix.Name, err)
+			until := r.indexers.Fail(ix.Name, err)
 			r.warnf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
 			continue
 		}
@@ -118,7 +119,7 @@ func (r *runner) grabFromFeed(f feed) error {
 			continue
 		}
 		try := func(items []store.Item, w release.Want) bool {
-			w.Have = haveOf(r.st, items)
+			w.Have = library.HaveOf(r.st, items)
 			rels := f.matching(w)
 			if len(rels) == 0 {
 				return false
@@ -131,14 +132,14 @@ func (r *runner) grabFromFeed(f feed) error {
 			return ok
 		}
 		if !m.IsShow() {
-			try(items, sceneWant(m, nil, 0, 0))
+			try(items, library.SceneWant(m, nil, 0, 0))
 			continue
 		}
 		all, err := r.st.Items(m.ID)
 		if err != nil {
 			continue
 		}
-		pack := sceneWant(m, all, g.season, 0)
+		pack := library.SceneWant(m, all, g.season, 0)
 		if len(items) > 1 && len(items) == pack.Count && try(items, pack) {
 			continue
 		}
@@ -147,7 +148,7 @@ func (r *runner) grabFromFeed(f feed) error {
 				continue
 			}
 			season, episode := it.Scene()
-			try([]store.Item{it}, sceneWant(m, all, season, episode))
+			try([]store.Item{it}, library.SceneWant(m, all, season, episode))
 		}
 	}
 	return nil
@@ -194,7 +195,7 @@ func (r *runner) replaceWithPropers(f feed) error {
 		if err != nil {
 			continue
 		}
-		w := sceneWant(m, nil, 0, 0)
+		w := library.SceneWant(m, nil, 0, 0)
 		if m.IsShow() {
 			all, err := r.st.Items(m.ID)
 			if err != nil {
@@ -204,7 +205,7 @@ func (r *runner) replaceWithPropers(f feed) error {
 			if len(items) > 1 {
 				episode = 0 // a season pack
 			}
-			w = sceneWant(m, all, season, episode)
+			w = library.SceneWant(m, all, season, episode)
 		}
 		if ok, _ := r.grabFrom(m, items, w, fixes, true); ok {
 			r.logf("  (a fixed release of %s, which it replaces)", dl.Name)

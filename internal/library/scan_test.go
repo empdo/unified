@@ -1,4 +1,4 @@
-package main
+package library
 
 import (
 	"os"
@@ -41,11 +41,11 @@ func TestScanFolders(t *testing.T) {
 	write("tv/Severance (2022)/Season 01/Severance - S01E02.mkv", 3)
 	write("tv/Severance (2022)/Extras/Behind the scenes.mkv", 2)
 
-	entries, files, err := scanFolders(cfg)
+	entries, files, err := ScanFolders(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]scanEntry{}
+	got := map[string]ScanEntry{}
 	for _, e := range entries {
 		got[e.Name] = e
 	}
@@ -76,7 +76,7 @@ func TestImportScannedRejectsOtherPaths(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
 	for _, path := range []string{"/etc", filepath.Join(dir, "movies"), filepath.Join(dir, "movies", "a", "b"), filepath.Join(dir, "tv", "Show")} {
-		res := importScanned(cfg, nil, []scanChoice{{Kind: "movie", Path: path, TMDBID: 1}}, false)
+		res := ImportScanned(cfg, nil, []ScanChoice{{Kind: "movie", Path: path, TMDBID: 1}}, false)
 		if len(res) != 1 || res[0].Error == "" {
 			t.Errorf("%s was accepted: %+v", path, res)
 		}

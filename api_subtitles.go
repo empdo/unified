@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"unified/internal/library"
 	"unified/internal/store"
 	"unified/internal/subtitles"
 )
@@ -69,7 +70,7 @@ func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
 	}
 	v := s.subtitleView(it)
 	writeJSON(w, map[string]any{
-		"title": describe(m, []store.Item{it}), "mediaId": m.ID, "file": filepath.Base(it.Path),
+		"title": library.Describe(m, []store.Item{it}), "mediaId": m.ID, "file": filepath.Base(it.Path),
 		"fileGone": goneFrom(it),
 		"tracks":   v.Tracks, "missing": v.Missing,
 		"languages": nonNil(s.subs.languages()), "providers": providers,
@@ -142,7 +143,7 @@ func (s *server) deleteSubtitle(w http.ResponseWriter, r *http.Request) {
 	}
 	s.jelly.Changed([]string{file})
 	s.run.logf("subtitles: deleted %s", name)
-	s.record(store.EventDeleted, m.ID, describe(m, []store.Item{it}), name)
+	s.record(store.EventDeleted, m.ID, library.Describe(m, []store.Item{it}), name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

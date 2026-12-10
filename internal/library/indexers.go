@@ -1,4 +1,4 @@
-package main
+package library
 
 import (
 	"regexp"
@@ -13,16 +13,16 @@ const (
 	maxIndexerBackoff = 6 * time.Hour
 )
 
-// indexerHealth remembers which indexers failed recently, so a search round
+// IndexerHealth remembers which indexers failed recently, so a search round
 // does not ask a failing indexer again for every item. The zero value is
 // ready to use, and a nil one keeps nothing.
-type indexerHealth struct {
+type IndexerHealth struct {
 	mu    sync.Mutex
 	until map[string]time.Time
 }
 
 // down reports whether the indexer should be skipped, and until when.
-func (h *indexerHealth) down(name string) (time.Time, bool) {
+func (h *IndexerHealth) Down(name string) (time.Time, bool) {
 	if h == nil {
 		return time.Time{}, false
 	}
@@ -33,7 +33,7 @@ func (h *indexerHealth) down(name string) (time.Time, bool) {
 }
 
 // fail records that an indexer failed and returns until when it is skipped.
-func (h *indexerHealth) fail(name string, err error) time.Time {
+func (h *IndexerHealth) Fail(name string, err error) time.Time {
 	now := time.Now()
 	until := now.Add(indexerBackoff)
 	if t, ok := pausedUntil(err.Error()); ok && t.After(until) {
@@ -56,10 +56,10 @@ func (h *indexerHealth) fail(name string, err error) time.Time {
 
 // allDown reports whether every named indexer is being skipped, and when the
 // first comes back.
-func (h *indexerHealth) allDown(names []string) (time.Time, bool) {
+func (h *IndexerHealth) AllDown(names []string) (time.Time, bool) {
 	var first time.Time
 	for _, n := range names {
-		until, down := h.down(n)
+		until, down := h.Down(n)
 		if !down {
 			return time.Time{}, false
 		}

@@ -5,7 +5,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,11 +15,10 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/engine"
+	"unified/internal/library"
 	"unified/internal/release"
 	"unified/internal/store"
 	"unified/internal/tmdb"
-	"unified/internal/torznab"
-	"unified/internal/xem"
 )
 
 const usage = `usage: unified <command>
@@ -189,7 +187,7 @@ func cmdAdd(cfg *config.Config, st *store.Store, args []string) error {
 	want := func(s, e int) bool {
 		return (season == 0 || s == season) && (episode == 0 || e == episode)
 	}
-	id, total, wanted, err := addToLibrary(cfg, st, kind, pick, "", want)
+	id, total, wanted, err := library.Add(cfg, st, kind, pick, "", want)
 	if err != nil {
 		return err
 	}
@@ -199,130 +197,6 @@ func cmdAdd(cfg *config.Config, st *store.Store, args []string) error {
 		fmt.Printf("added [%d] %s (%d): %d episodes, %d wanted\n", id, pick.Title, pick.Year, total, wanted)
 	}
 	return nil
-}
-
-// addToLibrary stores a TMDB result and, for a show, its episodes. want
-// decides which items are wanted; a movie is asked about season 0, episode 0.
-// addToLibrary adds a movie or show, or refreshes one in the library, with
-// what of it is wanted. A profile other than "" is given it before anything
-// is wanted, so nothing is grabbed under another.
-func addToLibrary(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, profile string, want func(season, episode int) bool) (id int64, total, wanted int, err error) {
-	id, err = st.AddMedia(store.Media{
-		Kind: kind, TMDBID: pick.ID, Title: pick.Title, Year: pick.Year,
-		Poster: pick.Poster, Overview: pick.Overview, Profile: profile,
-	})
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	if profile != "" {
-		if err := st.SetProfile(id, profile); err != nil {
-			return id, 0, 0, err
-		}
-	}
-	if kind == "movie" {
-		w := want(0, 0)
-		if w {
-			wanted = 1
-		}
-		return id, 1, wanted, st.UpsertItem(id, 0, 0, pick.Title, "", w)
-	}
-	episodes, err := tmdb.New(cfg.TMDBKey).Episodes(pick.ID)
-	if err != nil {
-		return id, 0, 0, err
-	}
-	for _, e := range episodes {
-		w := want(e.Season, e.Number)
-		if w {
-			wanted++
-		}
-		if err := st.UpsertItem(id, e.Season, e.Number, e.Title, e.AirDate, w); err != nil {
-			return id, 0, 0, err
-		}
-	}
-	if m, err := st.Media(id); err == nil {
-		// Without it the show is searched by TMDB's numbering, which is
-		// right for most shows, so a failed lookup is not fatal.
-		if err := refreshScene(cfg, st, m); err != nil {
-			slog.Warn(fmt.Sprintf("could not look up scene numbering for %s: %v", m.Title, err))
-		}
-	}
-	return id, len(episodes), wanted, nil
-}
-
-// refreshScene looks up on TheXEM how releases name a show and number its
-// episodes, and stores it. Most shows have no entry there and keep TMDB's
-// numbering.
-func refreshScene(cfg *config.Config, st *store.Store, m store.Media) error {
-	tvdb, err := tmdb.New(cfg.TMDBKey).TVDBID(m.TMDBID)
-	if err != nil || tvdb == 0 {
-		return err
-	}
-	x := xem.New()
-	maps, err := x.Map(tvdb)
-	if err != nil {
-		return err
-	}
-	names, err := x.Names(tvdb)
-	if err != nil {
-		return err
-	}
-	items, err := st.Items(m.ID)
-	if err != nil {
-		return err
-	}
-	scene, tvdbNumbers := sceneNumbers(items, maps)
-	return st.SetScene(m.ID, names, scene, tvdbNumbers)
-}
-
-// sceneNumbers matches a show's TMDB episodes to TheXEM's mapping, and
-// returns for those numbered otherwise the numbering releases use (scene)
-// and TheTVDB's, keyed by TMDB season and episode. The mapping's episodes
-// are matched by TVDB numbering when TMDB has the same, else by their order
-// in the whole show (absolute numbering), as TMDB often keeps anime in one
-// long season that TVDB splits.
-func sceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]int][2]int) {
-	tmdbHas := map[[2]int]bool{}
-	for _, it := range items {
-		tmdbHas[[2]int{it.Season, it.Episode}] = true
-	}
-	byTVDB := map[[2]int]xem.Mapping{}
-	byAbsolute := map[int]xem.Mapping{}
-	sameNumbering := true
-	for _, mp := range maps {
-		k := [2]int{mp.TVDB.Season, mp.TVDB.Episode}
-		if k[0] == 0 {
-			continue // specials
-		}
-		byTVDB[k] = mp
-		if mp.TVDB.Absolute > 0 {
-			byAbsolute[mp.TVDB.Absolute] = mp
-		}
-		sameNumbering = sameNumbering && tmdbHas[k]
-	}
-
-	scene, tvdb = map[[2]int][2]int{}, map[[2]int][2]int{}
-	absolute := 0
-	for _, it := range items { // ordered by season and episode
-		if it.Season == 0 {
-			continue
-		}
-		absolute++
-		k := [2]int{it.Season, it.Episode}
-		mp, ok := byTVDB[k]
-		if !sameNumbering {
-			mp, ok = byAbsolute[absolute]
-		}
-		if !ok {
-			continue
-		}
-		if s := mp.Scene; s.Episode > 0 && (s.Season != it.Season || s.Episode != it.Episode) {
-			scene[k] = [2]int{s.Season, s.Episode}
-		}
-		if t := mp.TVDB; t.Episode > 0 && (t.Season != it.Season || t.Episode != it.Episode) {
-			tvdb[k] = [2]int{t.Season, t.Episode}
-		}
-	}
-	return scene, tvdb
 }
 
 func cmdList(st *store.Store, args []string) error {
@@ -377,82 +251,6 @@ func summary(st *store.Store, m store.Media) (string, error) {
 	return strings.Join(parts, ", "), nil
 }
 
-// wantFor describes what to search for: a movie, one episode, or with
-// episode 0 a whole season. Season and episode are TMDB's numbers. Searches
-// use the scene numbering, so for a season that is the scene season the
-// TMDB season starts in.
-func wantFor(st *store.Store, m store.Media, season, episode int) (release.Want, error) {
-	if !m.IsShow() {
-		return sceneWant(m, nil, 0, 0), nil
-	}
-	items, err := st.Items(m.ID)
-	if err != nil {
-		return release.Want{}, err
-	}
-	// The season and episode are as the web UI shows them, in TheTVDB's
-	// numbering.
-	sceneSeason, sceneEpisode := season, episode
-	for _, it := range items {
-		if s, e := it.TVDB(); s == season && (episode == 0 || e == episode) {
-			sceneSeason, sceneEpisode = it.Scene()
-			break
-		}
-	}
-	if episode == 0 {
-		sceneEpisode = 0
-	}
-	return sceneWant(m, items, sceneSeason, sceneEpisode), nil
-}
-
-// sceneWant is wantFor in scene numbering, given all of the show's items.
-func sceneWant(m store.Media, items []store.Item, season, episode int) release.Want {
-	w := release.Want{
-		Title: m.Title, Aliases: m.Aliases, Year: m.Year, Show: m.IsShow(),
-		Season: season, Episode: episode, Count: 1,
-	}
-	if m.IsShow() && episode == 0 {
-		w.Count = 0
-		for _, it := range items {
-			if s, _ := it.Scene(); s == season {
-				w.Count++
-			}
-		}
-	}
-	return w
-}
-
-// searchAll queries every configured indexer, reporting failures through
-// logf without giving up on the others.
-// searchAll searches every indexer for w, and reports whether any of them
-// answered. Indexers that health says are down are skipped, and those that
-// fail are recorded there.
-func searchAll(ctx context.Context, cfg *config.Config, w release.Want, warnf func(string, ...any), health *indexerHealth) (all []torznab.Release, answered bool) {
-	category := torznab.Movies
-	if w.Show {
-		category = torznab.TV
-	}
-	for _, q := range w.Queries() {
-		for _, ix := range cfg.Indexers {
-			if _, down := health.down(ix.Name); down {
-				continue
-			}
-			rels, err := torznab.Search(ctx, ix, q, category)
-			if err != nil {
-				until := health.fail(ix.Name, err)
-				if health != nil {
-					warnf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
-				} else {
-					warnf("  indexer error: %v", err)
-				}
-				continue
-			}
-			answered = true
-			all = append(all, rels...)
-		}
-	}
-	return all, answered
-}
-
 func cmdSearch(ctx context.Context, cfg *config.Config, st *store.Store, args []string) error {
 	id, err := idArg(args)
 	if err != nil {
@@ -475,20 +273,20 @@ func cmdSearch(ctx context.Context, cfg *config.Config, st *store.Store, args []
 			episode, _ = strconv.Atoi(args[2])
 		}
 	}
-	w, err := wantFor(st, m, season, episode)
+	w, err := library.WantFor(st, m, season, episode)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("searching for %q\n", w.Query())
 	stderr := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
-	rels, _ := searchAll(ctx, cfg, w, stderr, nil)
+	rels, _ := library.Search(ctx, cfg, w, stderr, nil)
 	cands := release.Rank(cfg.QualityFor(m.Profile), w, rels, st.Blocked)
 	for _, c := range cands {
 		verdict := "ok"
 		if c.Reject != "" {
 			verdict = "no: " + c.Reject
 		}
-		fmt.Printf("%9s %4d seeds  %-70s %s\n", engine.Size(c.Size), c.Seeders, clip(c.Title, 70), verdict)
+		fmt.Printf("%9s %4d seeds  %-70s %s\n", engine.Size(c.Size), c.Seeders, library.Clip(c.Title, 70), verdict)
 	}
 	if len(cands) == 0 {
 		fmt.Println("no results")
@@ -530,11 +328,4 @@ func cmdGet(ctx context.Context, cfg *config.Config, link string) error {
 		case <-tick.C:
 		}
 	}
-}
-
-func clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
 }

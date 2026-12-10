@@ -13,6 +13,7 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/engine"
+	"unified/internal/library"
 	"unified/internal/notify"
 	"unified/internal/store"
 )
@@ -130,7 +131,7 @@ type runner struct {
 	// Print a progress line per download every tick (terminal mode).
 	printProgress bool
 	// Indexers that failed recently are skipped for a while.
-	indexers indexerHealth
+	indexers library.IndexerHealth
 	// Told the movies and episodes just imported, for their subtitles; it
 	// must not block.
 	imported func(items []int64)
@@ -493,7 +494,7 @@ func (r *runner) recordDownload(event string, id int64, detail string) {
 		r.record(event, 0, "", detail)
 		return
 	}
-	r.record(event, m.ID, describe(m, items), detail)
+	r.record(event, m.ID, library.Describe(m, items), detail)
 }
 
 // mediaTitle names a movie or show for the history, or returns fallback when
@@ -503,31 +504,5 @@ func (r *runner) mediaTitle(mediaID int64, fallback string) string {
 	if err != nil {
 		return fallback
 	}
-	return describe(m, nil)
-}
-
-// describe names a movie, or some episodes of a show: "Severance S02E03 -
-// Who Is Alive?", "Severance season 2 (10 episodes)".
-func describe(m store.Media, items []store.Item) string {
-	title := m.Title
-	if m.Year > 0 {
-		title = fmt.Sprintf("%s (%d)", m.Title, m.Year)
-	}
-	if !m.IsShow() || len(items) == 0 {
-		return title
-	}
-	if len(items) == 1 {
-		it := items[0]
-		s := fmt.Sprintf("%s S%02dE%02d", m.Title, it.Season, it.Episode)
-		if it.Title != "" {
-			s += " - " + it.Title
-		}
-		return s
-	}
-	for _, it := range items[1:] {
-		if it.Season != items[0].Season {
-			return fmt.Sprintf("%s (%d episodes)", m.Title, len(items))
-		}
-	}
-	return fmt.Sprintf("%s season %d (%d episodes)", m.Title, items[0].Season, len(items))
+	return library.Describe(m, nil)
 }

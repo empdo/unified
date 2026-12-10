@@ -22,6 +22,7 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/jellyfin"
+	"unified/internal/library"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 )
@@ -991,7 +992,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 		if m, err := s.st.Media(id); err == nil && profile != "" && cfg.Profile(m.Profile).ID != profile {
 			m.Profile = profile
-			for _, it := range upgradable(cfg, s.st, m, items) {
+			for _, it := range library.Upgradable(cfg, s.st, m, items) {
 				upgradeIDs = append(upgradeIDs, it.ID)
 				upgradeSeasons[sp.season(it.Season, it.Episode)] = true
 			}
@@ -1031,7 +1032,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 			return
 		}
 	}
-	id, _, _, err := addToLibrary(cfg, s.st, kind, pick, profile, want)
+	id, _, _, err := library.Add(cfg, s.st, kind, pick, profile, want)
 	if err != nil {
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1057,13 +1058,13 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	if len(upgradeIDs) > 0 {
-		s.record(store.EventAdded, id, describe(m, nil),
+		s.record(store.EventAdded, id, library.Describe(m, nil),
 			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, len(upgradeIDs)))
 		s.run.logf("%s requested %s in %s", u.Name, m.Title, cfg.Profile(profile).Name)
 	}
 	if len(added) > 0 {
-		s.record(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
-		s.run.logf("%s requested %s", u.Name, describe(m, added))
+		s.record(store.EventAdded, id, library.Describe(m, added), "requested by "+u.Name)
+		s.run.logf("%s requested %s", u.Name, library.Describe(m, added))
 	}
 	// For quotas: a movie counts 1, a show the seasons added or upgraded.
 	count := 1

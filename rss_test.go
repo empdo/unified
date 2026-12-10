@@ -14,6 +14,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 
 	"unified/internal/config"
+	"unified/internal/library"
 	"unified/internal/store"
 	"unified/internal/torznab"
 )
@@ -223,7 +224,7 @@ func TestUpgradeToHDRAndBluRay(t *testing.T) {
 	if it := state(); it.State != store.Wanted || !it.Upgrade {
 		t.Fatalf("2160p without HDR: %+v", it)
 	}
-	if got := haveOf(r.st, []store.Item{state()}); got.Resolution != "2160p" || got.HDR || got.Source != "WEB-DL" {
+	if got := library.HaveOf(r.st, []store.Item{state()}); got.Resolution != "2160p" || got.HDR || got.Source != "WEB-DL" {
 		t.Errorf("have: %+v", got)
 	}
 	if left := r.settleUpgrades([]store.Item{state()}); len(left) != 1 {
@@ -237,7 +238,7 @@ func TestUpgradeToHDRAndBluRay(t *testing.T) {
 	if left := r.settleUpgrades([]store.Item{state()}); len(left) != 0 {
 		t.Errorf("still wanted with HDR: %+v", left)
 	}
-	if up := upgradable(r.cfg(), r.st, m, []store.Item{state()}); len(up) != 0 {
+	if up := library.Upgradable(r.cfg(), r.st, m, []store.Item{state()}); len(up) != 0 {
 		t.Errorf("upgradable with HDR: %+v", up)
 	}
 
@@ -247,7 +248,7 @@ func TestUpgradeToHDRAndBluRay(t *testing.T) {
 	for i := range cfg.Profiles {
 		cfg.Profiles[i].UpgradeToBluRay = true
 	}
-	if up := upgradable(&cfg, r.st, m, []store.Item{state()}); len(up) != 1 {
+	if up := library.Upgradable(&cfg, r.st, m, []store.Item{state()}); len(up) != 1 {
 		t.Errorf("WEB with BluRay wanted: %+v", up)
 	}
 }

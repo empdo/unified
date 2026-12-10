@@ -11,6 +11,7 @@ import (
 
 	"unified/internal/engine"
 	"unified/internal/importer"
+	"unified/internal/library"
 	"unified/internal/store"
 )
 
@@ -116,15 +117,15 @@ func (r *runner) remove(req removeRequest) error {
 		if err != nil {
 			return err
 		}
-		var library []string
+		var files []string
 		for _, it := range items {
 			if it.Path != "" {
-				library = append(library, it.Path)
+				files = append(files, it.Path)
 			}
 		}
 		// Whatever could not be deleted, nothing should be downloaded again.
-		deleteErr := importer.Delete(r.cfg(), library, downloaded)
-		r.reportChanged(library)
+		deleteErr := importer.Delete(r.cfg(), files, downloaded)
+		r.reportChanged(files)
 		if err := r.st.ClearItems(m.ID); err != nil {
 			return err
 		}
@@ -133,11 +134,11 @@ func (r *runner) remove(req removeRequest) error {
 			return deleteErr
 		}
 		r.logf("deleted the files of %s", m.Title)
-		r.record(store.EventDeleted, m.ID, describe(m, nil), fmt.Sprintf("%d files", len(library)))
+		r.record(store.EventDeleted, m.ID, library.Describe(m, nil), fmt.Sprintf("%d files", len(files)))
 	}
 	if req.fromLibrary {
 		r.logf("removed %s from the library", m.Title)
-		r.record(store.EventRemoved, m.ID, describe(m, nil), "")
+		r.record(store.EventRemoved, m.ID, library.Describe(m, nil), "")
 		return r.st.RemoveMedia(m.ID)
 	}
 	return nil
@@ -235,12 +236,12 @@ func (r *runner) removeItems(req removeRequest) error {
 		return err
 	}
 	var items []store.Item
-	var library []string
+	var paths []string
 	for _, it := range all {
 		if removing[it.ID] {
 			items = append(items, it)
 			if it.Path != "" && !req.cancel {
-				library = append(library, it.Path)
+				paths = append(paths, it.Path)
 			}
 		}
 	}
@@ -250,24 +251,24 @@ func (r *runner) removeItems(req removeRequest) error {
 			return err
 		}
 		if deleteErr != nil {
-			r.warnf("cancelling the downloads of %s: %v", describe(m, items), deleteErr)
+			r.warnf("cancelling the downloads of %s: %v", library.Describe(m, items), deleteErr)
 			return deleteErr
 		}
-		r.logf("cancelled the downloads of %s", describe(m, items))
-		r.record(store.EventCancelled, m.ID, describe(m, items), "")
+		r.logf("cancelled the downloads of %s", library.Describe(m, items))
+		r.record(store.EventCancelled, m.ID, library.Describe(m, items), "")
 		return nil
 	}
-	deleteErr := importer.Delete(r.cfg(), library, downloaded)
-	r.reportChanged(library)
+	deleteErr := importer.Delete(r.cfg(), paths, downloaded)
+	r.reportChanged(paths)
 	// Whatever could not be deleted, nothing should be downloaded again.
 	if err := r.st.ClearItemsByID(req.items); err != nil {
 		return err
 	}
 	if deleteErr != nil {
-		r.warnf("deleting the files of %s: %v", describe(m, items), deleteErr)
+		r.warnf("deleting the files of %s: %v", library.Describe(m, items), deleteErr)
 		return deleteErr
 	}
-	r.logf("deleted the files of %s", describe(m, items))
-	r.record(store.EventDeleted, m.ID, describe(m, items), fmt.Sprintf("%d files", len(library)))
+	r.logf("deleted the files of %s", library.Describe(m, items))
+	r.record(store.EventDeleted, m.ID, library.Describe(m, items), fmt.Sprintf("%d files", len(paths)))
 	return nil
 }
