@@ -338,7 +338,10 @@ A setting left out uses the global one, and so does a download from an
 indexer that was renamed or removed, or chosen by hand without its indexer
 known. Indexers,
 the TMDB key, quality rules and the password can be changed there and apply
-at once; saving rewrites the config file (without its comments).
+at once. Saving edits the config file in place: your comments, blank lines and
+the order of the settings stay, and only the settings that changed are
+touched. If the file is in a form that cannot be edited that way, it is
+written afresh instead and loses its comments; the log says so.
 
 ## Build
 
