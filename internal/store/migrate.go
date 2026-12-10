@@ -71,6 +71,13 @@ var migrations = []migration{
 	// TMDB has none.
 	statements(`ALTER TABLE media ADD COLUMN runtime INTEGER NOT NULL DEFAULT 0`),
 	statements(`ALTER TABLE items ADD COLUMN runtime INTEGER NOT NULL DEFAULT 0`),
+	// 15: when Jellyfin last said that someone signed in through the Seerr
+	// API may still sign in, and whether as an admin; '' for never, so
+	// those signed in before are asked at once.
+	statements(`ALTER TABLE users ADD COLUMN checked_at TEXT NOT NULL DEFAULT ''`),
+	// 16: the token of the session their sign-in opened in Jellyfin, kept
+	// to ask that with when there is no API key; '' for none.
+	statements(`ALTER TABLE users ADD COLUMN jellyfin_token TEXT NOT NULL DEFAULT ''`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

@@ -62,6 +62,8 @@ type server struct {
 
 	// How shows' seasons are shown to Seerr apps; see seasonSplit.
 	splits splitCache
+	// When Seerr API users were last checked with Jellyfin; see checkUser.
+	checks userChecks
 
 	// Whether the web UI listens on more than this machine's loopback
 	// address, so that others on the network can reach it.
