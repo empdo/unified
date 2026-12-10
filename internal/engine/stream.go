@@ -14,12 +14,47 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-// minReadahead is how far ahead of where a player reads its pieces are
-// wanted first, at least: about half a minute of a 1080p WEB release. The
-// library's own readahead grows with how much has been read in a row, so
-// a player that keeps reading gets more, and one that just jumped (to the
-// end for an MKV's index, or to where someone skips to) gets this much.
-const minReadahead = 16 << 20
+// How far ahead of where a player reads its pieces are wanted first: as
+// much as has been read in a row, so a player that keeps reading gets
+// more, but at least minReadahead (about half a minute of a 1080p WEB
+// release), as just after a jump, and at most maxReadahead, some minutes
+// of a 4K release: past that it would only take pieces from the rest of
+// the download, which goes on anyway.
+const (
+	minReadahead = 16 << 20
+	maxReadahead = 256 << 20
+)
+
+// readahead is how far ahead of a reader its pieces are wanted first.
+func readahead(c torrent.ReadaheadContext) int64 {
+	return min(max(c.CurrentPos-c.ContiguousReadStartPos, minReadahead), maxReadahead)
+}
+
+// endBytes is how much of the start and of the end of a video is fetched
+// before the rest: an MKV's header is at its start, and its index, which a
+// player needs to jump to a time, mostly at its end; an MP4's index is at
+// one or the other. Every player, and Jellyfin's ffmpeg anew at every jump,
+// reads both before anything else.
+const endBytes = 8 << 20
+
+// FetchEndsFirst has the start and the end of a torrent's file downloaded
+// before the rest of the torrent, so that it can be opened and jumped
+// around in at once, however little of it is downloaded.
+func FetchEndsFirst(f *torrent.File) {
+	if f.Length() == 0 {
+		return
+	}
+	t := f.Torrent()
+	pieceLen := t.Info().PieceLength
+	first := func(off int64) int { return int((f.Offset() + off) / pieceLen) }
+	head := first(min(endBytes, f.Length()) - 1)
+	tail := first(max(f.Length()-endBytes, 0))
+	for i := f.BeginPieceIndex(); i < f.EndPieceIndex(); i++ {
+		if i <= head || i >= tail {
+			t.Piece(i).SetPriority(torrent.PiecePriorityHigh)
+		}
+	}
+}
 
 // Torrent returns the torrent with the given info hash, in hex, if the
 // client has it: a download that runs, or a seed.
@@ -58,9 +93,13 @@ func OpenFile(ctx context.Context, t *torrent.Torrent, index int) (torrent.Reade
 	f := files[index]
 	r := f.NewReader()
 	r.SetContext(ctx)
-	r.SetReadaheadFunc(func(c torrent.ReadaheadContext) int64 {
-		return max(c.CurrentPos-c.ContiguousReadStartPos, minReadahead)
-	})
+	r.SetReadaheadFunc(readahead)
+	// Hand on what arrives without waiting for the rest of its piece, and
+	// for the piece to be checked, which after a jump would hold the player
+	// up for a whole piece, up to 16 MiB in a large torrent. Should a peer
+	// have sent something wrong, the player shows a glitch; the piece is
+	// still checked, and downloaded again, before anything is imported.
+	r.SetResponsive()
 	return r, f, nil
 }
 
