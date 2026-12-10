@@ -39,7 +39,7 @@ func (s *Store) AddEvent(event string, mediaID int64, title, detail string) erro
 // CountEvents counts the events of a kind since a time.
 func (s *Store) CountEvents(event string, since time.Time) int {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM history WHERE event = ? AND at >= ?`, event, since.Format(time.RFC3339)).Scan(&n)
+	warnRead("counting events", s.db.QueryRow(`SELECT COUNT(*) FROM history WHERE event = ? AND at >= ?`, event, since.Format(time.RFC3339)).Scan(&n))
 	return n
 }
 
