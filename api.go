@@ -9,10 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"math"
+	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,6 +65,12 @@ type server struct {
 
 	// How shows' seasons are shown to Seerr apps; see seasonSplit.
 	splits splitCache
+
+	// Whether the web UI listens on more than this machine's loopback
+	// address, so that others on the network can reach it.
+	exposed bool
+	// Wrong passwords per address; see guessLimiter.
+	guesses guessLimiter
 }
 
 func cmdServe(ctx context.Context, st *store.Store, args []string) error {
@@ -87,6 +96,7 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 	}
 	defer r.Close()
 	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.logf), jelly: newJellyfinSync(conf.Get, r.logf)}
+	s.exposed = !loopbackOnly(ln.Addr())
 	r.imported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
 	r.changed = s.jelly.Changed
 	s.subs.changed = s.jelly.Changed
@@ -96,6 +106,9 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 	go s.syncListsEvery(ctx, listInterval)
 	go s.subs.sweepEvery(ctx, subtitleSweep)
 	fmt.Printf("web UI at http://%s\n", ln.Addr())
+	if c := conf.Get(); s.exposed && c.Password == "" && !c.OIDC.Enabled() && !c.AllowNoPassword {
+		r.logf("the web UI is reachable from the network but has no password, so it is not served: %s", setPasswordHint)
+	}
 
 	err = r.loop(true)
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -157,23 +170,38 @@ func (s *server) routes() http.Handler {
 	dist, _ := fs.Sub(uiFiles, "ui/dist")
 	api.Handle("/", http.FileServerFS(dist))
 
+	// Browsers send the web UI's password, or its sign-in cookie, along with
+	// requests made by pages on any site, so a page elsewhere could change
+	// things here in the name of whoever opens it. POST, PUT, PATCH and
+	// DELETE from pages on other sites are refused, by Sec-Fetch-Site or
+	// else Origin. Scripts send neither header, and pass.
+	sameSite := http.NewCrossOriginProtection()
+	sameSite.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusForbidden, errors.New("refused: the request came from a page on another site"))
+	}))
+
 	outer := http.NewServeMux()
 	outer.HandleFunc("GET /health", s.health)
 	outer.HandleFunc("GET /auth/login", s.oidcLogin)
 	outer.HandleFunc("GET /auth/callback", s.oidcCallback)
-	outer.HandleFunc("POST /auth/logout", s.oidcLogout)
+	// So that a page elsewhere can't sign people out either.
+	outer.Handle("POST /auth/logout", sameSite.Handler(http.HandlerFunc(s.oidcLogout)))
 	// For apps made for Seerr; they sign in with Jellyfin, not the password.
+	// Web apps on other sites use it too, so seerrRoutes decides itself
+	// which sites may.
 	outer.Handle("/api/v1/", s.seerrRoutes())
-	outer.Handle("/", s.requireLogin(api))
+	outer.Handle("/", sameSite.Handler(s.requireLogin(api)))
 	return outer
 }
 
 // requireLogin lets in whom OIDC signed in, when it is set up; otherwise it
 // asks for the configured password with HTTP basic auth, accepting any user
-// name. Both are read per request, so changes apply at once.
+// name. Both are read per request, so changes apply at once. Without either,
+// see openRefused.
 func (s *server) requireLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.conf.Get().OIDC.Enabled() {
+		c := s.conf.Get()
+		if c.OIDC.Enabled() {
 			if s.webUser(r) != "" {
 				next.ServeHTTP(w, r)
 				return
@@ -190,17 +218,99 @@ func (s *server) requireLogin(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, errors.New("signed out; sign in again"))
 			return
 		}
-		if pw := s.conf.Get().Password; pw != "" {
-			_, given, _ := r.BasicAuth()
-			want, got := sha256.Sum256([]byte(pw)), sha256.Sum256([]byte(given))
-			if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-				w.Header().Set("WWW-Authenticate", `Basic realm="unified", charset="UTF-8"`)
-				http.Error(w, "login required", http.StatusUnauthorized)
+		if c.Password == "" {
+			if why := s.openRefused(c, r); why != "" {
+				noPasswordPage(w, r, why)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		// A request without a password is no guess; the browser asks for
+		// one when it gets the 401.
+		_, given, guessed := r.BasicAuth()
+		if guessed {
+			if ok, wait := s.guesses.try(r); !ok {
+				w.Header().Set("Retry-After", retryAfter(wait))
+				writeError(w, http.StatusTooManyRequests, errors.New(tooManyGuesses(wait)))
 				return
 			}
 		}
+		want, got := sha256.Sum256([]byte(c.Password)), sha256.Sum256([]byte(given))
+		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="unified", charset="UTF-8"`)
+			http.Error(w, "login required", http.StatusUnauthorized)
+			return
+		}
+		if guessed {
+			s.guesses.refund(r)
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// openRefused says why the web UI, without a password or OIDC, is not served
+// to a request, or "" to serve it. Listening on the network, anyone there
+// could read every API key in it and change everything. On loopback only,
+// it is still refused at a host name other than localhost: a page that
+// points its own name at 127.0.0.1 (DNS rebinding) could otherwise read
+// it from the browser of someone on this machine. allow_no_password, for
+// when something in front of unified decides who gets in, turns both off.
+func (s *server) openRefused(c *config.Config, r *http.Request) string {
+	switch {
+	case c.AllowNoPassword:
+		return ""
+	case s.exposed:
+		return "unified can be reached from the network but has no password, so anyone who reaches it could read every API key in it and change everything."
+	case !localHost(r.Host):
+		return fmt.Sprintf("unified has no password, so it only answers at localhost or an IP address, not at %q: a web page could otherwise reach it through DNS rebinding.", r.Host)
+	}
+	return ""
+}
+
+// setPasswordHint says how to set a password, where the settings page that
+// otherwise does it can't be opened.
+const setPasswordHint = "set password in config.toml, or UNIFIED_PASSWORD in the container's environment, and restart unified; " +
+	"or sign in with OIDC ([oidc] in config.toml). If something in front of unified already decides who gets in, " +
+	"set allow_no_password = true (UNIFIED_ALLOW_NO_PASSWORD=true) instead."
+
+// noPasswordPage tells why the web UI is not served, and how to fix that: as
+// a page in the browser, and as an error to the API.
+func noPasswordPage(w http.ResponseWriter, r *http.Request, why string) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeError(w, http.StatusForbidden, fmt.Errorf("%s To use it, %s", why, setPasswordHint))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusForbidden)
+	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set a password - unified</title>
+<body style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 16px;line-height:1.5">
+<h1 style="font-size:1.3rem">Set a password first</h1><p>%s</p><p>To use it, %s</p></body>`,
+		html.EscapeString(why), html.EscapeString(setPasswordHint))
+}
+
+// loopbackOnly reports whether a listener only takes connections from this
+// machine.
+func loopbackOnly(addr net.Addr) bool {
+	tcp, ok := addr.(*net.TCPAddr)
+	return ok && tcp.IP.IsLoopback()
+}
+
+// localHost reports whether a Host header names unified in a way no other
+// site can: localhost, or an IP address. A browser sends a site's own name
+// even when that site's DNS points it at this machine.
+func localHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	// Without a Host at all, as from HTTP/1.0 clients, it is no browser.
+	return host == "" || strings.EqualFold(host, "localhost")
 }
 
 // health is for container health checks: 200 while torrents can run, 503
@@ -226,6 +336,14 @@ func writeError(w http.ResponseWriter, code int, err error) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	// A form on another site can send text/plain or form data without the
+	// browser asking first, but not JSON. Should a request from one ever get
+	// past the check in routes, it is still refused here. The web UI always
+	// says it sends JSON.
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, errors.New("send the body as JSON, with Content-Type: application/json"))
+		return false
+	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid request: %w", err))
 		return false
@@ -899,6 +1017,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"onImportUrl":      c.OnImportURL,
 		"jellyfinUrl":      c.JellyfinURL,
 		"jellyfinApiKey":   c.JellyfinAPIKey,
+		"seerrOrigins":     nonNil(c.SeerrOrigins),
 		"episodeNumbering": c.EpisodeNumbering,
 		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      live.Password != "",
@@ -951,6 +1070,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		OnImportURL   *string             `json:"onImportUrl"`
 		JellyfinURL   *string             `json:"jellyfinUrl"`
 		JellyfinKey   *string             `json:"jellyfinApiKey"`
+		SeerrOrigins  *[]string           `json:"seerrOrigins"`
 		Numbering     *string             `json:"episodeNumbering"`
 		Naming        *namingView         `json:"naming"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
@@ -1083,6 +1203,14 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("the Jellyfin address must start with http:// or https://")
 			}
 			c.JellyfinURL = u
+		}
+		if req.SeerrOrigins != nil {
+			c.SeerrOrigins = nil
+			for _, o := range *req.SeerrOrigins {
+				if o = strings.TrimSpace(o); o != "" {
+					c.SeerrOrigins = append(c.SeerrOrigins, o)
+				}
+			}
 		}
 		if req.TraktClientID != nil {
 			c.TraktClientID = strings.TrimSpace(*req.TraktClientID)

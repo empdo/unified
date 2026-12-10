@@ -4,9 +4,11 @@ package config
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,10 +80,20 @@ type Config struct {
 	VPNInterface string `toml:"vpn_interface"`
 	// Password for the web UI; empty means no login.
 	Password string `toml:"password"`
+	// Serve the web UI without a password or OIDC even where it can be
+	// reached from the network, for when something in front of unified,
+	// such as a proxy that signs people in, decides who gets in. Without it,
+	// unified does not serve an open web UI to the network.
+	AllowNoPassword bool `toml:"allow_no_password"`
 	// Address of a Jellyfin server, e.g. "http://jellyfin:8096". When set,
 	// apps made for Seerr (mako, Streamyfin) can request movies and shows
 	// from unified, signing in with their Jellyfin account.
 	JellyfinURL string `toml:"jellyfin_url"`
+	// Web apps on other sites that may call the Seerr API from a browser,
+	// such as "https://mako.example.com". Browsers only let a page on another
+	// site read unified's answers, and send it the session cookie, when its
+	// origin is listed. Apps on phones and TVs don't need to be.
+	SeerrOrigins []string `toml:"seerr_origins"`
 	// An API key from Jellyfin (Dashboard → API Keys), so unified can tell it
 	// about new and deleted files and subtitles. Empty leaves Jellyfin to
 	// find them by its own scans.
@@ -426,15 +438,25 @@ on_import_url = ""
 # "ip -br addr" while connected to see the name. Leave empty to not bind.
 vpn_interface = ""
 
-# Password for the web UI (any user name works). Leave empty for no login,
-# e.g. when Home Assistant handles access.
+# Password for the web UI (any user name works). Leave empty for no login, but
+# then the web UI only works on this machine (127.0.0.1): when unified listens
+# on the network, as in the container, it asks for a password to be set first.
 password = ""
+# Serve the web UI without a password even on the network, because something
+# in front of unified decides who gets in, e.g. a proxy that signs people in,
+# or Home Assistant. Anyone who gets past that can read every API key in
+# unified. The container's UNIFIED_ALLOW_NO_PASSWORD=true does the same.
+allow_no_password = false
 
 # Lets apps made for Seerr/Jellyseerr (such as mako and Streamyfin) request
 # movies and shows from unified: point them at this server as their Seerr
 # server. They sign in with their account on this Jellyfin server. Empty
 # turns it off.
 jellyfin_url = "http://jellyfin:8096"
+# Web apps on other sites that may use this from a browser, such as mako on
+# the web, by the address they are opened at: e.g. ["https://mako.example.com"].
+# Apps on phones and TVs don't need to be listed.
+seerr_origins = []
 # An API key from Jellyfin (Dashboard → API Keys), so new movies, episodes and
 # subtitles show up in Jellyfin at once, without waiting for its next scan.
 jellyfin_api_key = ""
@@ -664,6 +686,13 @@ func (c *Config) normalize() error {
 	if _, _, err := ParseWindow(c.AltSchedule); err != nil {
 		return fmt.Errorf("alt_schedule: %w", err)
 	}
+	for i, o := range c.SeerrOrigins {
+		canon, err := Origin(o)
+		if err != nil {
+			return fmt.Errorf("seerr_origins: %w", err)
+		}
+		c.SeerrOrigins[i] = canon
+	}
 	if len(c.Quality.Resolutions) == 0 {
 		c.Quality.Resolutions = []string{"1080p", "720p"}
 	}
@@ -708,8 +737,9 @@ func (c *Config) normalize() error {
 
 // The container sets these from its own settings.
 var envOverrides = map[string]string{
-	"password":      "UNIFIED_PASSWORD",
-	"vpn_interface": "UNIFIED_VPN_INTERFACE",
+	"password":          "UNIFIED_PASSWORD",
+	"vpn_interface":     "UNIFIED_VPN_INTERFACE",
+	"allow_no_password": "UNIFIED_ALLOW_NO_PASSWORD",
 }
 
 func applyEnv(c *Config) {
@@ -718,6 +748,10 @@ func applyEnv(c *Config) {
 	}
 	if v := os.Getenv(envOverrides["password"]); v != "" {
 		c.Password = v
+	}
+	// Only a clear yes turns the check off; anything else leaves it on.
+	if yes, err := strconv.ParseBool(os.Getenv(envOverrides["allow_no_password"])); err == nil && yes {
+		c.AllowNoPassword = true
 	}
 }
 
@@ -732,6 +766,7 @@ func (c *Config) clone() *Config {
 	n.Indexers = slices.Clone(c.Indexers)
 	n.Quality.PreferLanguages = slices.Clone(c.Quality.PreferLanguages)
 	n.OIDC.Users = slices.Clone(c.OIDC.Users)
+	n.SeerrOrigins = slices.Clone(c.SeerrOrigins)
 	n.Profiles = slices.Clone(c.Profiles)
 	for i := range n.Profiles {
 		n.Profiles[i].Resolutions = slices.Clone(c.Profiles[i].Resolutions)
@@ -828,6 +863,28 @@ func expandHome(p string) string {
 		}
 	}
 	return p
+}
+
+// Origin is a web origin, scheme://host[:port], as browsers send it in the
+// Origin header: in lower case, without a trailing slash or the scheme's
+// default port, so two ways of writing the same origin compare equal.
+func Origin(s string) (string, error) {
+	u, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(s), "/"))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("%q is not an origin such as https://mako.example.com", s)
+	}
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if scheme == "http" && port == "80" || scheme == "https" && port == "443" {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host, nil
 }
 
 // slug makes an id out of a name: "4K HDR" → "4k-hdr".

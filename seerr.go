@@ -83,17 +83,35 @@ func (s *server) seerrRoutes() http.Handler {
 	// apps looking for Seerr here move on.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Apps that run in a browser, such as mako on the web, call from
-		// another origin with the session cookie.
-		if origin := r.Header.Get("Origin"); origin != "" {
+		// another origin with the session cookie. Only those listed in
+		// seerr_origins may: were every origin let in, any page someone
+		// signed in here visits could act and read as them, and delete
+		// files as a Jellyfin admin.
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			w.Header().Add("Vary", "Origin")
+		}
+		switch {
+		case origin != "" && s.seerrOriginAllowed(origin):
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
-			h.Add("Vary", "Origin")
 			if r.Method == http.MethodOptions {
 				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 				h.Set("Access-Control-Allow-Headers", "Content-Type, Accept, X-Api-Key")
 				h.Set("Access-Control-Max-Age", "600")
 				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		case origin != "" && r.Method == http.MethodOptions:
+			seerrError(w, http.StatusForbidden, "This site may not use unified's Seerr API: add its address to seerr_origins in unified's config.")
+			return
+		default:
+			// A page on a site not listed cannot read the answers, but a
+			// form on it could still send a request in someone's name.
+			// Native apps send no Origin, and pass.
+			if err := seerrCrossOrigin.Check(r); err != nil {
+				seerrError(w, http.StatusForbidden, "This site may not use unified's Seerr API: add its address to seerr_origins in unified's config.")
 				return
 			}
 		}
@@ -103,6 +121,18 @@ func (s *server) seerrRoutes() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// seerrCrossOrigin refuses writes from pages on sites not in seerr_origins.
+// It lets through requests without an Origin or Sec-Fetch-Site header, as
+// apps on phones and TVs send them, and those from unified's own site.
+var seerrCrossOrigin = http.NewCrossOriginProtection()
+
+// seerrOriginAllowed reports whether a page at an origin, as browsers send it
+// in the Origin header, may call the Seerr API: whether seerr_origins has it.
+func (s *server) seerrOriginAllowed(origin string) bool {
+	o, err := config.Origin(origin)
+	return err == nil && slices.Contains(s.conf.Get().SeerrOrigins, o)
 }
 
 // seerrError answers as Seerr does, with a message apps show as it is.
@@ -177,7 +207,17 @@ func (s *server) seerrSignIn(w http.ResponseWriter, r *http.Request) {
 		seerrError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
+	// Taken before asking Jellyfin, which takes a moment, so guesses sent
+	// all at once count too.
+	if ok, wait := s.guesses.try(r); !ok {
+		w.Header().Set("Retry-After", retryAfter(wait))
+		seerrError(w, http.StatusTooManyRequests, tooManyGuesses(wait))
+		return
+	}
 	u, err := s.jellyfin().SignIn(req.Username, req.Password)
+	if !errors.Is(err, jellyfin.ErrDenied) {
+		s.guesses.refund(r)
+	}
 	s.startSession(w, r, u, err)
 }
 
@@ -202,6 +242,9 @@ func (s *server) seerrQuickConnectDone(w http.ResponseWriter, r *http.Request) {
 		seerrError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
+	// Not counted as a wrong password: the secret is Jellyfin's own long
+	// random one, which nobody guesses, and apps may ask again and again
+	// while the code waits to be approved.
 	u, err := s.jellyfin().QuickConnectUser(req.Secret)
 	s.startSession(w, r, u, err)
 }
@@ -229,14 +272,16 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Over HTTPS the cookie is also sent by apps on other sites, such as
-	// mako in a browser; browsers only allow that for secure cookies.
 	cookie := &http.Cookie{
 		Name: seerrCookie, Value: token, Path: "/", Expires: expires, HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
+		Secure: secureRequest(r), SameSite: http.SameSiteLaxMode,
 	}
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		cookie.Secure, cookie.SameSite = true, http.SameSiteNoneMode
+	// An app on another site listed in seerr_origins, such as mako in a
+	// browser, needs its calls to carry the cookie. Browsers only allow
+	// that over HTTPS, and only it gets such a cookie: for everyone else,
+	// pages on other sites can't make use of it.
+	if cookie.Secure && s.seerrOriginAllowed(r.Header.Get("Origin")) {
+		cookie.SameSite = http.SameSiteNoneMode
 	}
 	http.SetCookie(w, cookie)
 	s.run.logf("%s signed in to make requests", u.Name)
