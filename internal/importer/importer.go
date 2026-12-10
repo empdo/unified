@@ -3,6 +3,7 @@
 package importer
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"unified/internal/config"
 	"unified/internal/release"
@@ -132,16 +134,20 @@ func Import(cfg *config.Config, m store.Media, items []store.Item, torrentName s
 		if err := link(filepath.Join(cfg.DownloadDir, v.Path), dest); err != nil {
 			return out, fmt.Errorf("importing %s: %w", v.Path, err)
 		}
-		// Subtitles of whatever this replaced would be out of sync with it.
-		for _, old := range sidecars(dest) {
-			os.Remove(old)
-		}
 		stem := strings.TrimSuffix(dest, filepath.Ext(dest))
 		taken := map[string]bool{}
 		for _, sub := range subs[it.ID] {
 			name := subtitleName(stem, v.Path, sub.Path, taken)
 			if err := link(filepath.Join(cfg.DownloadDir, sub.Path), name); err != nil {
 				return out, fmt.Errorf("importing %s: %w", sub.Path, err)
+			}
+		}
+		// Subtitles of whatever this replaced would be out of sync with it.
+		// They go only now, so that an import failing on its subtitles leaves
+		// them with the old video, which stays when its name differs.
+		for _, old := range sidecars(dest) {
+			if !taken[old] {
+				os.Remove(old)
 			}
 		}
 		out = append(out, Result{ItemID: it.ID, Dest: dest, Root: root})
@@ -433,51 +439,116 @@ func clean(s string) string {
 }
 
 // link hardlinks src to dst, falling back to a copy when they are on
-// different filesystems. An existing dst is replaced.
+// different filesystems. An existing dst is replaced, but only once its
+// replacement is complete: the new file is made under a temporary name beside
+// dst and renamed over it, so a failed hardlink and copy, as on a full disk,
+// leave the file the library had.
 func link(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+	// Renaming a hardlink over another link to the same file does nothing
+	// and would leave the temporary name behind, so a file already in place
+	// stays as it is.
+	if s, err := os.Stat(src); err == nil {
+		if d, err := os.Stat(dst); err == nil && os.SameFile(s, d) {
+			return nil
+		}
+	}
+	tmp := tempName(dst)
+	if err := linkFile(src, tmp); err != nil {
+		tmp = tempName(dst)
+		if err := copyFile(src, tmp); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
 		return err
 	}
-	if err := os.Link(src, dst); err == nil {
-		return nil
+	return nil
+}
+
+// linkFile makes a hardlink. It is a variable so tests can make it fail, as
+// it does across filesystems, to exercise the copy.
+var linkFile = os.Link
+
+// tempName is a name beside dst for building its replacement in. The leading
+// dot keeps it out of the library scan and media servers, the suffix tells
+// what it is should a crash leave it behind, and the random part keeps it from
+// meeting a library file or another import's. A long name is shortened so the
+// temporary one stays within the file system's limit on name length.
+func tempName(dst string) string {
+	base := filepath.Base(dst)
+	for len(base) > 100 {
+		_, size := utf8.DecodeLastRuneInString(base)
+		base = base[:len(base)-size]
 	}
+	return filepath.Join(filepath.Dir(dst), "."+base+"."+rand.Text()+".unified-tmp")
+}
+
+// copyFile copies src to a new file tmp, synced to disk so that once renamed
+// over a library file, a power cut cannot leave a truncated one in its place.
+// A failed copy is removed.
+func copyFile(src, tmp string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".part"
-	out, err := os.Create(tmp)
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(tmp)
-		return err
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
 	}
-	if err := out.Close(); err != nil {
-		os.Remove(tmp)
-		return err
+	if cerr := out.Close(); err == nil {
+		err = cerr
 	}
-	return os.Rename(tmp, dst)
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 // RemoveReplaced deletes a library file another has replaced, with its
 // subtitles. Its copy in the download folder, which may still seed, stays.
+// Subtitles named after another video beside it, as when a .mkv replaced a
+// .mp4 of the same name, are that video's, the ones Import placed for it, and
+// stay too.
 func RemoveReplaced(cfg *config.Config, path string) error {
 	if within(path, []string{cfg.MoviesDir, cfg.TVDir}) == "" {
 		return fmt.Errorf("%s is not in the library folders", path)
 	}
-	for _, p := range append(sidecars(path), path) {
+	remove := []string{path}
+	if !namesake(path) {
+		remove = append(sidecars(path), path)
+	}
+	for _, p := range remove {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
 	return nil
+}
+
+// namesake reports whether another video in a library video's folder has its
+// name but for the extension, so that subtitles named after one are named
+// after the other as well.
+func namesake(video string) bool {
+	base := filepath.Base(video)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	entries, _ := os.ReadDir(filepath.Dir(video))
+	for _, e := range entries {
+		n := e.Name()
+		ext := filepath.Ext(n)
+		if n != base && videoExts[strings.ToLower(ext)] && strings.TrimSuffix(n, ext) == stem {
+			return true
+		}
+	}
+	return false
 }
 
 // Delete removes library files, with their subtitles, and the download
