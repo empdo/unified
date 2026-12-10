@@ -115,6 +115,7 @@ func (r *Runner) step(a *activeDownload) (finished bool, err error) {
 		}
 		engine.Download(a.t, a.skip)
 		a.started = true
+		r.writeStrms(a)
 	}
 	if done, _ := a.bytes(); done != a.lastDone {
 		a.lastDone, a.progress = done, time.Now()
@@ -304,6 +305,9 @@ func (r *Runner) finishImport(d importDone) error {
 			}
 		}
 	}
+	// The real files take the place of the .strm files, in one change for
+	// Jellyfin.
+	dests = append(dests, r.clearStrms(a.dl.ID)...)
 	r.reportChanged(dests)
 	if len(imported) > 0 {
 		r.notify("Imported", library.Describe(m, imported)+" is in your library.")

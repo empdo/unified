@@ -990,6 +990,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"jellyfinApiKey":   c.JellyfinAPIKey,
 		"seerrOrigins":     nonNil(c.SeerrOrigins),
 		"episodeNumbering": c.EpisodeNumbering,
+		"strmUrl":          c.StrmURL,
 		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      s.passwordSet(),
 		"oidcIssuer":       oidcIssuer(live),
@@ -1046,6 +1047,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		JellyfinKey   *string             `json:"jellyfinApiKey"`
 		SeerrOrigins  *[]string           `json:"seerrOrigins"`
 		Numbering     *string             `json:"episodeNumbering"`
+		StrmURL       *string             `json:"strmUrl"`
 		Naming        *namingView         `json:"naming"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
 		Requests      *requestSettings    `json:"requests"`
@@ -1185,6 +1187,10 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.JellyfinKey != nil {
 			c.JellyfinAPIKey = strings.TrimSpace(*req.JellyfinKey)
+		}
+		if req.StrmURL != nil {
+			// Checked, and trimmed of a trailing /, with the rest of the config.
+			c.StrmURL = *req.StrmURL
 		}
 		if req.JellyfinURL != nil {
 			u := strings.TrimRight(strings.TrimSpace(*req.JellyfinURL), "/")

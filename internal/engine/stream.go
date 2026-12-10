@@ -6,6 +6,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/url"
+	"path"
+	"strconv"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
@@ -60,3 +63,14 @@ func OpenFile(ctx context.Context, t *torrent.Torrent, index int) (torrent.Reade
 	})
 	return r, f, nil
 }
+
+// StreamLink is the path, relative to unified's address, at which a
+// player plays the file at index in a download's torrent, given the
+// download's stream token (see store.StreamToken); name is the file's, for
+// players to show.
+func StreamLink(token string, index int, name string) string {
+	return "stream/" + token + "/" + strconv.Itoa(index) + "/" + url.PathEscape(name)
+}
+
+// FileName is the name of a torrent's file, without its folders.
+func FileName(f *torrent.File) string { return path.Base(f.DisplayPath()) }

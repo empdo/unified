@@ -71,7 +71,7 @@ func newSeedRunner(t *testing.T, cfg *config.Config, st *store.Store) *Runner {
 	t.Cleanup(eng.Close)
 	return &Runner{
 		ctx: context.Background(), cfg: func() *config.Config { return cfg }, st: st, eng: eng,
-		active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{},
+		active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}, strms: map[int64][]string{},
 	}
 }
 

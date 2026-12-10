@@ -31,6 +31,7 @@ const toForm = (s: Settings): Form => ({
   jellyfinUrl: s.jellyfinUrl,
   jellyfinApiKey: s.jellyfinApiKey,
   episodeNumbering: s.episodeNumbering,
+  strmUrl: s.strmUrl,
   naming: s.naming,
   subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
   requests: s.requests,
@@ -47,7 +48,7 @@ const TABS = [
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'seedWhileInLibrary', 'seedDays', 'minSeedHours', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord, after import', keys: ['notifyURL', 'onImportUrl'] },
-  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering', 'naming', 'requests'] },
+  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'strmUrl', 'episodeNumbering', 'naming', 'requests'] },
   { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
@@ -128,6 +129,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         jellyfinUrl: form.jellyfinUrl.trim(),
         jellyfinApiKey: form.jellyfinApiKey.trim(),
         episodeNumbering: form.episodeNumbering,
+        strmUrl: form.strmUrl.trim(),
         naming: form.naming,
         subtitles: {
           ...form.subtitles,
