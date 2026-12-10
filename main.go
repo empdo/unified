@@ -19,6 +19,7 @@ import (
 	"unified/internal/config"
 	"unified/internal/engine"
 	"unified/internal/library"
+	"unified/internal/lock"
 	"unified/internal/password"
 	"unified/internal/release"
 	"unified/internal/runner"
@@ -94,6 +95,16 @@ func dispatch(cmd string, args []string) error {
 		return err
 	}
 	defer st.Close()
+	// The torrent client shares the download folder, its piece records and
+	// the port, so only one process may run it. The other commands only use
+	// the database, which is fine beside a running server.
+	if cmd == "serve" || cmd == "run" || cmd == "get" {
+		release, err := lock.Take(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
