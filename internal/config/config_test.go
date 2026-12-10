@@ -1,8 +1,12 @@
 package config
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -246,5 +250,325 @@ func TestLogSettings(t *testing.T) {
 	t.Setenv("UNIFIED_LOG_LEVEL", "debug")
 	if c, err := Load(path); err != nil || c.LogLevel != "debug" {
 		t.Errorf("from the environment: %q, %v", c.LogLevel, err)
+	}
+}
+
+// commented is a config with comments everywhere, in styles a person writes.
+const commented = `# My unified config.
+# Do not share it.
+
+data_dir     = "/d"   # where the database is
+download_dir = "/m/downloads"
+movies_dir   = '/m/movies'
+tv_dir = "/m/tv"
+seed_ratio = 2   # a whole number for a float
+
+# The VPN.
+vpn_interface = "wg0"
+
+[quality]
+# Best first.
+resolutions = [
+  "1080p",   # the usual
+  "720p",
+]
+max_movie_gb = 15.0
+
+[naming]
+show_folder = """
+{title}"""
+
+# Profiles come first.
+[[profile]]
+id = "1080p"
+name = "1080p"   # the default
+resolutions = ["1080p", "720p"]
+max_movie_gb = 15.0
+
+[[profile]]
+id = "4k"
+name = "4K"
+resolutions = ["2160p"]
+
+# Indexers, one block each.
+[[indexer]]
+name = "a"   # first
+url = "http://a/api"
+api_key = "ka"
+
+# The second one.
+[[indexer]]
+name = "b"
+url = "http://b/api"
+api_key = "kb"
+
+[[indexer]]
+name = "c"
+url = "http://c/api"
+api_key = "kc"
+# trailing comment
+`
+
+func saveAndCheck(t *testing.T, start string, change func(*Config)) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(start), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Update(func(c *Config) error { change(c); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re, err := loadFile(path)
+	if err != nil {
+		t.Fatalf("saved file does not load: %v\n%s", err, got)
+	}
+	if !reflect.DeepEqual(re, l.File()) {
+		t.Errorf("saved file reads back as\n%+v\nwant\n%+v\nfile:\n%s", re, l.File(), got)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("saved file mode %v, want 0600", info.Mode().Perm())
+	}
+	return string(got)
+}
+
+func TestSaveKeepsComments(t *testing.T) {
+	got := saveAndCheck(t, commented, func(c *Config) { c.TMDBKey = "k"; c.MaxDownloadGB = 5 })
+	for _, keep := range []string{
+		"# My unified config.\n# Do not share it.\n\ndata_dir     = \"/d\"   # where the database is\n",
+		"movies_dir   = '/m/movies'\n",
+		"seed_ratio = 2   # a whole number for a float\n",
+		"# The VPN.\nvpn_interface = \"wg0\"\n",
+		"# Best first.\nresolutions = [\n  \"1080p\",   # the usual\n  \"720p\",\n]\n",
+		"show_folder = \"\"\"\n{title}\"\"\"\n",
+		"# Profiles come first.\n[[profile]]\n",
+		"name = \"1080p\"   # the default\n",
+		"# The second one.\n[[indexer]]\n",
+		"\n# trailing comment\n",
+		`tmdb_api_key = "k"`,
+	} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("saved file lost %q:\n%s", keep, got)
+		}
+	}
+}
+
+func TestSaveChangesValuesInPlace(t *testing.T) {
+	got := saveAndCheck(t, commented, func(c *Config) {
+		c.DataDir = "/other"
+		c.VPNInterface = ""
+		c.Quality.MinSeeders = 7
+		c.Naming.ShowFolder = "{title} ({year})"
+		c.Profiles[0].Name = "HD"
+	})
+	for _, want := range []string{
+		"data_dir     = \"/other\"   # where the database is\n",
+		"# The VPN.\nvpn_interface = \"\"\n",
+		"# Best first.\nresolutions = [\n  \"1080p\",   # the usual\n  \"720p\",\n]\n",
+		"min_seeders = 7\n",
+		"name = \"HD\"   # the default\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "[[indexer]]") != 3 || strings.Count(got, "# Indexers, one block each.") != 1 {
+		t.Errorf("indexers disturbed:\n%s", got)
+	}
+}
+
+func TestSaveArraysOfTables(t *testing.T) {
+	ix := func(name string) Indexer {
+		return Indexer{Name: name, URL: "http://" + name + "/api", APIKey: "k" + name}
+	}
+	for name, change := range map[string]func(*Config){
+		"remove first":  func(c *Config) { c.Indexers = c.Indexers[1:] },
+		"remove middle": func(c *Config) { c.Indexers = []Indexer{c.Indexers[0], c.Indexers[2]} },
+		"remove last":   func(c *Config) { c.Indexers = c.Indexers[:2] },
+		"remove all":    func(c *Config) { c.Indexers = nil },
+		"add":           func(c *Config) { c.Indexers = append(c.Indexers, ix("d")) },
+		"add first":     func(c *Config) { c.Indexers = append([]Indexer{ix("z")}, c.Indexers...) },
+		"add middle":    func(c *Config) { c.Indexers = []Indexer{c.Indexers[0], ix("m"), c.Indexers[1], c.Indexers[2]} },
+		"reverse":       func(c *Config) { slices.Reverse(c.Indexers) },
+		"swap two":      func(c *Config) { c.Indexers[0], c.Indexers[1] = c.Indexers[1], c.Indexers[0] },
+		"replace one":   func(c *Config) { c.Indexers[1] = ix("q") },
+		"replace all":   func(c *Config) { c.Indexers = []Indexer{ix("x"), ix("y")} },
+		"remove and add": func(c *Config) {
+			c.Indexers = []Indexer{c.Indexers[0], c.Indexers[2], ix("e"), ix("f")}
+		},
+		"profiles": func(c *Config) {
+			c.Profiles = []Profile{{ID: "new", Name: "New", Resolutions: []string{"720p"}}, c.Profiles[1]}
+		},
+		"no profiles": func(c *Config) { c.Profiles = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := saveAndCheck(t, commented, change)
+			if !strings.HasPrefix(got, "# My unified config.\n# Do not share it.\n") || !strings.Contains(got, "show_folder = \"\"\"\n{title}\"\"\"\n") {
+				t.Errorf("the rest of the file changed:\n%s", got)
+			}
+		})
+	}
+	// An indexer that stays keeps the comment above it.
+	got := saveAndCheck(t, commented, func(c *Config) { c.Indexers = c.Indexers[1:] })
+	if strings.Contains(got, `name = "a"`) || strings.Contains(got, "# first") || !strings.Contains(got, "# The second one.\n[[indexer]]\nname = \"b\"") {
+		t.Errorf("removing the first indexer:\n%s", got)
+	}
+}
+
+func TestSaveStrings(t *testing.T) {
+	for _, s := range []string{
+		`say "hi"`, "two\nlines", `back\slash`, "tab\there", "åäö ✓ 日本語", "emoji 🎬", `'single'`, `"""`, "'''", "# not a comment", "a = b", "[x]", "",
+		"ends with quote\"", "\x01control",
+	} {
+		t.Run(s, func(t *testing.T) {
+			got := saveAndCheck(t, commented, func(c *Config) {
+				c.TMDBKey = s
+				c.NotifyURL = s
+				c.Indexers[1].APIKey = s
+				c.Quality.BlockedGroups = []string{s, "x"}
+				c.Profiles[0].Name = "n" + s
+			})
+			if !strings.Contains(got, "# The second one.") || !strings.Contains(got, "# Best first.") {
+				t.Errorf("comments lost:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestSaveTemplate(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("UNIFIED_DATA_DIR", filepath.Join(dir, "data"))
+	t.Setenv("UNIFIED_MEDIA_DIR", filepath.Join(dir, "media"))
+	path := filepath.Join(dir, "config.toml")
+	if err := WriteTemplate(path); err != nil {
+		t.Fatal(err)
+	}
+	orig, _ := os.ReadFile(path)
+	got := saveAndCheck(t, string(orig), func(c *Config) {
+		c.TMDBKey = "key"
+		c.Indexers = append(c.Indexers, Indexer{Name: "n", URL: "http://n/api"})
+		c.Password = ""
+	})
+	// Every comment of the template is still there.
+	for _, line := range strings.Split(string(orig), "\n") {
+		if strings.HasPrefix(line, "#") && !strings.Contains(got, line) {
+			t.Errorf("template comment lost: %q", line)
+		}
+	}
+	if !strings.Contains(got, `tmdb_api_key = "key"`) {
+		t.Errorf("key not saved:\n%s", got)
+	}
+}
+
+func TestSaveSecondSaveIsStable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte(commented), 0o600)
+	l, err := NewLive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noop := func(c *Config) error { return nil }
+	l.Update(noop)
+	first, _ := os.ReadFile(path)
+	l.Update(noop)
+	second, _ := os.ReadFile(path)
+	if string(first) != string(second) {
+		t.Errorf("a second save changed the file:\n%s\n---\n%s", first, second)
+	}
+}
+
+func TestSaveFallsBackWhenFileIsOdd(t *testing.T) {
+	// A file the merge does not understand is written afresh.
+	got := saveAndCheck(t, "data_dir = \"/d\"\r\ndownload_dir = \"/m/downloads\"\r\nmovies_dir = \"/m/movies\"\r\ntv_dir = \"/m/tv\"\r\n", func(c *Config) { c.TMDBKey = "k" })
+	if !strings.Contains(got, `tmdb_api_key = "k"`) {
+		t.Errorf("not saved:\n%s", got)
+	}
+	// So is one with settings the program does not know.
+	got = saveAndCheck(t, "data_dir = \"/d\"\ndownload_dir = \"/m/downloads\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\nmystery = 1\n[unknown]\nx = 2\n", func(c *Config) { c.TMDBKey = "k" })
+	if strings.Contains(got, "mystery") || strings.Contains(got, "unknown") {
+		t.Errorf("unknown settings kept:\n%s", got)
+	}
+}
+
+func TestSaveDottedAndQuotedKeys(t *testing.T) {
+	start := "data_dir = \"/d\"\ndownload_dir = \"/m/downloads\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n" +
+		"naming.show_folder = \"{title}\"   # dotted\n\"seed_days\" = 3\n[ quality ]\nmin_seeders = 9 # tight\n"
+	got := saveAndCheck(t, start, func(c *Config) { c.Naming.ShowFolder = "x"; c.SeedDays = 4; c.Quality.MinSeeders = 1 })
+	for _, want := range []string{`naming.show_folder = "x"   # dotted`, `"seed_days" = 4.0`, `min_seeders = 1 # tight`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+}
+
+// TestSaveRandomEdits saves many random changes in a row, each on the file
+// the last one left, and checks every one reads back as saved.
+func TestSaveRandomEdits(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	words := []string{"a", "b", "c d", `q"uote`, "line\nbreak", "åäö", "#hash", `\`, "x = y", ""}
+	word := func() string { return words[rng.IntN(len(words))] }
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte(commented), 0o600)
+	l, err := NewLive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 300; i++ {
+		err := l.Update(func(c *Config) error {
+			for n := rng.IntN(3) + 1; n > 0; n-- {
+				switch rng.IntN(8) {
+				case 0:
+					c.Indexers = append(c.Indexers, Indexer{Name: "n" + word(), URL: "http://x/api", APIKey: word()})
+				case 1:
+					if len(c.Indexers) > 0 {
+						j := rng.IntN(len(c.Indexers))
+						c.Indexers = slices.Delete(c.Indexers, j, j+1)
+					}
+				case 2:
+					rng.Shuffle(len(c.Indexers), func(a, b int) { c.Indexers[a], c.Indexers[b] = c.Indexers[b], c.Indexers[a] })
+				case 3:
+					if len(c.Indexers) > 0 {
+						c.Indexers[rng.IntN(len(c.Indexers))].APIKey = word()
+					}
+				case 4:
+					c.Profiles = append(c.Profiles, Profile{ID: fmt.Sprint(i, n), Name: "p" + word(), Resolutions: []string{"720p"}})
+				case 5:
+					if len(c.Profiles) > 1 {
+						j := rng.IntN(len(c.Profiles))
+						c.Profiles = slices.Delete(c.Profiles, j, j+1)
+					}
+				case 6:
+					c.TMDBKey = word()
+					c.Quality.BlockedGroups = []string{word(), word()}
+				case 7:
+					c.NotifyURL = word()
+					c.Subtitles.Languages = []string{word()}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		re, err := loadFile(path)
+		if err != nil {
+			got, _ := os.ReadFile(path)
+			t.Fatalf("step %d: %v\n%s", i, err, got)
+		}
+		if !reflect.DeepEqual(re, l.File()) {
+			got, _ := os.ReadFile(path)
+			t.Fatalf("step %d: read back differs:\n%s", i, got)
+		}
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.HasPrefix(string(got), "# My unified config.\n# Do not share it.\n") || !strings.Contains(string(got), "# The VPN.") {
+		t.Errorf("comments lost after many saves:\n%s", got)
 	}
 }

@@ -312,7 +312,10 @@ to the rest. `min_seed_hours` holds every download back from stopping, by ratio
 or days, before it has seeded that long. A download whose files
 are gone from the download folder stops seeding. Indexers,
 the TMDB key, quality rules and the password can be changed there and apply
-at once; saving rewrites the config file (without its comments).
+at once. Saving edits the config file in place: your comments, blank lines and
+the order of the settings stay, and only the settings that changed are
+touched. If the file is in a form that cannot be edited that way, it is
+written afresh instead and loses its comments; the log says so.
 
 ## Build
 

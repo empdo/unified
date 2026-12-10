@@ -2,8 +2,10 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -865,16 +867,30 @@ func (l *Live) Update(change func(*Config) error) error {
 	return nil
 }
 
-// write replaces the config file. Comments from the original are lost.
+// write replaces the config file with one that holds c. The file's comments,
+// blank lines and key order are kept: only what changed is edited (see
+// mergeTOML). When that is not possible, because the file is new or in a
+// form the merge does not handle, the file is written afresh and its
+// comments are lost.
 func write(path string, c *Config) error {
+	var enc bytes.Buffer
+	if err := toml.NewEncoder(&enc).Encode(c); err != nil {
+		return err
+	}
+	body := "# unified configuration, saved from the settings page.\n\n" + enc.String()
+	if old, err := os.ReadFile(path); err == nil {
+		if merged, err := mergeTOML(string(old), enc.String()); err == nil {
+			body = merged
+		} else {
+			slog.Warn("saving the config without its comments", "path", path, "reason", err)
+		}
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	fmt.Fprintln(tmp, "# unified configuration, saved from the settings page.")
-	fmt.Fprintln(tmp)
-	if err := toml.NewEncoder(tmp).Encode(c); err != nil {
+	if _, err := tmp.WriteString(body); err != nil {
 		tmp.Close()
 		return err
 	}
