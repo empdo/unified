@@ -149,6 +149,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/releases/grab", s.grabRelease)
 	api.HandleFunc("POST /api/search", s.searchNow)
 	api.HandleFunc("POST /api/downloads/{id}/fail", s.failDownload)
+	api.HandleFunc("GET /api/downloads/{id}/stream", s.streamFiles)
 	api.HandleFunc("GET /api/blocklist", s.blocklist)
 	api.HandleFunc("POST /api/blocklist/remove", s.unblock)
 	api.HandleFunc("GET /api/settings", s.settings)
@@ -188,6 +189,10 @@ func (s *server) routes() http.Handler {
 
 	outer := http.NewServeMux()
 	outer.HandleFunc("GET /health", s.health)
+	// Players open these without signing in: the secret in the link is
+	// what lets them (see stream.go).
+	outer.HandleFunc("GET /stream/{token}/playlist.m3u", s.streamPlaylist)
+	outer.HandleFunc("GET /stream/{token}/{file}/{name}", s.stream)
 	outer.HandleFunc("GET /auth/login", s.oidcLogin)
 	outer.HandleFunc("GET /auth/callback", s.oidcCallback)
 	// So that a page elsewhere can't sign people out either.

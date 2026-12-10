@@ -78,6 +78,9 @@ var migrations = []migration{
 	// 16: the token of the session their sign-in opened in Jellyfin, kept
 	// to ask that with when there is no API key; '' for none.
 	statements(`ALTER TABLE users ADD COLUMN jellyfin_token TEXT NOT NULL DEFAULT ''`),
+	// 17: the secret in a download's stream links, which players open
+	// without signing in; '' until a link is first asked for.
+	statements(`ALTER TABLE downloads ADD COLUMN stream_token TEXT NOT NULL DEFAULT ''`),
 }
 
 // statements is a migration of plain SQL, one or more statements.
