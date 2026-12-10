@@ -15,6 +15,7 @@ short version is in the [README](../README.md).
 3. [Which release is chosen](#which-release-is-chosen)
 4. [Quality profiles, sizes and upgrades](#quality-profiles-sizes-and-upgrades)
 5. [Downloads, failures and the blocklist](#downloads-failures-and-the-blocklist)
+   - [Playing while it downloads](#playing-while-it-downloads)
 6. [Seeding](#seeding)
 7. [Sharing the network](#sharing-the-network)
 8. [VPN](#vpn)
@@ -263,6 +264,29 @@ is judged against the limit for every episode of the season (see
 [sizes](#quality-profiles-sizes-and-upgrades)), wanted or not, so its episodes
 are held to the size episodes one by one are. When no pack will do, the
 episodes are searched one by one.
+
+### Playing while it downloads
+
+A movie or episode can be played before its download is done. On the
+Downloads page, Play next to a download lists its video files, each with a
+link. Open the link in a player that plays network addresses: VLC (Media →
+Open Network Stream), mpv, Infuse, Kodi and others. For a season pack,
+"Download playlist" gives all its episodes in one `.m3u` file.
+
+What the player asks for is downloaded first, with a little more after it,
+and the rest of the torrent goes on downloading as before, rarest first. A
+read of what isn't there yet waits for it, so playback starts within seconds
+when the download is faster than the video (a 1080p WEB release needs about
+5 to 10 Mbit/s, a 4K remux much more), and skipping ahead waits a moment for
+that part. Files left out, as the unwanted episodes of a season pack, can't
+be played.
+
+A link works without signing in, since players can't: the long random part
+in it is what lets them, so share it only with whom you would let play it.
+It works for as long as the download is in the torrent client, also while it
+seeds; once it is done and no longer seeds, play the file in the library
+instead. Browsers play few of the files releases come as (no MKV), so the
+links are meant for players rather than for opening in a browser.
 
 ## Seeding
 

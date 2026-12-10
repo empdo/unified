@@ -729,6 +729,12 @@ table { width: 100%; border-collapse: collapse; }
   gap: 8px;
 }
 .download-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.download-head .actions { flex-shrink: 0; }
+.stream-links { display: flex; flex-direction: column; gap: 8px; }
+.stream-links p { margin: 0; }
+.list li.stream-file { flex-wrap: wrap; }
+.stream-what { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.stream-url { flex: 2 1 240px; min-width: 0; font-family: ui-monospace, monospace; font-size: 12px; }
 .download-head a { color: var(--text); font-weight: 600; }
 .list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); }

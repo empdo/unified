@@ -33,6 +33,8 @@ It has a web UI and a command line, and runs as a Docker image.
   1080p to 2160p), and checks for fakes and upscales.
 - Embedded BitTorrent client: uTP first, speed limits, queues, seeding by
   ratio or time, seeding rules per private tracker.
+- Play a movie or episode while it downloads, in VLC, mpv, Infuse or Kodi:
+  what the player needs next is downloaded first.
 - VPN binding: if the tunnel drops, traffic stops instead of leaking.
 - Downloads on an SSD and the library on an HDD, with a limit on the
   download folder.

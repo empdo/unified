@@ -9,6 +9,8 @@ import { useStatus } from '../status'
 export default function Downloads() {
   const status = useStatus()
   const action = useAction()
+  // The download whose play links are open.
+  const [playing, setPlaying] = useState<number | null>(null)
   if (!status) return <Spinner label="Loading…" />
   const s = status.status
 
@@ -50,13 +52,25 @@ export default function Downloads() {
               <a href={href(`/media/${p.mediaId}`)} className="release-name">
                 {p.name}
               </a>
-              <button className="button small" onClick={() => fail(p.id)} disabled={action.busy}>
-                <Busy on={action.pending === `fail${p.id}`}>Fail</Busy>
-              </button>
+              <div className="actions">
+                {p.hasInfo && (
+                  <button
+                    className="button small"
+                    aria-expanded={playing === p.id}
+                    onClick={() => setPlaying(playing === p.id ? null : p.id)}
+                  >
+                    Play
+                  </button>
+                )}
+                <button className="button small" onClick={() => fail(p.id)} disabled={action.busy}>
+                  <Busy on={action.pending === `fail${p.id}`}>Fail</Busy>
+                </button>
+              </div>
             </div>
             <ProgressBar percent={p.percent} />
             <div className="small muted">{progressText(p)}</div>
             {stuckReason(p) && <div className="small stuck">{stuckReason(p)}</div>}
+            {playing === p.id && <StreamLinks id={p.id} />}
           </div>
         ))}
       </section>
@@ -146,6 +160,68 @@ export default function Downloads() {
         </section>
       )}
     </>
+  )
+}
+
+/**
+ * Links to play a download's video files while it downloads, in VLC, mpv, Infuse, Kodi or another player that opens
+ * a network address. What isn't downloaded yet is fetched first when the player gets to it.
+ */
+function StreamLinks({ id }: { id: number }) {
+  const links = useData(() => api.streamFiles(id), [id], 5000)
+  const [copied, setCopied] = useState('')
+  if (links.error) return <Notice kind="error">{links.error}</Notice>
+  if (!links.data) return <Spinner label="Finding its video files…" />
+  const { files, playlist } = links.data
+  if (files.length === 0) return <p className="small muted">It has no video file to play.</p>
+  const full = (url: string) => new URL(url, document.baseURI).href
+  // The clipboard is only there on HTTPS and localhost; elsewhere the link is selected to copy by hand.
+  const canCopy = window.isSecureContext && !!navigator.clipboard
+  const copy = (url: string) =>
+    navigator.clipboard.writeText(full(url)).then(
+      () => setCopied(url),
+      () => setCopied(''),
+    )
+  return (
+    <div className="stream-links">
+      <p className="small muted">
+        Open a link in a player that plays network addresses (VLC: Media → Open Network Stream). It starts within
+        seconds when the download is faster than the video; skipping ahead waits a moment for that part. Anyone with a
+        link can play it, until the download stops seeding.
+      </p>
+      <ul className="list">
+        {files.map((f) => (
+          <li key={f.index} className="stream-file">
+            <span className="stream-what">
+              <span className="release-name">{f.name}</span>
+              <span className="small muted">
+                {f.size > 0 ? Math.floor((f.done / f.size) * 100) : 100}% of {bytes(f.size)}
+              </span>
+            </span>
+            <input
+              className="stream-url"
+              readOnly
+              value={full(f.url)}
+              aria-label={`Link to ${f.name}`}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            {canCopy && (
+              <button className="button small" onClick={() => copy(f.url)}>
+                {copied === f.url ? 'Copied' : 'Copy link'}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {files.length > 1 && (
+        <div className="actions">
+          <a className="button small" href={playlist} download>
+            Download playlist (.m3u)
+          </a>
+          <span className="small muted">all {files.length} in one, for VLC or mpv</span>
+        </div>
+      )}
+    </div>
   )
 }
 
