@@ -419,6 +419,9 @@ export interface Profile {
   resolutions: string[]
   maxMovieGB: number
   maxEpisodeGB: number
+  /** Largest release in MB per minute of runtime; 0 is none. Used instead of the GB sizes where the runtime is known. */
+  maxMovieMBPerMinute: number
+  maxEpisodeMBPerMinute: number
   /** A resolution to keep looking for after one less preferred was downloaded; empty: none. */
   upgradeUntil: string
   /** Replace a WEB file of the preferred resolution with a BluRay release. */

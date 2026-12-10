@@ -43,6 +43,9 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 		if err := st.UpsertItem(id, 0, 0, pick.Title, "", w); err != nil {
 			return id, 1, wanted, err
 		}
+		if err := storeRuntimes(cfg, st, id, kind, pick.ID, nil); err != nil {
+			slog.Warn(fmt.Sprintf("could not look up the runtime of %s: %v", pick.Title, err))
+		}
 		if m, err := st.Media(id); err == nil {
 			// Without them the movie is searched by its title.
 			if err := RefreshIDs(cfg, st, m); err != nil {
@@ -64,6 +67,9 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 			return id, 0, 0, err
 		}
 	}
+	if err := storeRuntimes(cfg, st, id, kind, pick.ID, episodes); err != nil {
+		slog.Warn(fmt.Sprintf("could not look up the runtime of %s: %v", pick.Title, err))
+	}
 	if m, err := st.Media(id); err == nil {
 		// Without it the show is searched by TMDB's numbering, which is
 		// right for most shows, so a failed lookup is not fatal.
@@ -72,6 +78,41 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 		}
 	}
 	return id, len(episodes), wanted, nil
+}
+
+// RefreshRuntimes looks up the runtime of a movie, or of a show and its
+// episodes, which releases are limited in size by, and stores them.
+func RefreshRuntimes(cfg *config.Config, st *store.Store, m store.Media) error {
+	var episodes []tmdb.Episode
+	if m.IsShow() {
+		var err error
+		if episodes, err = tmdb.New(cfg.TMDBKey).Episodes(m.TMDBID); err != nil {
+			return err
+		}
+	}
+	return storeRuntimes(cfg, st, m.ID, m.Kind, m.TMDBID, episodes)
+}
+
+// storeRuntimes stores the runtime TMDB gives a movie, or for a show the one
+// it gives its episodes in general and those of the episodes given. Episodes
+// have their own where TMDB knows it, which varies in a show with specials
+// or double episodes; the general one is for the rest.
+func storeRuntimes(cfg *config.Config, st *store.Store, id int64, kind string, tmdbID int, episodes []tmdb.Episode) error {
+	byEpisode := map[[2]int]int{}
+	for _, e := range episodes {
+		byEpisode[[2]int{e.Season, e.Number}] = e.Runtime
+	}
+	t, err := tmdb.New(cfg.TMDBKey).Title(kind, tmdbID)
+	if err != nil {
+		// The episodes' own runtimes are still worth keeping.
+		if len(byEpisode) > 0 {
+			if serr := st.SetRuntimes(id, 0, byEpisode); serr != nil {
+				return serr
+			}
+		}
+		return err
+	}
+	return st.SetRuntimes(id, t.RuntimeMinutes(), byEpisode)
 }
 
 // RefreshIDs looks up a movie's or show's ids on TheTVDB and IMDb, which
@@ -229,8 +270,30 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 		Season: season, Episode: episode, Count: 1,
 		TMDBID: m.TMDBID, TVDBID: m.TVDBID, IMDBID: m.IMDBID,
 	}
+	if !m.IsShow() {
+		w.Runtime = m.Runtime
+	}
 	if m.IsShow() && episode > 0 {
 		w.Absolute = Absolute(items, season, episode)
+	}
+	if m.IsShow() {
+		// A pack is as long as its episodes together; an episode with no
+		// runtime of its own is as long as the show's others in general.
+		w.Runtime = 0
+		for _, it := range items {
+			s, e := it.Scene()
+			if s != season || (episode > 0 && e != episode) {
+				continue
+			}
+			if it.Runtime > 0 {
+				w.Runtime += it.Runtime
+			} else if m.Runtime > 0 {
+				w.Runtime += m.Runtime
+			} else {
+				w.Runtime = 0 // not all known: no limit by runtime
+				break
+			}
+		}
 	}
 	if m.IsShow() && episode == 0 {
 		w.Count = 0

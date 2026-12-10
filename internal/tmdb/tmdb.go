@@ -71,6 +71,8 @@ type Episode struct {
 	Number  int
 	Title   string
 	AirDate string
+	// Minutes; 0 when TMDB gives none.
+	Runtime int
 }
 
 func (c *Client) get(path string, q url.Values, out any) error {
@@ -266,13 +268,14 @@ func (c *Client) Episodes(showID int) ([]Episode, error) {
 				Number  int    `json:"episode_number"`
 				Name    string `json:"name"`
 				AirDate string `json:"air_date"`
+				Runtime int    `json:"runtime"`
 			} `json:"episodes"`
 		}
 		if err := c.get(fmt.Sprintf("/tv/%d/season/%d", showID, s.Number), nil, &season); err != nil {
 			return nil, err
 		}
 		for _, e := range season.Episodes {
-			out = append(out, Episode{Season: s.Number, Number: e.Number, Title: e.Name, AirDate: e.AirDate})
+			out = append(out, Episode{Season: s.Number, Number: e.Number, Title: e.Name, AirDate: e.AirDate, Runtime: e.Runtime})
 		}
 	}
 	return out, nil

@@ -126,6 +126,10 @@ type Media struct {
 	// looked up, or when TMDB does not know them.
 	TVDBID int
 	IMDBID string
+	// A movie's runtime in minutes, or for a show what TMDB gives for its
+	// episodes in general, which an episode without a runtime of its own
+	// has; 0 when unknown.
+	Runtime int
 }
 
 func (m Media) IsShow() bool { return m.Kind == "show" }
@@ -157,6 +161,8 @@ type Item struct {
 	// the count again.
 	SearchMisses int
 	SearchedAt   time.Time
+	// Its runtime in minutes; 0 when unknown.
+	Runtime int
 }
 
 // TVDB returns the season and episode TheTVDB, and Jellyfin with its TVDB
@@ -247,6 +253,31 @@ func (s *Store) SetFolder(id int64, folder string) error {
 func (s *Store) SetExternalIDs(id int64, tvdb int, imdb string) error {
 	_, err := s.db.Exec(`UPDATE media SET tvdb_id = ?, imdb_id = ? WHERE id = ?`, tvdb, imdb, id)
 	return err
+}
+
+// SetRuntimes records a movie's runtime, or a show's general episode runtime
+// and the runtimes of its episodes by season and episode, in minutes. A
+// runtime of 0 keeps what is known.
+func (s *Store) SetRuntimes(id int64, runtime int, episodes map[[2]int]int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if runtime > 0 {
+		if _, err := tx.Exec(`UPDATE media SET runtime = ? WHERE id = ?`, runtime, id); err != nil {
+			return err
+		}
+	}
+	for k, minutes := range episodes {
+		if minutes <= 0 {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE items SET runtime = ? WHERE media_id = ? AND season = ? AND episode = ?`, minutes, id, k[0], k[1]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SetProfile gives a movie or show a quality profile; "" is the default.
@@ -354,12 +385,12 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]i
 	return tx.Commit()
 }
 
-const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile, folder, tvdb_id, imdb_id`
+const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile, folder, tvdb_id, imdb_id, runtime`
 
 func scanMedia(row interface{ Scan(...any) error }) (Media, error) {
 	var m Media
 	var aliases string
-	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile, &m.Folder, &m.TVDBID, &m.IMDBID)
+	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile, &m.Folder, &m.TVDBID, &m.IMDBID, &m.Runtime)
 	if aliases != "" {
 		m.Aliases = strings.Split(aliases, "\n")
 	}
@@ -392,7 +423,7 @@ func (s *Store) RemoveMedia(id int64) error {
 	return err
 }
 
-const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at, scene_absolute`
+const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at, scene_absolute, runtime`
 
 func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY media_id, season, episode`, args...)
@@ -404,7 +435,7 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	for rows.Next() {
 		var i Item
 		var searched string
-		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched, &i.SceneAbsolute); err != nil {
+		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched, &i.SceneAbsolute, &i.Runtime); err != nil {
 			return nil, err
 		}
 		if searched != "" {
