@@ -51,7 +51,7 @@ longer in the library. Each movie or show's page shows its own.
 
 Calendar lists the episodes of your shows by the day they air, six weeks at
 a time starting a week back, with what became of each: wanted, downloading,
-in the library. Earlier and Later page through the years; today is
+in the library. Earlier and Later move six weeks back or on; today is
 highlighted. Episodes are numbered as on the show's page. It is also
 `GET /api/calendar?from=2025-01-31&to=2025-03-13`. Movies are not on it, as
 unified does not keep when they are released.
