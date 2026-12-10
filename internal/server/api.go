@@ -94,7 +94,10 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	r.OnImported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
 	r.OnChanged = s.jelly.Changed
 	s.subs.changed = s.jelly.Changed
-	srv := &http.Server{Handler: s.routes()}
+	// Only the header read and idle keep-alive connections are limited. A whole-
+	// request ReadTimeout or a WriteTimeout would cut off the handlers that run
+	// for a long time (release search, scan, subtitle search, indexer tests).
+	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go srv.Serve(ln)
 	go s.fillArt(ctx)
 	go s.syncListsEvery(ctx, listInterval)
