@@ -950,6 +950,10 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	for _, ix := range c.Indexers {
 		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds, ix.SeedRatio, ix.MinSeedHours})
 	}
+	lastBackup := ""
+	if t := s.st.LastBackup(); !t.IsZero() {
+		lastBackup = t.Format(time.RFC3339)
+	}
 	writeJSON(w, map[string]any{
 		"tmdbKey":       c.TMDBKey,
 		"traktClientId": c.TraktClientID,
@@ -992,6 +996,9 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"passwordFromEnv": config.FromEnv("password"),
 		// Shown for reference; these change in the config file and need a restart.
 		"fixed": map[string]any{
+			"backupKeep":      c.BackupKeep,
+			"historyDays":     c.HistoryDays,
+			"lastBackup":      lastBackup,
 			"dataDir":         c.DataDir,
 			"downloadDir":     c.DownloadDir,
 			"moviesDir":       c.MoviesDir,

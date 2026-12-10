@@ -109,3 +109,20 @@ func (s *Store) History(q HistoryQuery) ([]Event, error) {
 	}
 	return out, rows.Err()
 }
+
+// TrimHistory deletes the events older than days, and returns how many it
+// deleted; 0 days deletes none. Nothing needs events that old: what the app
+// reads from the history is recent, the arrivals of the last week and the
+// day's count, or is the log itself. The one thing that read old events, the
+// migration that gave the blocklist its reasons, runs once, on a database
+// from before the reasons were kept, and before anything is trimmed.
+func (s *Store) TrimHistory(days int) (int64, error) {
+	if days <= 0 {
+		return 0, nil
+	}
+	res, err := s.db.Exec(`DELETE FROM history WHERE at < ?`, time.Now().AddDate(0, 0, -days).Format(time.RFC3339))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

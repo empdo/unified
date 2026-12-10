@@ -515,6 +515,12 @@ export interface Settings {
     vpnInterface: string
     vpnFromEnv: boolean
     configPath: string
+    /** How many daily backups of the database are kept; 0: backups are off. */
+    backupKeep: number
+    /** When the newest backup was made, RFC 3339; empty: none yet. */
+    lastBackup: string
+    /** Events older than this many days are deleted from the history; 0: kept for good. */
+    historyDays: number
   }
 }
 

@@ -364,6 +364,38 @@ the address Vite prints; API calls are forwarded to the running server.
 seeding until Ctrl-C, picking up what was seeding before. Interrupted
 downloads resume on the next run.
 
+## Backups
+
+The state of unified, what is in the library, what is wanted, the history, is
+one SQLite file, `unified.db` in `data_dir`. Once a day, while unified runs,
+it writes a copy of it to the `backups` folder there, as
+`daily-<date>-<time>.db`, and deletes the oldest until `backup_keep` of them
+(7 by default) remain. 0 turns backups off. Before an upgrade changes the
+database's schema, it also makes a copy named for the version the database
+was at, `before-v<version>-<date>-<time>.db`, of which the last three are
+kept; if the copy cannot be made, the database is left as it is and unified
+does not start. The System tab shows when the last backup was made.
+
+To restore one, stop unified, put the backup in place of `unified.db` and
+delete `unified.db-wal` and `unified.db-shm` next to it, which belong to the
+database they were made with, then start unified:
+
+    cp data/backups/daily-20261210-030000.db data/unified.db
+    rm -f data/unified.db-wal data/unified.db-shm
+
+A restored backup from an older version is brought up to date when unified
+starts. Backups hold the library and history, not the downloads, the
+library's files or `config.toml`.
+
+## History
+
+The history, the log of what was added, grabbed, imported, failed and
+removed, would otherwise grow for as long as unified is used. Once a day,
+events older than `history_days` (365 by default) are deleted from it; 0 keeps
+it all, and anything else must be at least 30. Only the log is trimmed: the
+library, what is wanted and the blocklist (which keeps its own reasons) are
+not touched.
+
 ## Memory
 
 `/api/debug/memory` (behind the login) tells where unified's memory goes:
@@ -501,7 +533,7 @@ along, or a pinned tag if you want to approve updates yourself.
     ui/                    the web UI (React, TypeScript, Vite)
     Dockerfile, docker/    container image and its startup script
     internal/config        TOML config
-    internal/store         SQLite library and download state
+    internal/store         SQLite library and download state, and its backups
     internal/tmdb          metadata lookups, browsing and lists
     internal/trakt         Trakt watchlists and lists
     internal/jellyfin      signing in with a Jellyfin account

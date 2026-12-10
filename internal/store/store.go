@@ -201,9 +201,26 @@ type Download struct {
 	Indexer string
 }
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+	// The data directory, where backups go.
+	dir string
+}
 
-func Open(dataDir string) (*Store, error) {
+// An Option changes how Open opens the database.
+type Option func(*openOptions)
+
+type openOptions struct{ noBackup bool }
+
+// WithoutBackups makes Open skip the backup it otherwise makes before
+// migrating a database that has data.
+func WithoutBackups() Option { return func(o *openOptions) { o.noBackup = true } }
+
+func Open(dataDir string, opts ...Option) (*Store, error) {
+	var o openOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -211,11 +228,18 @@ func Open(dataDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	st := &Store{db: db, dir: dataDir}
+	if !o.noBackup {
+		if err := st.backupBeforeMigrating(migrations); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if err := migrate(db, migrations); err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db}, nil
+	return st, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

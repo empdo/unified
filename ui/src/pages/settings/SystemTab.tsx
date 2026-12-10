@@ -34,6 +34,22 @@ export default function SystemTab({ settings: s }: { settings: Settings }) {
             {s.fixed.vpnInterface ? <code>{s.fixed.vpnInterface}</code> : <span className="muted">none</span>}
             {s.fixed.vpnFromEnv && <span className="muted small"> (set by the container)</span>}
           </dd>
+          <dt>Backups</dt>
+          <dd>
+            {s.fixed.backupKeep === 0 ? (
+              <span className="muted">off</span>
+            ) : (
+              <>
+                {s.fixed.backupKeep} daily, in <code>{s.fixed.dataDir}/backups</code>
+                <span className="muted small">
+                  {' '}
+                  (last: {s.fixed.lastBackup ? new Date(s.fixed.lastBackup).toLocaleString() : 'none yet'})
+                </span>
+              </>
+            )}
+          </dd>
+          <dt>History</dt>
+          <dd>{s.fixed.historyDays === 0 ? 'kept for good' : `kept for ${s.fixed.historyDays} days`}</dd>
         </dl>
       </Section>
     </>

@@ -61,7 +61,7 @@ max_active_seeds = 0
 		t.Fatal(err)
 	}
 	// Left out: the defaults. Written as 0: no limit, as written.
-	if c.MaxActiveDownloads != 3 || c.MaxConnections != 200 || c.MinFreeGB != DefaultMinFreeGB || c.MaxActiveSeeds != 0 {
+	if c.MaxActiveDownloads != 3 || c.MaxConnections != 200 || c.MinFreeGB != DefaultMinFreeGB || c.MaxActiveSeeds != 0 || c.BackupKeep != DefaultBackupKeep || c.HistoryDays != DefaultHistoryDays {
 		t.Errorf("got %+v", c)
 	}
 }
@@ -104,6 +104,8 @@ func TestTemplateAndRoundTrip(t *testing.T) {
 	for _, bad := range []func(*Config){
 		func(c *Config) { c.AltSchedule = "evenings" },
 		func(c *Config) { c.MaxUploadKBps = -1 },
+		func(c *Config) { c.HistoryDays = 3 },
+		func(c *Config) { c.BackupKeep = -1 },
 	} {
 		if err := l.Update(func(c *Config) error { bad(c); return nil }); err == nil {
 			t.Error("an invalid setting was saved")
