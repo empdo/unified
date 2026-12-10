@@ -7,13 +7,19 @@ and a hardlinking importer, with a terminal interface and a web UI.
 ## Web UI
 
     ./unified serve                      # http://127.0.0.1:8080
-    ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; needs a password, see below
+    ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; set up on first visit, see below
 
 `serve` keeps running: it downloads, imports and seeds. Every 5 minutes it
 reads each indexer's RSS feed, its newest releases (often only the last 20),
-and grabs from it what is wanted; every 3 hours, and when something is added, it searches for
-everything still missing (including newly aired episodes). Don't run
-`unified run` at the same time.
+and grabs from it what is wanted. Anything that becomes wanted (added,
+requested, or an episode that has just aired) is searched for at once. When
+a search finds nothing to grab, that item is searched again after 3 hours,
+then 6, then 12, then once a day, so a long list of missing titles doesn't
+wear out the indexers; the count starts again whenever it becomes wanted anew
+or a download of it fails. "Search now" on the Library and Downloads pages
+searches for everything wanted, whenever it was last searched. Searches run
+alongside downloads and imports, one at a time. Don't run `unified run` at the
+same time.
 
 The UI has the library with posters, a page per movie or show, search, the
 releases found for anything (Grab downloads one of them yourself, even one
@@ -58,17 +64,30 @@ page finds them for every episode at once.
 
 ### Password
 
-The web UI asks for the password set as `password` in the config, or in
-`UNIFIED_PASSWORD`; any user name works. Without a password (or OIDC, below)
-unified only serves the web UI on the machine it runs on. Listening on the
-network, as with `--addr 0.0.0.0:8080` and in the container, it shows how to
-set a password instead of the app, since anyone who reached it could read
-every API key in it. On 127.0.0.1 it answers only at `localhost` or an IP
-address, so a web page can't reach it by pointing its own name at 127.0.0.1
-(DNS rebinding). `/health` and the Seerr API work either way. If something in
-front of unified already decides who gets in, such as a proxy that signs
-people in, or Home Assistant, set `allow_no_password = true` (or
-`UNIFIED_ALLOW_NO_PASSWORD=true`) to serve it without a password anyway.
+The first time the web UI is opened from the network (as with
+`--addr 0.0.0.0:8080`, and in the container), it asks how to sign in: set a
+password, or use unified without one. Whoever opens it first chooses, so open
+it right after the first start; the log says so until it is done. The
+password is kept as an Argon2id hash in unified's database, never as text.
+After that, the web UI asks for it on a sign-in page and stays signed in for
+30 days; Settings → Login changes or removes it, and signs out. Scripts can
+send it with HTTP basic auth (any user name). Forgot it? `unified password`
+sets a new one from a terminal (`docker exec -it unified unified password`),
+and `unified password --none` takes it away.
+
+Without a password, unified only answers at its IP address, `localhost` or a
+local name (`nas`, `nas.local`, `*.lan`, `*.home.arpa`), so a web page can't
+reach it by pointing a public name of its own at it (DNS rebinding). Run only
+on this machine (127.0.0.1, the default), it works at `localhost` before
+anything is chosen, as it always did. `/health` and the Seerr API work either
+way. If something in front of unified already decides who gets in, such as a
+proxy that signs people in, or Home Assistant, set `allow_no_password = true`
+(or `UNIFIED_ALLOW_NO_PASSWORD=true`) to serve it without a password at any
+name.
+
+A `password` still in the config, as earlier versions kept it, is taken over
+at the next start, hashed, and removed from the file. `UNIFIED_PASSWORD` is
+taken over too, and sets the password each start while it is set.
 
 After 10 wrong passwords in a row from one address, unified checks only one
 every 5 seconds from it, answering the rest with 429 Too Many Requests; right
@@ -145,6 +164,16 @@ the one with the same folder name) and has Jellyfin scan just the changed
 folder. When it can't tell where a change is, Jellyfin scans all its
 libraries. Test, next to the key, shows what it found.
 
+### Logs
+
+unified logs what it does to its output, which in the container is the
+container's log (`docker logs unified`), one line each:
+`2026-12-10 14:03:12 WARN  could not send a notification: …`. `log_level` in
+the config (or `UNIFIED_LOG_LEVEL`) picks how much: `debug`, `info` (the
+default), `warn` for only what went wrong, or `error`. `log_format = "json"`
+writes a JSON object a line instead, for log collectors. The Downloads page's
+Activity list shows the latest lines, whatever the level.
+
 ### After import
 
 So other tools can act on a new file, for instance to set its default audio
@@ -182,6 +211,13 @@ archives or samples, is given up on and blocklisted: fakes on public
 trackers look like that. A PROPER or REPACK of something downloaded in the
 last two weeks, from the same group in the same resolution and source,
 replaces it when it turns up in an RSS feed.
+
+A release that fails is blocklisted, and the next best one is tried. One
+that failed for want of peers (no metadata, no seeders, or stalled) is let
+go after a week, as peers come and go; a fake, one with nothing wanted in it,
+and one marked as failed stay until removed. The Downloads page lists the
+blocklist with each release's reason and how long it stays, and removes
+releases from it.
 
 ### Quality profiles
 
@@ -364,12 +400,9 @@ See `compose.yaml`. Before starting:
 - Point the `/media` volume at a folder that holds downloads, movies and tv,
   writable by `PUID`/`PGID`.
 
-On first start a `config/config.toml` is created; add your TMDB key, indexers
-and a password (`password = "..."`; git ignores `config/`, so it stays out of
-the repository), then `docker compose restart`. Don't write the password into
-`compose.yaml`, which is committed: to pass it as `UNIFIED_PASSWORD` instead,
-put it in a `.env` file next to it, as its comments show. The UI is on port 8080; until it has a password, it only
-says how to set one (see [Password](#password)).
+On first start a `config/config.toml` is created. Open the UI on port 8080
+right away: it asks you to set a password, or to go without one (see
+[Password](#password)). Then add your TMDB key and indexers in the settings.
 
 Prowlarr runs alongside it, on port 9696, with its data in `prowlarr/`. Add
 trackers there, then add each one to unified as an indexer with the url

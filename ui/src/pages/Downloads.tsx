@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { api } from '../api'
 import { Busy, Notice, ProgressBar, RatioRing, Spinner, StateBadge, progressText, stuckReason } from '../components'
 import { bytes, plural, rate } from '../format'
@@ -122,6 +123,8 @@ export default function Downloads() {
 
       <Retired />
 
+      <Blocklist />
+
       {status.recent.length > 0 && (
         <section>
           <h2>Recent</h2>
@@ -184,6 +187,63 @@ function Retired() {
           )
         })}
       </ul>
+    </section>
+  )
+}
+
+/** How many blocklist entries show before "Show all". */
+const blocklistShown = 10
+
+/** Releases that failed and are not grabbed again by themselves, with a way to take them off the list. */
+function Blocklist() {
+  const list = useData(api.blocklist, [], 30000)
+  const action = useAction()
+  const [all, setAll] = useState(false)
+  const entries = list.data ?? []
+  if (entries.length === 0) return null
+  const shown = all ? entries : entries.slice(0, blocklistShown)
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+  const unblock = (name: string) => action.run(() => api.unblock([name]).then(list.reload), `unblock:${name}`)
+  // Entries from before reasons were kept may be old failures for want of peers, which would have been let go long ago.
+  const unknown = entries.filter((e) => !e.reason).map((e) => e.name)
+  const unblockUnknown = () => {
+    if (confirm(`Remove the ${plural(unknown.length, 'release')} on the blocklist with no reason kept?`))
+      action.run(() => api.unblock(unknown).then(list.reload), 'unblock-unknown')
+  }
+  return (
+    <section>
+      <h2>Blocklist</h2>
+      <p className="muted small">
+        Releases that failed, which are not grabbed again by themselves. Those that failed for want of peers are let go
+        after a week; fakes and those marked as failed stay until removed. A release removed here can be grabbed when its
+        movie or episode is next searched for, or now with “Search for wanted now”.
+      </p>
+      {action.error && <Notice kind="error">{action.error}</Notice>}
+      <ul className="list">
+        {shown.map((e) => (
+          <li key={e.name}>
+            <span className="release-name">{e.name}</span>
+            <span className="small muted nowrap">
+              {[e.reason || 'reason not kept', e.until ? `until ${day(e.until)}` : 'for good'].join(' · ')}
+            </span>
+            <button className="button small" disabled={action.busy} onClick={() => unblock(e.name)}>
+              <Busy on={action.pending === `unblock:${e.name}`}>Remove</Busy>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="actions">
+        {entries.length > blocklistShown && (
+          <button className="button small" onClick={() => setAll(!all)}>
+            {all ? 'Show fewer' : `Show all ${entries.length}`}
+          </button>
+        )}
+        {unknown.length > 0 && (
+          <button className="button small" disabled={action.busy} onClick={unblockUnknown}>
+            <Busy on={action.pending === 'unblock-unknown'}>Remove the {plural(unknown.length, 'one', 'ones')} with no reason</Busy>
+          </button>
+        )}
+      </div>
     </section>
   )
 }

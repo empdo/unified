@@ -84,11 +84,12 @@ func (s *Store) ListSynced(id int64, errText string) error {
 	return err
 }
 
-// Seen reports whether a list's entry was handled before.
-func (s *Store) Seen(listID int64, kind string, tmdbID int) bool {
+// Seen reports whether a list's entry was handled before. Taking an error
+// for "no" would add back what someone removed, so it is returned.
+func (s *Store) Seen(listID int64, kind string, tmdbID int) (bool, error) {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM list_seen WHERE list_id = ? AND kind = ? AND tmdb_id = ?`, listID, kind, tmdbID).Scan(&n)
-	return n > 0
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM list_seen WHERE list_id = ? AND kind = ? AND tmdb_id = ?`, listID, kind, tmdbID).Scan(&n)
+	return n > 0, err
 }
 
 // MarkSeen records that a list's entry was handled.
@@ -101,6 +102,6 @@ func (s *Store) MarkSeen(listID int64, kind string, tmdbID int) error {
 // is not in the library.
 func (s *Store) MediaByTMDB(kind string, tmdbID int) int64 {
 	var id int64
-	s.db.QueryRow(`SELECT id FROM media WHERE kind = ? AND tmdb_id = ?`, kind, tmdbID).Scan(&id)
+	warnRead("finding a movie or show", s.db.QueryRow(`SELECT id FROM media WHERE kind = ? AND tmdb_id = ?`, kind, tmdbID).Scan(&id))
 	return id
 }

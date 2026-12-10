@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rawDB opens the database in dir without migrating it.
@@ -279,5 +280,73 @@ func TestMigrateNewerDatabase(t *testing.T) {
 	}
 	if v := version(t, rawDB(t, dir)); v != 1000 {
 		t.Errorf("version changed to %d", v)
+	}
+}
+
+// Blocklist entries from before reasons were kept get theirs from the
+// history; those that failed for want of peers are let go a week after.
+func TestMigrateBlocklistReasons(t *testing.T) {
+	dir := t.TempDir()
+	db := rawDB(t, dir)
+	if err := migrate(db, migrations[:6]); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	recent := time.Now().Add(-24 * time.Hour)
+	for _, q := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO blocklist (name) VALUES ('Film.OLD-STALL'), ('Film.NEW-STALL'), ('Film.FAKE'), ('Film.UNKNOWN'), ('Film.KNOWN')`, nil},
+		{`UPDATE blocklist SET reason = 'stalled', blocked_at = 'x' WHERE name = 'Film.KNOWN'`, nil},
+		{`INSERT INTO history (at, event, detail) VALUES (?, 'failed', 'Film.OLD-STALL: no metadata from peers')`, []any{old.Format(time.RFC3339)}},
+		{`INSERT INTO history (at, event, detail) VALUES (?, 'failed', 'Film.NEW-STALL: no seeders')`, []any{recent.Format(time.RFC3339)}},
+		// The latest failure of a release counts.
+		{`INSERT INTO history (at, event, detail) VALUES (?, 'failed', 'Film.FAKE: stalled')`, []any{old.Format(time.RFC3339)}},
+		{`INSERT INTO history (at, event, detail) VALUES (?, 'failed', 'Film.FAKE: not downloaded: a program (setup.exe)')`, []any{recent.Format(time.RFC3339)}},
+		// Another release whose name starts the same is not it.
+		{`INSERT INTO history (at, event, detail) VALUES (?, 'failed', 'Film.UNKNOWN.2: stalled')`, []any{recent.Format(time.RFC3339)}},
+	} {
+		if _, err := db.Exec(q.query, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for name, want := range map[string]bool{
+		"Film.OLD-STALL": false, // its week is up
+		"Film.NEW-STALL": true,
+		"Film.FAKE":      true,
+		"Film.UNKNOWN":   true,
+		"Film.KNOWN":     true,
+	} {
+		if got := s.Blocked(name); got != want {
+			t.Errorf("%s blocked: %v, want %v", name, got, want)
+		}
+	}
+	list, _ := s.Blocklist()
+	got := map[string]BlockEntry{}
+	for _, e := range list {
+		got[e.Name] = e
+	}
+	if e := got["Film.NEW-STALL"]; e.Reason != "no seeders" || e.Until.Sub(recent.Add(7*24*time.Hour)).Abs() > time.Second || e.At.IsZero() {
+		t.Errorf("recent stall: %+v", e)
+	}
+	if e := got["Film.FAKE"]; e.Reason != "not downloaded: a program (setup.exe)" || !e.Until.IsZero() {
+		t.Errorf("fake: %+v", e)
+	}
+	if e := got["Film.UNKNOWN"]; e.Reason != "" || !e.Until.IsZero() {
+		t.Errorf("not in the history: %+v", e)
+	}
+	if e := got["Film.KNOWN"]; e.Reason != "stalled" {
+		t.Errorf("one with a reason already: %+v", e)
+	}
+	if _, ok := got["Film.OLD-STALL"]; ok || len(list) != 4 {
+		t.Errorf("blocklist %+v", list)
 	}
 }

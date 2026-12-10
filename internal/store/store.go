@@ -4,6 +4,9 @@ package store
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,6 +145,11 @@ type Item struct {
 	// anime, which TMDB keeps in one long season; see TVDB.
 	TVDBSeason  int
 	TVDBEpisode int
+	// While wanted: how many searches in a row found nothing to grab, and
+	// when the last of them was. Becoming wanted, or being grabbed, starts
+	// the count again.
+	SearchMisses int
+	SearchedAt   time.Time
 }
 
 // TVDB returns the season and episode TheTVDB, and Jellyfin with its TVDB
@@ -196,6 +204,15 @@ func Open(dataDir string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// warnRead logs a read that failed for another reason than finding
+// nothing, where the caller can only go on with a zero answer: an empty
+// count, a zero time, an id of 0.
+func warnRead(what string, err error) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Warn(fmt.Sprintf("database: %s: %v", what, err))
+	}
+}
+
 // AddMedia inserts the media if it is new, or refreshes its details, and
 // returns its id either way.
 func (s *Store) AddMedia(m Media) (int64, error) {
@@ -242,6 +259,7 @@ func (s *Store) UpsertItem(mediaID int64, season, episode int, title, airDate st
 		ON CONFLICT (media_id, season, episode) DO UPDATE SET
 			title = excluded.title,
 			air_date = excluded.air_date,
+			search_misses = CASE WHEN items.state = 'ignored' AND excluded.state = 'wanted' THEN 0 ELSE items.search_misses END,
 			state = CASE WHEN items.state = 'ignored' AND excluded.state = 'wanted' THEN 'wanted' ELSE items.state END`,
 		mediaID, season, episode, title, airDate, state)
 	return err
@@ -256,7 +274,7 @@ const notWanted = `CASE WHEN path != '' THEN 'imported' ELSE 'ignored' END, upgr
 func (s *Store) SetSeasonWanted(mediaID int64, season int, want bool) error {
 	var err error
 	if want {
-		_, err = s.db.Exec(`UPDATE items SET state = 'wanted' WHERE media_id = ? AND season = ? AND state = 'ignored'`, mediaID, season)
+		_, err = s.db.Exec(`UPDATE items SET state = 'wanted', search_misses = 0 WHERE media_id = ? AND season = ? AND state = 'ignored'`, mediaID, season)
 	} else {
 		_, err = s.db.Exec(`UPDATE items SET state = `+notWanted+` WHERE media_id = ? AND season = ? AND state = 'wanted'`, mediaID, season)
 	}
@@ -268,7 +286,7 @@ func (s *Store) SetSeasonWanted(mediaID int64, season int, want bool) error {
 func (s *Store) SetItemWanted(itemID int64, want bool) error {
 	var err error
 	if want {
-		_, err = s.db.Exec(`UPDATE items SET state = 'wanted' WHERE id = ? AND state = 'ignored'`, itemID)
+		_, err = s.db.Exec(`UPDATE items SET state = 'wanted', search_misses = 0 WHERE id = ? AND state = 'ignored'`, itemID)
 	} else {
 		_, err = s.db.Exec(`UPDATE items SET state = `+notWanted+` WHERE id = ? AND state = 'wanted'`, itemID)
 	}
@@ -279,7 +297,7 @@ func (s *Store) SetItemWanted(itemID int64, want bool) error {
 // their file. The file stays theirs until a better one is imported.
 func (s *Store) WantUpgrade(ids []int64) error {
 	for _, id := range ids {
-		if _, err := s.db.Exec(`UPDATE items SET state = 'wanted', upgrade = 1 WHERE id = ? AND state = 'imported' AND path != ''`, id); err != nil {
+		if _, err := s.db.Exec(`UPDATE items SET state = 'wanted', upgrade = 1, search_misses = 0 WHERE id = ? AND state = 'imported' AND path != ''`, id); err != nil {
 			return err
 		}
 	}
@@ -354,7 +372,7 @@ func (s *Store) RemoveMedia(id int64) error {
 	return err
 }
 
-const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode`
+const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at`
 
 func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY media_id, season, episode`, args...)
@@ -365,8 +383,12 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	var out []Item
 	for rows.Next() {
 		var i Item
-		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode); err != nil {
+		var searched string
+		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched); err != nil {
 			return nil, err
+		}
+		if searched != "" {
+			i.SearchedAt, _ = time.Parse(time.RFC3339, searched)
 		}
 		out = append(out, i)
 	}
@@ -408,7 +430,8 @@ func (s *Store) CreateDownload(infohash, name, source string, itemIDs []int64) (
 	}
 	id, _ := res.LastInsertId()
 	for _, item := range itemIDs {
-		if _, err := tx.Exec(`UPDATE items SET state = ?, download_id = ? WHERE id = ?`, Downloading, id, item); err != nil {
+		// Should it fail, the next release is looked for at once.
+		if _, err := tx.Exec(`UPDATE items SET state = ?, download_id = ?, search_misses = 0 WHERE id = ?`, Downloading, id, item); err != nil {
 			return Download{}, err
 		}
 	}
@@ -491,7 +514,7 @@ func (s *Store) AddCounters(add map[string]int64) error {
 // Counter returns a running total, 0 when nothing was added to it.
 func (s *Store) Counter(name string) int64 {
 	var n int64
-	s.db.QueryRow(`SELECT value FROM counters WHERE name = ?`, name).Scan(&n)
+	warnRead("reading the counter "+name, s.db.QueryRow(`SELECT value FROM counters WHERE name = ?`, name).Scan(&n))
 	return n
 }
 
@@ -499,13 +522,13 @@ func (s *Store) Counter(name string) int64 {
 // when none of its items are left.
 func (s *Store) DownloadMedia(downloadID int64) int64 {
 	var id int64
-	s.db.QueryRow(`SELECT media_id FROM items WHERE download_id = ? LIMIT 1`, downloadID).Scan(&id)
+	warnRead("finding a download's movie or show", s.db.QueryRow(`SELECT media_id FROM items WHERE download_id = ? LIMIT 1`, downloadID).Scan(&id))
 	return id
 }
 
 func (s *Store) HasInfoHash(infohash string) bool {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM downloads WHERE infohash = ?`, strings.ToLower(infohash)).Scan(&n)
+	warnRead("looking up a torrent", s.db.QueryRow(`SELECT COUNT(*) FROM downloads WHERE infohash = ?`, strings.ToLower(infohash)).Scan(&n))
 	return n > 0
 }
 
@@ -517,7 +540,7 @@ func (s *Store) SetImported(itemID int64, path string) error {
 // FinishDownload marks the download done. Items it was meant to provide but
 // that were not imported go back to wanted.
 func (s *Store) FinishDownload(id int64) error {
-	if err := s.closeDownload(id, Done, false); err != nil {
+	if err := s.closeDownload(id, Done, nil); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE downloads SET finished_at = ? WHERE id = ?`, time.Now().Format(time.RFC3339), id)
@@ -526,7 +549,7 @@ func (s *Store) FinishDownload(id int64) error {
 
 // CancelDownload stops a download without blocklisting the release.
 func (s *Store) CancelDownload(id int64) error {
-	return s.closeDownload(id, Failed, false)
+	return s.closeDownload(id, Failed, nil)
 }
 
 // ClearItems forgets the files of a movie or show and stops wanting all of
@@ -600,19 +623,53 @@ func (s *Store) Item(id int64) (Item, error) {
 	return items[0], nil
 }
 
-// FailDownload blocklists the release and returns its items to wanted.
-func (s *Store) FailDownload(id int64) error {
-	return s.closeDownload(id, Failed, true)
-}
-
-func (s *Store) closeDownload(id int64, state string, block bool) error {
+// SearchMissed records that a search for wanted items found nothing to grab.
+func (s *Store) SearchMissed(ids []int64, at time.Time) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if block {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO blocklist (name) SELECT name FROM downloads WHERE id = ?`, id); err != nil {
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE items SET search_misses = search_misses + 1, searched_at = ? WHERE id = ? AND state = 'wanted'`,
+			at.UTC().Format(time.RFC3339), id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// FailDownload blocklists the release, saying why, until a time (the zero
+// time for good), and returns its items to wanted.
+func (s *Store) FailDownload(id int64, reason string, until time.Time) error {
+	return s.closeDownload(id, Failed, &BlockEntry{Reason: reason, Until: until})
+}
+
+// BlockEntry is a release on the blocklist: never grabbed by itself while
+// it is there.
+type BlockEntry struct {
+	Name   string
+	Reason string    // "" for entries from before reasons were kept
+	At     time.Time // zero for entries from before times were kept
+	Until  time.Time // zero for good
+}
+
+func (s *Store) closeDownload(id int64, state string, block *BlockEntry) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if block != nil {
+		// A release failing again is blocked anew, for the new reason.
+		until := ""
+		if !block.Until.IsZero() {
+			until = block.Until.UTC().Format(time.RFC3339)
+		}
+		if _, err := tx.Exec(`INSERT INTO blocklist (name, blocked_at, reason, expires_at)
+			SELECT name, ?, ?, ? FROM downloads WHERE id = ?
+			ON CONFLICT (name) DO UPDATE SET blocked_at = excluded.blocked_at, reason = excluded.reason, expires_at = excluded.expires_at`,
+			time.Now().UTC().Format(time.RFC3339), block.Reason, until, id); err != nil {
 			return err
 		}
 	}
@@ -628,8 +685,52 @@ func (s *Store) closeDownload(id int64, state string, block bool) error {
 	return tx.Commit()
 }
 
+// Blocked reports whether a release is on the blocklist and has not expired.
 func (s *Store) Blocked(name string) bool {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM blocklist WHERE name = ?`, name).Scan(&n)
+	warnRead("checking the blocklist", s.db.QueryRow(`SELECT COUNT(*) FROM blocklist WHERE name = ? AND (expires_at = '' OR expires_at > ?)`,
+		name, time.Now().UTC().Format(time.RFC3339)).Scan(&n))
 	return n > 0
+}
+
+// Blocklist lists the releases blocked, newest first, and forgets those
+// whose time is up.
+func (s *Store) Blocklist() ([]BlockEntry, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.Exec(`DELETE FROM blocklist WHERE expires_at != '' AND expires_at <= ?`, now); err != nil {
+		return nil, err
+	}
+	// Entries without a time, from before times were kept, come last.
+	rows, err := s.db.Query(`SELECT name, reason, blocked_at, expires_at FROM blocklist ORDER BY blocked_at DESC, rowid DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BlockEntry
+	for rows.Next() {
+		var e BlockEntry
+		var at, until string
+		if err := rows.Scan(&e.Name, &e.Reason, &at, &until); err != nil {
+			return nil, err
+		}
+		e.At, _ = time.Parse(time.RFC3339, at)
+		e.Until, _ = time.Parse(time.RFC3339, until)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// Unblock takes releases off the blocklist, so they may be grabbed again.
+func (s *Store) Unblock(names []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, n := range names {
+		if _, err := tx.Exec(`DELETE FROM blocklist WHERE name = ?`, n); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

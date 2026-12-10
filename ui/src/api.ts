@@ -38,6 +38,17 @@ export interface Progress {
   paused?: boolean
 }
 
+/** A release never grabbed by itself while it is on the blocklist. */
+export interface BlockEntry {
+  name: string
+  /** Why it failed; empty for entries from before reasons were kept. */
+  reason: string
+  /** When it was blocked, if known. */
+  at?: string
+  /** When it is let go, as peers may have it by then; absent when blocked for good. */
+  until?: string
+}
+
 export interface Volume {
   /** The directories on this filesystem: Downloads, Movies, TV. */
   labels: string[]
@@ -529,10 +540,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  // An OIDC session ran out: sign in again. The page is always at the app's
-  // root, so this relative path works under any prefix.
-  if (res.status === 401 && res.headers.get('X-Unified-Login') === 'oidc') {
-    window.location.href = 'auth/login'
+  // Signed out, or not set up yet: go to the page for it. The app is always
+  // at its root, so these relative paths work under any prefix.
+  const signIn = { oidc: 'auth/login', password: 'auth/password', setup: 'auth/setup' }[
+    res.status === 401 ? (res.headers.get('X-Unified-Login') ?? '') : ''
+  ]
+  if (signIn) {
+    window.location.href = signIn
     return new Promise<T>(() => {})
   }
   if (!res.ok) {
@@ -601,6 +615,8 @@ export const api = {
     request<void>('POST', 'api/releases/grab', { media, season, episode, title: c.title, link: c.link }),
   searchNow: () => request<void>('POST', 'api/search'),
   failDownload: (id: number) => request<void>('POST', `api/downloads/${id}/fail`),
+  blocklist: () => request<BlockEntry[]>('GET', 'api/blocklist'),
+  unblock: (names: string[]) => request<void>('POST', 'api/blocklist/remove', { names }),
   settings: () => request<Settings>('GET', 'api/settings'),
   saveSettings: (s: SettingsUpdate) => request<void>('PUT', 'api/settings', s),
   users: () => request<RequestUser[]>('GET', 'api/users'),

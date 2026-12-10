@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -87,12 +88,20 @@ func TestListSeen(t *testing.T) {
 	if _, err := st.AddList(List{Kind: TraktWatchlist, Source: "someone", Want: WantAll}); err == nil {
 		t.Error("the same list was added twice")
 	}
+	seen := func(kind string) bool {
+		t.Helper()
+		ok, err := st.Seen(id, kind, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
 	st.MarkSeen(id, "movie", 7)
-	if !st.Seen(id, "movie", 7) || st.Seen(id, "show", 7) {
+	if !seen("movie") || seen("show") {
 		t.Error("seen is wrong")
 	}
 	st.RemoveList(id)
-	if st.Seen(id, "movie", 7) {
+	if seen("movie") {
 		t.Error("seen entries outlived their list")
 	}
 }
@@ -152,8 +161,8 @@ func TestFailedDownloadOfItemWithFile(t *testing.T) {
 	s.WantUpgrade([]int64{items[0].ID})
 	up, _ := s.CreateDownload("a", "Show.S01E01.2160p", "magnet:", []int64{items[0].ID})
 	proper, _ := s.CreateDownload("b", "Show.S01E02.PROPER", "magnet:", []int64{items[1].ID})
-	s.FailDownload(up.ID)
-	s.FailDownload(proper.ID)
+	s.FailDownload(up.ID, "stalled", time.Time{})
+	s.FailDownload(proper.ID, "stalled", time.Time{})
 	got, _ := s.Items(id)
 	// The upgrade keeps looking; the PROPER that failed leaves the file be.
 	if got[0].State != Wanted || !got[0].Upgrade || got[1].State != Imported || got[1].Upgrade {
@@ -162,5 +171,152 @@ func TestFailedDownloadOfItemWithFile(t *testing.T) {
 	s.SetImported(items[0].ID, "/tv/new")
 	if it, _ := s.Item(items[0].ID); it.Upgrade {
 		t.Error("still upgrading after an import")
+	}
+}
+
+// Searches in vain are counted while an item is wanted, and the count
+// starts again when it becomes wanted anew or is grabbed.
+func TestSearchMisses(t *testing.T) {
+	s := open(t)
+	id, _ := s.AddMedia(Media{Kind: "show", TMDBID: 1, Title: "Show"})
+	s.UpsertItem(id, 1, 1, "", "", true)
+	s.UpsertItem(id, 1, 2, "", "", false)
+	items, _ := s.Items(id)
+	wanted, ignored := items[0].ID, items[1].ID
+	misses := func(id int64) int {
+		it, _ := s.Item(id)
+		return it.SearchMisses
+	}
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	if err := s.SearchMissed([]int64{wanted, ignored}, at); err != nil {
+		t.Fatal(err)
+	}
+	s.SearchMissed([]int64{wanted}, at)
+	if it, _ := s.Item(wanted); it.SearchMisses != 2 || !it.SearchedAt.Equal(at) {
+		t.Errorf("wanted: %d misses at %v", it.SearchMisses, it.SearchedAt)
+	}
+	if misses(ignored) != 0 {
+		t.Errorf("an ignored item counted %d misses", misses(ignored))
+	}
+
+	// Becoming wanted again, by the item, its season or a list's refresh.
+	s.SetItemWanted(wanted, false)
+	s.SetItemWanted(wanted, true)
+	if misses(wanted) != 0 {
+		t.Errorf("wanted again: %d misses", misses(wanted))
+	}
+	s.SearchMissed([]int64{wanted}, at)
+	s.SetItemWanted(wanted, false)
+	s.SetSeasonWanted(id, 1, true)
+	if misses(wanted) != 0 {
+		t.Errorf("season wanted again: %d misses", misses(wanted))
+	}
+	s.SearchMissed([]int64{wanted}, at)
+	s.SetItemWanted(wanted, false)
+	s.UpsertItem(id, 1, 1, "", "", true)
+	if misses(wanted) != 0 {
+		t.Errorf("wanted again by an upsert: %d misses", misses(wanted))
+	}
+
+	// Grabbed: should it fail, the next release is looked for at once.
+	s.SearchMissed([]int64{wanted}, at)
+	dl, err := s.CreateDownload("hash", "Show.S01E01", "magnet:", []int64{wanted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.FailDownload(dl.ID, "stalled", time.Time{})
+	if it, _ := s.Item(wanted); it.State != Wanted || it.SearchMisses != 0 {
+		t.Errorf("after a failed download: %s with %d misses", it.State, it.SearchMisses)
+	}
+}
+
+// A release failed for want of peers is blocked until its time is up;
+// one blocked for good, until taken off the list.
+func TestBlocklist(t *testing.T) {
+	s := open(t)
+	id, _ := s.AddMedia(Media{Kind: "movie", TMDBID: 1, Title: "Film"})
+	s.UpsertItem(id, 0, 0, "", "", true)
+	items, _ := s.Items(id)
+	n := 0
+	fail := func(name, reason string, until time.Time) {
+		t.Helper()
+		n++
+		dl, err := s.CreateDownload(fmt.Sprint(n), name, "magnet:", []int64{items[0].ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FailDownload(dl.ID, reason, until); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail("Film.STALLED", "stalled", time.Now().Add(time.Hour))
+	fail("Film.EXPIRED", "no seeders", time.Now().Add(-time.Minute))
+	fail("Film.FAKE", "not downloaded: a program", time.Time{})
+
+	for name, want := range map[string]bool{"Film.STALLED": true, "Film.EXPIRED": false, "Film.FAKE": true, "Film.OTHER": false} {
+		if got := s.Blocked(name); got != want {
+			t.Errorf("%s blocked: %v, want %v", name, got, want)
+		}
+	}
+	list, err := s.Blocklist()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]BlockEntry{}
+	for _, e := range list {
+		got[e.Name] = e
+	}
+	if len(list) != 2 || got["Film.STALLED"].Until.IsZero() || !got["Film.FAKE"].Until.IsZero() ||
+		got["Film.FAKE"].Reason != "not downloaded: a program" || got["Film.FAKE"].At.IsZero() {
+		t.Errorf("blocklist %+v", list)
+	}
+
+	// Failing again blocks it anew, for the new reason.
+	fail("Film.STALLED", "marked as failed", time.Time{})
+	list, _ = s.Blocklist()
+	for _, e := range list {
+		if e.Name == "Film.STALLED" && (e.Reason != "marked as failed" || !e.Until.IsZero()) {
+			t.Errorf("failed again: %+v", e)
+		}
+	}
+
+	if err := s.Unblock([]string{"Film.STALLED", "Film.FAKE"}); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.Blocklist(); len(list) != 0 || s.Blocked("Film.FAKE") {
+		t.Errorf("after taking them off: %+v", list)
+	}
+}
+
+func TestWebLogin(t *testing.T) {
+	s := open(t)
+	if l, err := s.WebLogin(); err != nil || l.Mode != "" {
+		t.Fatalf("new: %+v, %v", l, err)
+	}
+	// The first to choose wins.
+	if ok, err := s.ChooseWebLogin(WebLogin{Mode: LoginPassword, Hash: "h1"}); !ok || err != nil {
+		t.Fatalf("first choice: %v, %v", ok, err)
+	}
+	if ok, _ := s.ChooseWebLogin(WebLogin{Mode: LoginNone}); ok {
+		t.Error("a second choice won")
+	}
+	if l, _ := s.WebLogin(); l.Mode != LoginPassword || l.Hash != "h1" {
+		t.Errorf("after choosing: %+v", l)
+	}
+	// Changing it signs out the password's sessions, not OIDC's.
+	s.AddWebSession("a", PasswordSession, time.Now().Add(time.Hour))
+	s.AddWebSession("b", "alice@example.com", time.Now().Add(time.Hour))
+	if err := s.SetWebLogin(WebLogin{Mode: LoginPassword, Hash: "h2"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WebSession("a"); err != ErrNoSession {
+		t.Errorf("password session after the change: %v", err)
+	}
+	if name, err := s.WebSession("b"); err != nil || name != "alice@example.com" {
+		t.Errorf("OIDC session after the change: %q, %v", name, err)
+	}
+	if l, _ := s.WebLogin(); l.Hash != "h2" {
+		t.Errorf("after changing: %+v", l)
 	}
 }
