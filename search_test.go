@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ func runLoop(t *testing.T, r *runner) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.ctx = ctx
 	r.wake = make(chan struct{}, 1)
+	r.wakeAll = make(chan struct{}, 1)
 	r.fails = make(chan int64, 16)
 	r.grabs = make(chan grabRequest)
 	r.removes = make(chan removeRequest)
@@ -54,7 +56,10 @@ func TestSearchDoesNotHoldUpTheLoop(t *testing.T) {
 	r := loopRunner(t, config.Indexer{Name: "slow", URL: srv.URL})
 	wantedMovie(t, r, "Film", 2020)
 	other := wantedMovie(t, r, "Other", 2021)
-	r.exhausted[other.ID] = true // so the round searches for Film alone
+	// So the round searches for Film alone.
+	if err := r.st.SearchMissed([]int64{other.ID}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	runLoop(t, r)
 
 	select {
@@ -83,7 +88,7 @@ func TestEpisodesAfterPackDuringReplan(t *testing.T) {
 		"Show.S01E02.1080p.WEB.h264-EP",
 	))
 	items := wantedShow(t, r, "Show", 2)
-	if err := r.planSearch(); err != nil {
+	if err := r.planSearch(false); err != nil {
 		t.Fatal(err)
 	}
 	job, err := r.nextSearch()
@@ -93,7 +98,7 @@ func TestEpisodesAfterPackDuringReplan(t *testing.T) {
 	r.inFlight = job
 	r.beginSearch(job)
 	// A request wakes the loop meanwhile.
-	if err := r.planSearch(); err != nil {
+	if err := r.planSearch(false); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.plan) != 0 {
@@ -131,7 +136,7 @@ func TestPackForPartOfASeason(t *testing.T) {
 		"Show.S01E02.1080p.WEB.h264-EP",
 	))
 	items := wantedShow(t, r, "Show", 2)
-	if err := r.planSearch(); err != nil {
+	if err := r.planSearch(false); err != nil {
 		t.Fatal(err)
 	}
 	job, err := r.nextSearch()
@@ -151,5 +156,78 @@ func TestPackForPartOfASeason(t *testing.T) {
 	dls, _ := r.st.Downloads(false)
 	if len(dls) != 1 || dls[0].Name != "Show.S01E02.1080p.WEB.h264-EP" {
 		t.Errorf("downloads %+v, want only the second episode", dls)
+	}
+}
+
+func TestSearchDue(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		misses int
+		ago    time.Duration
+		due    bool
+	}{
+		{0, 0, true},
+		{1, 2 * time.Hour, false},
+		{1, 3 * time.Hour, true},
+		{2, 5 * time.Hour, false},
+		{2, 6 * time.Hour, true},
+		{3, 11 * time.Hour, false},
+		{3, 12 * time.Hour, true},
+		{4, 23 * time.Hour, false},
+		{4, 24 * time.Hour, true},
+		{40, 23 * time.Hour, false},
+		{40, 24 * time.Hour, true},
+	} {
+		it := store.Item{SearchMisses: c.misses, SearchedAt: now.Add(-c.ago)}
+		if got := searchDue(it, now); got != c.due {
+			t.Errorf("%d misses, last %s ago: due %v, want %v", c.misses, c.ago, got, c.due)
+		}
+	}
+}
+
+// An item searched for in vain is not searched again on the next wake, as
+// when someone requests something else, but searching for everything
+// does search it.
+func TestSearchBacksOff(t *testing.T) {
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		asked.Add(1)
+		w.Write([]byte(`<?xml version="1.0"?><rss><channel></channel></rss>`))
+	}))
+	t.Cleanup(srv.Close)
+	r := loopRunner(t, config.Indexer{Name: "empty", URL: srv.URL})
+	film := wantedMovie(t, r, "Film", 2020)
+
+	if err := r.grabWanted(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.st.Item(film.ID)
+	if asked.Load() != 1 || got.SearchMisses != 1 || got.SearchedAt.IsZero() {
+		t.Fatalf("after one search: asked %d times, %d misses at %v", asked.Load(), got.SearchMisses, got.SearchedAt)
+	}
+	if err := r.grabWanted(); err != nil {
+		t.Fatal(err)
+	}
+	if asked.Load() != 1 {
+		t.Errorf("searched again at once: asked %d times", asked.Load())
+	}
+	if err := r.planSearch(true); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		job, err := r.nextSearch()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job == nil {
+			break
+		}
+		if err := r.finishSearch(r.runSearch(context.Background(), *job)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ = r.st.Item(film.ID)
+	if asked.Load() != 2 || got.SearchMisses != 2 {
+		t.Errorf("searching for everything: asked %d times, %d misses", asked.Load(), got.SearchMisses)
 	}
 }

@@ -11,9 +11,15 @@ and a hardlinking importer, with a terminal interface and a web UI.
 
 `serve` keeps running: it downloads, imports and seeds. Every 5 minutes it
 reads each indexer's RSS feed, its newest releases (often only the last 20),
-and grabs from it what is wanted; every 3 hours, and when something is added, it searches for
-everything still missing (including newly aired episodes). Don't run
-`unified run` at the same time.
+and grabs from it what is wanted. Anything that becomes wanted (added,
+requested, or an episode that has just aired) is searched for at once. When
+a search finds nothing to grab, that item is searched again after 3 hours,
+then 6, then 12, then once a day, so a long list of missing titles doesn't
+wear out the indexers; the count starts again whenever it becomes wanted anew
+or a download of it fails. "Search now" on the Library and Downloads pages
+searches for everything wanted, whenever it was last searched. Searches run
+alongside downloads and imports, one at a time. Don't run `unified run` at the
+same time.
 
 The UI has the library with posters, a page per movie or show, search, the
 releases found for anything (Grab downloads one of them yourself, even one

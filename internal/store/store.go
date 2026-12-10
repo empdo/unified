@@ -142,6 +142,11 @@ type Item struct {
 	// anime, which TMDB keeps in one long season; see TVDB.
 	TVDBSeason  int
 	TVDBEpisode int
+	// While wanted: how many searches in a row found nothing to grab, and
+	// when the last of them was. Becoming wanted, or being grabbed, starts
+	// the count again.
+	SearchMisses int
+	SearchedAt   time.Time
 }
 
 // TVDB returns the season and episode TheTVDB, and Jellyfin with its TVDB
@@ -242,6 +247,7 @@ func (s *Store) UpsertItem(mediaID int64, season, episode int, title, airDate st
 		ON CONFLICT (media_id, season, episode) DO UPDATE SET
 			title = excluded.title,
 			air_date = excluded.air_date,
+			search_misses = CASE WHEN items.state = 'ignored' AND excluded.state = 'wanted' THEN 0 ELSE items.search_misses END,
 			state = CASE WHEN items.state = 'ignored' AND excluded.state = 'wanted' THEN 'wanted' ELSE items.state END`,
 		mediaID, season, episode, title, airDate, state)
 	return err
@@ -256,7 +262,7 @@ const notWanted = `CASE WHEN path != '' THEN 'imported' ELSE 'ignored' END, upgr
 func (s *Store) SetSeasonWanted(mediaID int64, season int, want bool) error {
 	var err error
 	if want {
-		_, err = s.db.Exec(`UPDATE items SET state = 'wanted' WHERE media_id = ? AND season = ? AND state = 'ignored'`, mediaID, season)
+		_, err = s.db.Exec(`UPDATE items SET state = 'wanted', search_misses = 0 WHERE media_id = ? AND season = ? AND state = 'ignored'`, mediaID, season)
 	} else {
 		_, err = s.db.Exec(`UPDATE items SET state = `+notWanted+` WHERE media_id = ? AND season = ? AND state = 'wanted'`, mediaID, season)
 	}
@@ -268,7 +274,7 @@ func (s *Store) SetSeasonWanted(mediaID int64, season int, want bool) error {
 func (s *Store) SetItemWanted(itemID int64, want bool) error {
 	var err error
 	if want {
-		_, err = s.db.Exec(`UPDATE items SET state = 'wanted' WHERE id = ? AND state = 'ignored'`, itemID)
+		_, err = s.db.Exec(`UPDATE items SET state = 'wanted', search_misses = 0 WHERE id = ? AND state = 'ignored'`, itemID)
 	} else {
 		_, err = s.db.Exec(`UPDATE items SET state = `+notWanted+` WHERE id = ? AND state = 'wanted'`, itemID)
 	}
@@ -279,7 +285,7 @@ func (s *Store) SetItemWanted(itemID int64, want bool) error {
 // their file. The file stays theirs until a better one is imported.
 func (s *Store) WantUpgrade(ids []int64) error {
 	for _, id := range ids {
-		if _, err := s.db.Exec(`UPDATE items SET state = 'wanted', upgrade = 1 WHERE id = ? AND state = 'imported' AND path != ''`, id); err != nil {
+		if _, err := s.db.Exec(`UPDATE items SET state = 'wanted', upgrade = 1, search_misses = 0 WHERE id = ? AND state = 'imported' AND path != ''`, id); err != nil {
 			return err
 		}
 	}
@@ -354,7 +360,7 @@ func (s *Store) RemoveMedia(id int64) error {
 	return err
 }
 
-const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode`
+const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at`
 
 func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY media_id, season, episode`, args...)
@@ -365,8 +371,12 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	var out []Item
 	for rows.Next() {
 		var i Item
-		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode); err != nil {
+		var searched string
+		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched); err != nil {
 			return nil, err
+		}
+		if searched != "" {
+			i.SearchedAt, _ = time.Parse(time.RFC3339, searched)
 		}
 		out = append(out, i)
 	}
@@ -408,7 +418,8 @@ func (s *Store) CreateDownload(infohash, name, source string, itemIDs []int64) (
 	}
 	id, _ := res.LastInsertId()
 	for _, item := range itemIDs {
-		if _, err := tx.Exec(`UPDATE items SET state = ?, download_id = ? WHERE id = ?`, Downloading, id, item); err != nil {
+		// Should it fail, the next release is looked for at once.
+		if _, err := tx.Exec(`UPDATE items SET state = ?, download_id = ?, search_misses = 0 WHERE id = ?`, Downloading, id, item); err != nil {
 			return Download{}, err
 		}
 	}
@@ -598,6 +609,22 @@ func (s *Store) Item(id int64) (Item, error) {
 		return Item{}, sql.ErrNoRows
 	}
 	return items[0], nil
+}
+
+// SearchMissed records that a search for wanted items found nothing to grab.
+func (s *Store) SearchMissed(ids []int64, at time.Time) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE items SET search_misses = search_misses + 1, searched_at = ? WHERE id = ? AND state = 'wanted'`,
+			at.UTC().Format(time.RFC3339), id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // FailDownload blocklists the release and returns its items to wanted.

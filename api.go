@@ -412,7 +412,7 @@ func midnight(t time.Time) time.Time {
 }
 
 func (s *server) searchNow(w http.ResponseWriter, r *http.Request) {
-	s.run.Wake()
+	s.run.SearchAll()
 	w.WriteHeader(http.StatusNoContent)
 }
 

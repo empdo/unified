@@ -164,3 +164,60 @@ func TestFailedDownloadOfItemWithFile(t *testing.T) {
 		t.Error("still upgrading after an import")
 	}
 }
+
+// Searches in vain are counted while an item is wanted, and the count
+// starts again when it becomes wanted anew or is grabbed.
+func TestSearchMisses(t *testing.T) {
+	s := open(t)
+	id, _ := s.AddMedia(Media{Kind: "show", TMDBID: 1, Title: "Show"})
+	s.UpsertItem(id, 1, 1, "", "", true)
+	s.UpsertItem(id, 1, 2, "", "", false)
+	items, _ := s.Items(id)
+	wanted, ignored := items[0].ID, items[1].ID
+	misses := func(id int64) int {
+		it, _ := s.Item(id)
+		return it.SearchMisses
+	}
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	if err := s.SearchMissed([]int64{wanted, ignored}, at); err != nil {
+		t.Fatal(err)
+	}
+	s.SearchMissed([]int64{wanted}, at)
+	if it, _ := s.Item(wanted); it.SearchMisses != 2 || !it.SearchedAt.Equal(at) {
+		t.Errorf("wanted: %d misses at %v", it.SearchMisses, it.SearchedAt)
+	}
+	if misses(ignored) != 0 {
+		t.Errorf("an ignored item counted %d misses", misses(ignored))
+	}
+
+	// Becoming wanted again, by the item, its season or a list's refresh.
+	s.SetItemWanted(wanted, false)
+	s.SetItemWanted(wanted, true)
+	if misses(wanted) != 0 {
+		t.Errorf("wanted again: %d misses", misses(wanted))
+	}
+	s.SearchMissed([]int64{wanted}, at)
+	s.SetItemWanted(wanted, false)
+	s.SetSeasonWanted(id, 1, true)
+	if misses(wanted) != 0 {
+		t.Errorf("season wanted again: %d misses", misses(wanted))
+	}
+	s.SearchMissed([]int64{wanted}, at)
+	s.SetItemWanted(wanted, false)
+	s.UpsertItem(id, 1, 1, "", "", true)
+	if misses(wanted) != 0 {
+		t.Errorf("wanted again by an upsert: %d misses", misses(wanted))
+	}
+
+	// Grabbed: should it fail, the next release is looked for at once.
+	s.SearchMissed([]int64{wanted}, at)
+	dl, err := s.CreateDownload("hash", "Show.S01E01", "magnet:", []int64{wanted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.FailDownload(dl.ID)
+	if it, _ := s.Item(wanted); it.State != Wanted || it.SearchMisses != 0 {
+		t.Errorf("after a failed download: %s with %d misses", it.State, it.SearchMisses)
+	}
+}

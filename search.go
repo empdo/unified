@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"unified/internal/engine"
@@ -132,8 +131,33 @@ type searchResult struct {
 	answered bool // whether any indexer could be searched
 }
 
-// planSearch starts a round, in place of any still under way.
-func (r *runner) planSearch() error {
+// How long a wanted item waits to be searched again after a search found
+// nothing to grab: firstSearchWait, then twice as long after each such
+// search in a row, up to maxSearchWait. Releases mostly come in through the
+// RSS feeds meanwhile; searching is for catching up, and asking for the
+// same missing items every few hours only wears out the indexers.
+const (
+	firstSearchWait = 3 * time.Hour
+	maxSearchWait   = 24 * time.Hour
+)
+
+// searchDue reports whether a wanted item's turn to be searched has come:
+// it has not been searched in vain since it became wanted, or it has waited
+// long enough since.
+func searchDue(it store.Item, now time.Time) bool {
+	if it.SearchMisses == 0 || it.SearchedAt.IsZero() {
+		return true
+	}
+	wait := maxSearchWait
+	if it.SearchMisses <= 4 { // 3h, 6h, 12h, then 24h
+		wait = min(firstSearchWait<<(it.SearchMisses-1), maxSearchWait)
+	}
+	return !now.Before(it.SearchedAt.Add(wait))
+}
+
+// planSearch starts a round, in place of any still under way, of the wanted
+// items whose turn has come, or with force, all of them.
+func (r *runner) planSearch(force bool) error {
 	r.plan = nil
 	wanted, err := r.st.WantedItems()
 	if err != nil {
@@ -151,8 +175,9 @@ func (r *runner) planSearch() error {
 		return nil
 	}
 	var searchable []store.Item
+	now := time.Now()
 	for _, it := range wanted {
-		if !r.exhausted[it.ID] && !r.searchingFor(it.ID) {
+		if (force || searchDue(it, now)) && !r.searchingFor(it.ID) {
 			searchable = append(searchable, it)
 			r.setSearch([]store.Item{it}, "queued", "")
 		}
@@ -190,7 +215,6 @@ func (r *runner) nextSearch() (*searchJob, error) {
 		if err != nil {
 			return nil, err
 		}
-		items = slices.DeleteFunc(items, func(it store.Item) bool { return r.exhausted[it.ID] })
 		if len(items) == 0 {
 			continue
 		}
@@ -287,12 +311,14 @@ func (r *runner) finishSearch(res searchResult) error {
 		r.searchEpisodes(job.m.ID, items)
 		return nil
 	}
-	ok, note := false, "No indexer could be searched"
-	if res.answered {
-		ok, note = r.grabFrom(job.m, items, job.want, res.rels, false)
-	} else {
+	if !res.answered {
+		// Not counted as a search: the indexers are down, and the items are
+		// searched as soon as one is back.
 		r.logf("  no indexer could be searched")
+		r.setSearch(items, "notFound", "No indexer could be searched")
+		return nil
 	}
+	ok, note := r.grabFrom(job.m, items, job.want, res.rels, false)
 	if ok {
 		r.setSearch(items, "", "")
 		return nil
@@ -305,10 +331,11 @@ func (r *runner) finishSearch(res searchResult) error {
 		return nil
 	}
 	r.setSearch(items, "notFound", note)
+	var ids []int64
 	for _, it := range items {
-		r.exhausted[it.ID] = true
+		ids = append(ids, it.ID)
 	}
-	return nil
+	return r.st.SearchMissed(ids, time.Now())
 }
 
 // endRound forgets the searches shown as waiting once a round is over, as
@@ -365,9 +392,10 @@ func (r *runner) searchWorker(ctx context.Context) {
 	}
 }
 
-// grabWanted runs a whole round at once, in the calling goroutine.
+// grabWanted runs a whole round at once, in the calling goroutine, of the
+// items whose turn has come.
 func (r *runner) grabWanted() error {
-	if err := r.planSearch(); err != nil {
+	if err := r.planSearch(false); err != nil {
 		return err
 	}
 	defer r.endRound()

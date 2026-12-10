@@ -27,11 +27,11 @@ const (
 	noSeederTimeout = 5 * time.Minute
 	// Releases to try per item before giving up for this round.
 	maxAttempts = 5
-	// When running continuously, wanted items with no release yet (and
-	// episodes that have aired since) are searched again this often. In
-	// between, the indexers' RSS feeds bring what is new.
-	retryInterval = 3 * time.Hour
-	logLines      = 100
+	// How often the loop looks for wanted items whose turn to be searched
+	// has come; see searchDue. In between, the indexers' RSS feeds bring
+	// what is new.
+	searchCheck = 15 * time.Minute
+	logLines    = 100
 	// How often the bytes downloaded and uploaded are saved, so a crash
 	// loses little of the totals and seed ratios.
 	saveInterval = time.Minute
@@ -115,9 +115,6 @@ type runner struct {
 	queue []queuedDownload
 	// Imported downloads still in the client, until they reach the seed ratio.
 	seeding map[int64]*activeDownload
-	// Items with no acceptable release this round; not searched again until
-	// the next retry.
-	exhausted map[int64]bool
 	// The searches left in the round under way, the one the worker is
 	// running, and whether a round is open, to tidy up after it.
 	plan      []searchTask
@@ -140,7 +137,9 @@ type runner struct {
 	// block.
 	changed func(paths []string)
 
+	// wake searches for what is due, wakeAll for everything wanted.
 	wake    chan struct{}
+	wakeAll chan struct{}
 	fails   chan int64
 	grabs   chan grabRequest
 	removes chan removeRequest
@@ -189,15 +188,15 @@ func newRunner(ctx context.Context, cfg func() *config.Config, st *store.Store) 
 	}
 	r := &runner{
 		ctx: ctx, cfg: cfg, st: st, eng: eng,
-		active:    map[int64]*activeDownload{},
-		seeding:   map[int64]*activeDownload{},
-		exhausted: map[int64]bool{},
-		searches:  map[int64]ItemSearch{},
-		wake:      make(chan struct{}, 1),
-		fails:     make(chan int64, 16),
-		grabs:     make(chan grabRequest),
-		removes:   make(chan removeRequest),
-		imports:   make(chan importDone),
+		active:   map[int64]*activeDownload{},
+		seeding:  map[int64]*activeDownload{},
+		searches: map[int64]ItemSearch{},
+		wake:     make(chan struct{}, 1),
+		wakeAll:  make(chan struct{}, 1),
+		fails:    make(chan int64, 16),
+		grabs:    make(chan grabRequest),
+		removes:  make(chan removeRequest),
+		imports:  make(chan importDone),
 
 		searchJobs: make(chan searchJob, 1),
 		searchDone: make(chan searchResult),
@@ -225,10 +224,20 @@ func cmdRun(ctx context.Context, cfg *config.Config, st *store.Store, seed bool)
 	return r.loop(seed)
 }
 
-// Wake asks the loop to search for wanted items now.
+// Wake asks the loop to search now for the wanted items whose turn has come,
+// as those that just became wanted.
 func (r *runner) Wake() {
 	select {
 	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// SearchAll asks the loop to search now for everything wanted, also what
+// was searched for in vain lately.
+func (r *runner) SearchAll() {
+	select {
+	case r.wakeAll <- struct{}{}:
 	default:
 	}
 }
@@ -316,21 +325,23 @@ func (r *runner) loop(keepRunning bool) error {
 	r.applyRateLimits()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
-	retry := time.NewTicker(retryInterval)
+	retry := time.NewTicker(searchCheck)
 	defer retry.Stop()
 	rss := time.NewTicker(rssInterval)
 	defer rss.Stop()
-	pending := true // wanted items may need a search
+	// Wanted items may need a search: those whose turn has come, or with
+	// force, all of them.
+	pending, force := true, false
 	for {
 		up := r.checkVPN()
 		r.checkDisk()
 		r.applyRateLimits()
 		r.measureTransfer()
 		if pending && up {
-			if err := r.planSearch(); err != nil {
+			if err := r.planSearch(force); err != nil {
 				return err
 			}
-			pending = false
+			pending, force = false, false
 		}
 		if up {
 			if err := r.dispatchSearch(); err != nil {
@@ -349,11 +360,12 @@ func (r *runner) loop(keepRunning bool) error {
 			r.logf("stopped; unfinished downloads resume on the next start")
 			return nil
 		case <-r.wake:
-			clear(r.exhausted)
 			pending = true
 			continue
+		case <-r.wakeAll:
+			pending, force = true, true
+			continue
 		case <-retry.C:
-			clear(r.exhausted)
 			pending = true
 			continue
 		case res := <-r.searchDone:
