@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -61,7 +60,7 @@ func New(downloadDir, torrentDir string, port int, vpnInterface string) (*Engine
 	cfg.DataDir = downloadDir
 	cfg.ListenPort = port
 	cfg.Seed = true
-	cfg.Slogger = slog.New(slog.DiscardHandler)
+	cfg.Slogger = torrentLogger()
 	cfg.EstablishedConnsPerTorrent = MaxConnsPerTorrent
 	cfg.HalfOpenConnsPerTorrent = halfOpenConnsPerTorrent
 	cfg.TotalHalfOpenConns = totalHalfOpenConns
