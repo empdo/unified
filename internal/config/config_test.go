@@ -248,3 +248,57 @@ func TestLogSettings(t *testing.T) {
 		t.Errorf("from the environment: %q, %v", c.LogLevel, err)
 	}
 }
+
+func TestSeedRulesFor(t *testing.T) {
+	ratio, hours, zero := 2.0, 72.0, 0.0
+	c := &Config{SeedRatio: 1, MinSeedHours: 1, Indexers: []Indexer{
+		{Name: "both", SeedRatio: &ratio, MinSeedHours: &hours},
+		{Name: "hours", MinSeedHours: &hours},
+		{Name: "time", SeedRatio: &zero, MinSeedHours: &hours},
+		{Name: "plain"},
+	}}
+	for _, tc := range []struct {
+		indexer string
+		want    SeedRules
+	}{
+		{"", SeedRules{Ratio: 1, MinHours: 1}},
+		{"gone", SeedRules{Ratio: 1, MinHours: 1}},
+		{"plain", SeedRules{Ratio: 1, MinHours: 1}},
+		{"both", SeedRules{Ratio: 2, MinHours: 72, FromIndexer: true}},
+		{"hours", SeedRules{Ratio: 1, MinHours: 72, FromIndexer: true}},
+		{"time", SeedRules{Ratio: 0, MinHours: 72, TimeOnly: true, FromIndexer: true}},
+	} {
+		if got := c.SeedRulesFor(tc.indexer); got != tc.want {
+			t.Errorf("%q: got %+v, want %+v", tc.indexer, got, tc.want)
+		}
+	}
+}
+
+func TestIndexerSeedRulesFromFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	base := `data_dir = "/d"
+download_dir = "/m/downloads"
+movies_dir = "/m/movies"
+tv_dir = "/m/tv"
+[[indexer]]
+name = "a"
+url = "http://a/api"
+`
+	os.WriteFile(path, []byte(base+"seed_ratio = 1.5\nmin_seed_hours = 72\n"), 0o600)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix := c.Indexers[0]
+	if ix.SeedRatio == nil || *ix.SeedRatio != 1.5 || ix.MinSeedHours == nil || *ix.MinSeedHours != 72 {
+		t.Errorf("rules read as %+v", ix)
+	}
+	os.WriteFile(path, []byte(base), 0o600)
+	if c, err = Load(path); err != nil || c.Indexers[0].SeedRatio != nil {
+		t.Errorf("unset rules: %v, %+v", err, c.Indexers)
+	}
+	os.WriteFile(path, []byte(base+"min_seed_hours = -1\n"), 0o600)
+	if _, err := Load(path); err == nil {
+		t.Error("a negative minimum was accepted")
+	}
+}

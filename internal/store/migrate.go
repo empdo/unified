@@ -62,6 +62,9 @@ var migrations = []migration{
 	// 11: the absolute number releases give an episode, as fansubs of anime
 	// do ("Show - 28"), when TheXEM knows it; 0 counts it in order.
 	statements(`ALTER TABLE items ADD COLUMN scene_absolute INTEGER NOT NULL DEFAULT 0`),
+	// 12: the name of the indexer a download was grabbed from, whose seeding
+	// rules it follows; '' when it is not known.
+	statements(`ALTER TABLE downloads ADD COLUMN indexer TEXT NOT NULL DEFAULT ''`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

@@ -54,7 +54,7 @@ func (r *Runner) track(dl store.Download, mediaID int64, t *torrent.Torrent) {
 // start records a release as the download for the given items, and starts
 // it, or queues it when all download slots are taken. size is the release's
 // size as the indexer gave it, 0 when unknown.
-func (r *Runner) start(ids []int64, title, link string, size int64) (store.Download, error) {
+func (r *Runner) start(ids []int64, title, link, indexer string, size int64) (store.Download, error) {
 	source, err := r.eng.Resolve(r.ctx, link)
 	if err != nil {
 		return store.Download{}, err
@@ -70,6 +70,12 @@ func (r *Runner) start(ids []int64, title, link string, size int64) (store.Downl
 	dl, err := r.st.CreateDownload(hash, title, source, ids)
 	if err != nil {
 		return store.Download{}, err
+	}
+	if indexer != "" {
+		if err := r.st.SetIndexer(dl.ID, indexer); err != nil {
+			r.Warnf("[%d] could not record its indexer: %v", dl.ID, err)
+		}
+		dl.Indexer = indexer
 	}
 	r.enqueue(dl, size)
 	if err := r.fillSlots(); err != nil {

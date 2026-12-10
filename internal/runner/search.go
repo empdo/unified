@@ -21,7 +21,7 @@ func (r *Runner) grabByHand(g grabRequest, up bool) {
 		g.reply <- errors.New("the VPN is down, torrents are paused")
 		return
 	}
-	dl, err := r.start(g.items, g.title, g.link, 0)
+	dl, err := r.start(g.items, g.title, g.link, g.indexer, 0)
 	if err == nil {
 		r.Logf("grabbed [%d] %s (chosen by hand)", dl.ID, dl.Name)
 		r.recordDownload(store.EventGrabbed, dl.ID, dl.Name+" (chosen by hand)")
@@ -446,7 +446,7 @@ func (r *Runner) grabFrom(m store.Media, items []store.Item, w release.Want, rel
 			continue
 		}
 		attempts++
-		dl, err := r.start(ids, c.Title, c.Link, c.Size)
+		dl, err := r.start(ids, c.Title, c.Link, c.Indexer, c.Size)
 		if err != nil {
 			warnf("  skipping %s: %v", c.Title, err)
 			continue

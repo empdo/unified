@@ -409,6 +409,10 @@ export interface Indexer {
   apiKey: string
   /** Seconds to wait for an answer; 0 is the default (90). */
   timeoutSeconds: number
+  /** Seed ratio of its own; null uses the global one. */
+  seedRatio: number | null
+  /** Hours to seed at least, of its own; null uses the global ones. */
+  minSeedHours: number | null
 }
 
 /** A quality profile: resolutions, most preferred first, and the largest releases accepted. */
@@ -612,7 +616,7 @@ export const api = {
     request<Releases>('GET', `api/releases?${q({ media, season, episode })}`),
   /** Episode 0 grabs for a whole season; a movie needs neither. */
   grab: (media: number, season: number, episode: number, c: Candidate) =>
-    request<void>('POST', 'api/releases/grab', { media, season, episode, title: c.title, link: c.link }),
+    request<void>('POST', 'api/releases/grab', { media, season, episode, title: c.title, link: c.link, indexer: c.indexer }),
   searchNow: () => request<void>('POST', 'api/search'),
   failDownload: (id: number) => request<void>('POST', `api/downloads/${id}/fail`),
   blocklist: () => request<BlockEntry[]>('GET', 'api/blocklist'),

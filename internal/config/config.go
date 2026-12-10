@@ -296,6 +296,52 @@ type Indexer struct {
 	// How long to wait for an answer, in seconds; 0 is the default. Sites
 	// behind FlareSolverr can take a minute the first time.
 	TimeoutSeconds int `toml:"timeout_seconds"`
+	// Seeding rules of this indexer, for trackers that require a ratio or a
+	// time. Unset, the global seed_ratio and min_seed_hours apply; set, they
+	// replace those for what was grabbed from this indexer. A SeedRatio of 0
+	// with MinSeedHours above 0 asks only for the time: the download stops
+	// seeding once it has seeded that long, whatever its ratio.
+	SeedRatio    *float64 `toml:"seed_ratio"`
+	MinSeedHours *float64 `toml:"min_seed_hours"`
+}
+
+// SeedRules are the rules a finished download follows to stop seeding.
+type SeedRules struct {
+	// The ratio to reach; 0 sets none.
+	Ratio float64
+	// Seeding is never stopped before this many hours.
+	MinHours float64
+	// Stop as soon as MinHours have passed, with no ratio to reach.
+	TimeOnly bool
+	// Whether an indexer set any of this, rather than the global settings.
+	FromIndexer bool
+}
+
+// SeedRulesFor returns the rules for a download grabbed from the named
+// indexer. An unknown name, as of an indexer that was renamed or removed,
+// or "", gets the global rules. A stop needs the minimum time to have passed
+// and then the ratio to be reached, or the days of seed_days to have passed.
+func (c *Config) SeedRulesFor(indexer string) SeedRules {
+	rules := SeedRules{Ratio: c.SeedRatio, MinHours: c.MinSeedHours}
+	if indexer == "" {
+		return rules
+	}
+	for _, ix := range c.Indexers {
+		if ix.Name != indexer {
+			continue
+		}
+		if ix.SeedRatio != nil {
+			rules.Ratio = *ix.SeedRatio
+			rules.FromIndexer = true
+		}
+		if ix.MinSeedHours != nil {
+			rules.MinHours = *ix.MinSeedHours
+			rules.FromIndexer = true
+		}
+		rules.TimeOnly = ix.SeedRatio != nil && *ix.SeedRatio == 0 && rules.MinHours > 0
+		break
+	}
+	return rules
 }
 
 // Naming is how library folders and files are named, as patterns of
@@ -570,6 +616,12 @@ upgrade_to_hdr = true      # a file without HDR is replaced by an HDR release
 name    = "example"
 url     = ""
 api_key = ""
+# Private trackers' seeding rules, which replace seed_ratio and min_seed_hours
+# above for what is grabbed from this indexer. Unset uses the global ones.
+# With the minimum hours passed, a download stops once it reaches the ratio;
+# a ratio of 0 with hours set stops it when the hours are up.
+# seed_ratio     = 1.0
+# min_seed_hours = 72
 `
 
 // DefaultPath returns $UNIFIED_CONFIG, or unified/config.toml in the user config dir.
@@ -650,6 +702,14 @@ func (c *Config) normalize() error {
 	}
 	if c.MinSeedHours < 0 {
 		return fmt.Errorf("min_seed_hours cannot be negative")
+	}
+	for _, ix := range c.Indexers {
+		if ix.SeedRatio != nil && *ix.SeedRatio < 0 {
+			return fmt.Errorf("indexer %q: seed_ratio cannot be negative", ix.Name)
+		}
+		if ix.MinSeedHours != nil && *ix.MinSeedHours < 0 {
+			return fmt.Errorf("indexer %q: min_seed_hours cannot be negative", ix.Name)
+		}
 	}
 	if c.MinFreeGB < 0 {
 		return fmt.Errorf("min_free_gb cannot be negative")
