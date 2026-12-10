@@ -116,7 +116,7 @@ func dispatch(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return st.FailDownload(id)
+		return st.FailDownload(id, "marked as failed", time.Time{})
 	case "get":
 		if len(args) != 1 {
 			return fmt.Errorf("usage: unified get <magnet or .torrent url>")

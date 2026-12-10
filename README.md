@@ -189,6 +189,13 @@ trackers look like that. A PROPER or REPACK of something downloaded in the
 last two weeks, from the same group in the same resolution and source,
 replaces it when it turns up in an RSS feed.
 
+A release that fails is blocklisted, and the next best one is tried. One
+that failed for want of peers (no metadata, no seeders, or stalled) is let
+go after a week, as peers come and go; a fake, one with nothing wanted in it,
+and one marked as failed stay until removed. The Downloads page lists the
+blocklist with each release's reason and how long it stays, and removes
+releases from it.
+
 ### Quality profiles
 
 Each movie and show has a quality profile: its resolutions, most preferred

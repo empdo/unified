@@ -121,7 +121,7 @@ func TestRSSReplacesWithProper(t *testing.T) {
 		t.Fatalf("item %s, downloads %+v", got.State, dls)
 	}
 	// Failing, it leaves the file in the library, not wanted.
-	r.st.FailDownload(dls[0].ID)
+	r.st.FailDownload(dls[0].ID, "stalled", time.Time{})
 	if got, _ := r.st.Item(items[0].ID); got.State != store.Imported || got.Path == "" {
 		t.Errorf("after the PROPER failed: %+v", got)
 	}

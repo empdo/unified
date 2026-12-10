@@ -91,7 +91,7 @@ func (r *runner) step(a *activeDownload) (finished bool, err error) {
 	}
 	if !engine.HasInfo(a.t) {
 		if time.Since(a.added) > metadataTimeout {
-			return true, r.fail(a, "no metadata from peers")
+			return true, r.fail(a, "no metadata from peers", false)
 		}
 		return false, nil
 	}
@@ -102,7 +102,7 @@ func (r *runner) step(a *activeDownload) (finished bool, err error) {
 			files = append(files, importer.File{Path: f.Path(), Size: f.Length()})
 		}
 		if why := importer.Check(files); why != "" {
-			return true, r.fail(a, "not downloaded: "+why)
+			return true, r.fail(a, "not downloaded: "+why, true)
 		}
 		a.t.DownloadAll()
 		a.started = true
@@ -117,7 +117,7 @@ func (r *runner) step(a *activeDownload) (finished bool, err error) {
 		return r.startImport(a)
 	}
 	if at, why := giveUpAt(a.progress, a.seedSeen, a.lastDone); time.Now().After(at) {
-		return true, r.fail(a, why)
+		return true, r.fail(a, why, false)
 	}
 	return false, nil
 }
@@ -135,14 +135,27 @@ func giveUpAt(progress, seedSeen time.Time, done int64) (time.Time, string) {
 	return at, why
 }
 
-func (r *runner) fail(a *activeDownload, why string) error {
-	r.logf("[%d] failed (%s), blocklisting and looking for another release", a.dl.ID, why)
+// fail gives up on a download and blocklists its release: for good when the
+// release itself is to blame or someone marked it as failed, else for
+// swarmBlock, as peers may have it later.
+func (r *runner) fail(a *activeDownload, why string, forGood bool) error {
+	until, howLong := time.Time{}, ""
+	if !forGood {
+		until, howLong = time.Now().Add(swarmBlock), " for a week"
+	}
+	r.logf("[%d] failed (%s), blocklisting%s and looking for another release", a.dl.ID, why, howLong)
 	r.notify("Download failed", fmt.Sprintf("%s failed (%s). Looking for another release.", a.dl.Name, why))
 	r.recordDownload(store.EventFailed, a.dl.ID, a.dl.Name+": "+why)
 	r.saveDownload(a)
 	a.t.Drop()
-	return r.st.FailDownload(a.dl.ID)
+	return r.st.FailDownload(a.dl.ID, why, until)
 }
+
+// swarmBlock is how long a release that failed for want of peers (no
+// metadata, no seeders, stalled) stays on the blocklist. Peers come and go,
+// so after that it may be tried again, while what is blocked for being a
+// fake, or by hand, stays blocked until taken off the list.
+const swarmBlock = 7 * 24 * time.Hour
 
 // startImport starts placing a finished download's files into the library,
 // in the background, as copying to another disk can take minutes. The
@@ -270,7 +283,7 @@ func (r *runner) finishImport(d importDone) error {
 		return err
 	}
 	if len(results) == 0 {
-		return r.fail(a, "no file matched what was wanted")
+		return r.fail(a, "no file matched what was wanted", true)
 	}
 	return r.done(a)
 }

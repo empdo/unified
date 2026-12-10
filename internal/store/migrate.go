@@ -2,7 +2,10 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
+	"time"
 )
 
 // A migration changes the schema, or the data, of a database at the version
@@ -37,6 +40,13 @@ var migrations = []migration{
 	// many times in a row, so it is searched less and less often.
 	statements(`ALTER TABLE items ADD COLUMN searched_at TEXT NOT NULL DEFAULT ''`),
 	statements(`ALTER TABLE items ADD COLUMN search_misses INTEGER NOT NULL DEFAULT 0`),
+	// 4 to 6: when a release was blocklisted, why, and until when ('' for
+	// good). Entries from before keep no reason and stay for good.
+	statements(`ALTER TABLE blocklist ADD COLUMN blocked_at TEXT NOT NULL DEFAULT ''`),
+	statements(`ALTER TABLE blocklist ADD COLUMN reason TEXT NOT NULL DEFAULT ''`),
+	statements(`ALTER TABLE blocklist ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''`),
+	// 7: the reason and time of entries from before, from the history.
+	backfillBlocklist,
 }
 
 // statements is a migration of plain SQL, one or more statements.
@@ -85,6 +95,58 @@ func apply(db *sql.DB, version int, m migration) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// backfillBlocklist gives blocklist entries from before reasons were kept
+// the reason and time the history recorded when their download failed, as
+// "<release>: <reason>". Those that failed for want of peers are let go a
+// week after, as such failures are from then on; entries the history does
+// not know stay for good. The week is written out, not taken from the code
+// that blocks releases, since a migration must not change once released.
+func backfillBlocklist(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT name FROM blocklist WHERE reason = ''`)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		names = append(names, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, name := range names {
+		var at, detail string
+		err := tx.QueryRow(`SELECT at, detail FROM history WHERE event = 'failed' AND substr(detail, 1, length(?) + 2) = ? || ': '
+			ORDER BY id DESC LIMIT 1`, name, name).Scan(&at, &detail)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		reason := strings.TrimPrefix(detail, name+": ")
+		when, err := time.Parse(time.RFC3339, at)
+		if err != nil {
+			continue
+		}
+		until := ""
+		switch {
+		case reason == "no metadata from peers", reason == "stalled", reason == "no seeders", strings.HasPrefix(reason, "could not start"):
+			until = when.Add(7 * 24 * time.Hour).UTC().Format(time.RFC3339)
+		}
+		if _, err := tx.Exec(`UPDATE blocklist SET reason = ?, blocked_at = ?, expires_at = ? WHERE name = ?`,
+			reason, when.UTC().Format(time.RFC3339), until, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // baseSchema is migration 1. It creates the tables a new database lacks,
