@@ -327,6 +327,7 @@ func (r *Runner) Run(keepRunning bool) error {
 	// TheXEM lookup per show: not worth holding up the start for.
 	bg.Go(func() { r.refreshScenes(bgCtx) })
 	bg.Go(func() { r.searchWorker(bgCtx) })
+	bg.Go(func() { r.maintain(bgCtx) })
 	r.applyRateLimits()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -459,6 +460,30 @@ func (r *Runner) Run(keepRunning bool) error {
 		r.stopSeeding()
 		r.limitSeeds()
 		r.balanceConns()
+	}
+}
+
+// maintain does the upkeep of the database that is due once a day, away from
+// the loop, since a backup of a large database takes a while. It checks every
+// hour whether a day has passed, and not only once a day from the start, so a
+// program restarted often still gets its backups, and one that is not still
+// gets them on time.
+func (r *Runner) maintain(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if c := r.cfg(); c.BackupKeep > 0 {
+			if path, err := r.st.BackupDaily(c.BackupKeep); err != nil {
+				r.Warnf("could not back up the database: %v", err)
+			} else if path != "" {
+				r.Logf("backed up the database to %s", path)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }
 

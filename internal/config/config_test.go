@@ -61,7 +61,7 @@ max_active_seeds = 0
 		t.Fatal(err)
 	}
 	// Left out: the defaults. Written as 0: no limit, as written.
-	if c.MaxActiveDownloads != 3 || c.MaxConnections != 200 || c.MinFreeGB != DefaultMinFreeGB || c.MaxActiveSeeds != 0 {
+	if c.MaxActiveDownloads != 3 || c.MaxConnections != 200 || c.MinFreeGB != DefaultMinFreeGB || c.MaxActiveSeeds != 0 || c.BackupKeep != DefaultBackupKeep {
 		t.Errorf("got %+v", c)
 	}
 }

@@ -78,6 +78,10 @@ type Config struct {
 	MaxConnections int `toml:"max_connections"`
 	// Network interface all torrent traffic is bound to, e.g. "wg0-mullvad".
 	VPNInterface string `toml:"vpn_interface"`
+	// How many daily backups of the database are kept in the backups folder
+	// of the data directory; 0 turns backups off, including the one made
+	// before a migration.
+	BackupKeep int `toml:"backup_keep"`
 	// A password for the web UI as earlier versions kept it, in plain text,
 	// or from UNIFIED_PASSWORD. serve takes it over into the database as a
 	// hash, and takes one from the file out of it.
@@ -125,10 +129,14 @@ type Config struct {
 
 // Defaults for settings a config file leaves out, as files written before
 // the setting existed do.
-const DefaultMinFreeGB = 20
+const (
+	DefaultMinFreeGB  = 20
+	DefaultBackupKeep = 7
+)
 
 var defaults = map[string]func(*Config){
 	"min_free_gb":          func(c *Config) { c.MinFreeGB = DefaultMinFreeGB },
+	"backup_keep":          func(c *Config) { c.BackupKeep = DefaultBackupKeep },
 	"max_active_downloads": func(c *Config) { c.MaxActiveDownloads = 3 },
 	"max_active_seeds":     func(c *Config) { c.MaxActiveSeeds = 3 },
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
@@ -399,6 +407,11 @@ min_free_gb = 20.0
 max_download_gb = 0.0
 wait_when_downloads_full = false
 
+# A copy of the database is made once a day, and before an upgrade changes it,
+# in the backups folder of data_dir. This many daily copies are kept; 0 turns
+# backups off.
+backup_keep = 7
+
 # Speed limits for all torrents together, in KiB/s (1000 is about 8 Mbit/s).
 # 0 is no limit. A full upload is what makes the rest of the network slow, so
 # a limit somewhat below your connection's upload speed helps most.
@@ -653,6 +666,9 @@ func (c *Config) normalize() error {
 	}
 	if c.MinFreeGB < 0 {
 		return fmt.Errorf("min_free_gb cannot be negative")
+	}
+	if c.BackupKeep < 0 {
+		return fmt.Errorf("backup_keep cannot be negative")
 	}
 	if c.MaxDownloadGB < 0 {
 		return fmt.Errorf("max_download_gb cannot be negative")
