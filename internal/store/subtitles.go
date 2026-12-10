@@ -2,6 +2,7 @@ package store
 
 import "time"
 
+// subtitlesSchema is part of the first migration, so it must not change; see migrations.
 const subtitlesSchema = `
 -- When subtitles in a language were last looked for, for movies and episodes
 -- without them, so the sites are not asked again too soon.

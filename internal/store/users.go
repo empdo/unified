@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+// usersSchema is part of the first migration, so it must not change; see migrations.
 const usersSchema = `
 -- People who signed in through the Seerr API, with their Jellyfin account.
 CREATE TABLE IF NOT EXISTS users (
