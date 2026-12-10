@@ -1,0 +1,102 @@
+import { useState } from 'react'
+import { api, type Indexer } from '../../api'
+import { useAction } from '../../hooks'
+import type { Form, Update } from './form'
+import { Field, NumberInput, SecretInput, Section } from './shared'
+
+/** Where releases and metadata come from: the indexers and the TMDB and Trakt keys. */
+export default function SourcesTab({ form, update }: { form: Form; update: Update<Form> }) {
+  return (
+    <>
+      <Section title="Indexers" hint="Torznab indexers, for example one per site in Prowlarr: http://host:9696/<id>/api">
+        {form.indexers.length === 0 && <p className="muted">No indexers yet.</p>}
+        {form.indexers.map((ix, i) => (
+          <IndexerRow
+            key={i}
+            indexer={ix}
+            onChange={(next) => update({ indexers: form.indexers.map((x, j) => (j === i ? next : x)) })}
+            onRemove={() => update({ indexers: form.indexers.filter((_, j) => j !== i) })}
+          />
+        ))}
+        <button
+          className="button"
+          onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0 }] })}
+        >
+          Add indexer
+        </button>
+      </Section>
+
+      <Section title="Metadata" hint="Titles, episode lists and posters come from TMDB.">
+        <Field label="TMDB API key" help="Free from themoviedb.org → Settings → API." group>
+          <SecretInput label="TMDB API key" value={form.tmdbKey} onChange={(v) => update({ tmdbKey: v })} />
+        </Field>
+        <Field
+          label="Trakt client ID"
+          help={
+            <>
+              Only for importing Trakt watchlists and lists on the Discover page. Create a free API app at{' '}
+              <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">
+                trakt.tv/oauth/applications
+              </a>{' '}
+              (any redirect URI works, e.g. urn:ietf:wg:oauth:2.0:oob) and paste its Client ID.
+            </>
+          }
+          group
+        >
+          <SecretInput
+            label="Trakt client ID"
+            value={form.traktClientId}
+            onChange={(v) => update({ traktClientId: v })}
+          />
+        </Field>
+      </Section>
+    </>
+  )
+}
+
+function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; onRemove: () => void }) {
+  const { indexer, onChange, onRemove } = props
+  const test = useAction()
+  const [result, setResult] = useState<{ ok: boolean; error?: string }>()
+  const run = () => {
+    setResult(undefined)
+    test.run(async () => setResult(await api.testIndexer(indexer)))
+  }
+  return (
+    <div className="indexer">
+      <div className="field-row">
+        <Field label="Name">
+          <input value={indexer.name} onChange={(e) => onChange({ ...indexer, name: e.target.value })} />
+        </Field>
+        <Field label="URL">
+          <input
+            value={indexer.url}
+            placeholder="http://192.168.1.10:9696/1/api"
+            onChange={(e) => onChange({ ...indexer, url: e.target.value })}
+          />
+        </Field>
+      </div>
+      <Field label="Timeout (seconds)" help="How long to wait for an answer. 0 is the default, 90: enough for sites behind FlareSolverr, whose first search can take a minute.">
+        <NumberInput
+          value={indexer.timeoutSeconds ?? 0}
+          step={10}
+          onChange={(v) => onChange({ ...indexer, timeoutSeconds: Math.max(0, Math.round(v)) })}
+        />
+      </Field>
+      <Field label="API key" group>
+        <SecretInput label="API key" value={indexer.apiKey} onChange={(apiKey) => onChange({ ...indexer, apiKey })} />
+      </Field>
+      <div className="actions">
+        <button className="button small" onClick={run} disabled={test.busy || !indexer.url}>
+          {test.busy ? 'Testing…' : 'Test'}
+        </button>
+        <button className="button small danger" onClick={onRemove}>
+          Remove
+        </button>
+        {result?.ok && <span className="ok">Works</span>}
+        {result && !result.ok && <span className="error-text">{result.error}</span>}
+        {test.error && <span className="error-text">{test.error}</span>}
+      </div>
+    </div>
+  )
+}
