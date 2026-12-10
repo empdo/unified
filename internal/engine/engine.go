@@ -271,12 +271,63 @@ func HasInfo(t *torrent.Torrent) bool {
 	}
 }
 
-// Status is a one-line progress summary.
-func Status(t *torrent.Torrent) string {
+// Download starts downloading a torrent: every file but those skip marks,
+// by their place in t.Files(), or with skip nil, all of it. Pieces that
+// hold the end of a file downloaded and the start of one skipped are
+// downloaded whole, so a little of the skipped file is written too.
+func Download(t *torrent.Torrent, skip []bool) {
+	if skip == nil {
+		t.DownloadAll()
+		return
+	}
+	for i, f := range t.Files() {
+		if !skip[i] {
+			f.Download()
+		}
+	}
+}
+
+// Progress is how much a torrent has of the files it downloads, all but
+// those skip marks, and their size.
+func Progress(t *torrent.Torrent, skip []bool) (done, total int64) {
+	if skip == nil {
+		return t.BytesCompleted(), t.Length()
+	}
+	for i, f := range t.Files() {
+		if !skip[i] {
+			done += f.BytesCompleted()
+			total += f.Length()
+		}
+	}
+	return done, total
+}
+
+// Complete reports whether a torrent has every file it downloads, all but
+// those skip marks, with each of their pieces checked.
+func Complete(t *torrent.Torrent, skip []bool) bool {
+	if skip == nil {
+		return t.Complete().Bool()
+	}
+	for i, f := range t.Files() {
+		if skip[i] {
+			continue
+		}
+		for _, p := range f.State() {
+			if !p.Complete {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Status is a one-line progress summary of the files a torrent downloads,
+// all but those skip marks.
+func Status(t *torrent.Torrent, skip []bool) string {
 	if !HasInfo(t) {
 		return fmt.Sprintf("fetching metadata (%d peers)", t.Stats().ActivePeers)
 	}
-	done, total := t.BytesCompleted(), t.Length()
+	done, total := Progress(t, skip)
 	pct := 100.0
 	if total > 0 {
 		pct = float64(done) / float64(total) * 100

@@ -158,6 +158,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("GET /api/debug/memory", s.debugMemory)
 	api.HandleFunc("GET /api/history", s.history)
 	api.HandleFunc("GET /api/frontpage", s.frontPage)
+	api.HandleFunc("GET /api/calendar", s.calendar)
 	api.HandleFunc("POST /api/scan", s.scan)
 	api.HandleFunc("POST /api/scan/import", s.scanImport)
 	api.HandleFunc("GET /api/discover", s.discover)
@@ -448,6 +449,20 @@ type seasonView struct {
 	Episodes []itemView `json:"episodes"`
 }
 
+// newItemView is an item as the UI shows it, without its search and
+// subtitles, which the caller adds.
+func newItemView(it store.Item) itemView {
+	season, episode := it.TVDB()
+	iv := itemView{ID: it.ID, Season: season, Episode: episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
+	if season != it.Season || episode != it.Episode {
+		iv.TMDB = fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
+	}
+	if it.State == store.Downloading {
+		iv.DownloadID = it.Download.Int64
+	}
+	return iv
+}
+
 func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -486,14 +501,8 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	}
 	searches := s.run.Searches()
 	for _, it := range items {
-		season, episode := it.TVDB()
-		iv := itemView{ID: it.ID, Season: season, Episode: episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
-		if season != it.Season || episode != it.Episode {
-			iv.TMDB = fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
-		}
-		if it.State == store.Downloading {
-			iv.DownloadID = it.Download.Int64
-		}
+		iv := newItemView(it)
+		season := iv.Season
 		if search, ok := searches[it.ID]; ok && it.State == store.Wanted {
 			iv.Search = &search
 		}
@@ -846,6 +855,8 @@ func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
 		Episode int    `json:"episode"`
 		Title   string `json:"title"`
 		Link    string `json:"link"`
+		// The indexer the release came from, if the page knows.
+		Indexer string `json:"indexer"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -886,7 +897,7 @@ func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, errors.New("already downloading; mark that download as failed first"))
 		return
 	}
-	if err := s.run.Grab(r.Context(), ids, req.Title, req.Link); err != nil {
+	if err := s.run.Grab(r.Context(), ids, req.Title, req.Link, req.Indexer); err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -901,6 +912,9 @@ type indexerView struct {
 	APIKey string `json:"apiKey"`
 	// Seconds to wait for an answer; 0 is the default.
 	TimeoutSeconds int `json:"timeoutSeconds"`
+	// Seeding rules of its own; null uses the global settings.
+	SeedRatio    *float64 `json:"seedRatio"`
+	MinSeedHours *float64 `json:"minSeedHours"`
 }
 
 // transferView is how much bandwidth and how many connections torrents use.
@@ -934,7 +948,11 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	live := s.conf.Get()
 	indexers := []indexerView{}
 	for _, ix := range c.Indexers {
-		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds})
+		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds, ix.SeedRatio, ix.MinSeedHours})
+	}
+	lastBackup := ""
+	if t := s.st.LastBackup(); !t.IsZero() {
+		lastBackup = t.Format(time.RFC3339)
 	}
 	writeJSON(w, map[string]any{
 		"tmdbKey":       c.TMDBKey,
@@ -978,6 +996,9 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"passwordFromEnv": config.FromEnv("password"),
 		// Shown for reference; these change in the config file and need a restart.
 		"fixed": map[string]any{
+			"backupKeep":      c.BackupKeep,
+			"historyDays":     c.HistoryDays,
+			"lastBackup":      lastBackup,
 			"dataDir":         c.DataDir,
 			"downloadDir":     c.DownloadDir,
 			"moviesDir":       c.MoviesDir,
@@ -1059,7 +1080,10 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			if ix.TimeoutSeconds < 0 {
 				return fmt.Errorf("indexer %q: the timeout cannot be negative", ix.Name)
 			}
-			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds})
+			if ix.SeedRatio != nil && *ix.SeedRatio < 0 || ix.MinSeedHours != nil && *ix.MinSeedHours < 0 {
+				return fmt.Errorf("indexer %q: the seed ratio and hours cannot be negative", ix.Name)
+			}
+			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds, SeedRatio: ix.SeedRatio, MinSeedHours: ix.MinSeedHours})
 		}
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,
@@ -1086,6 +1110,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			for _, p := range req.Profiles {
 				c.Profiles = append(c.Profiles, config.Profile{
 					ID: p.ID, Name: p.Name, Resolutions: p.Resolutions, MaxMovieGB: p.MaxMovieGB, MaxEpisodeGB: p.MaxEpisodeGB,
+					MaxMovieMBPerMinute: p.MaxMovieMBPerMinute, MaxEpisodeMBPerMinute: p.MaxEpisodeMBPerMinute,
 					UpgradeUntil: p.UpgradeUntil, UpgradeToBluRay: p.UpgradeToBluRay, UpgradeToHDR: p.UpgradeToHDR,
 				})
 			}
@@ -1441,7 +1466,12 @@ type profileView struct {
 	Resolutions  []string `json:"resolutions"`
 	MaxMovieGB   float64  `json:"maxMovieGB"`
 	MaxEpisodeGB float64  `json:"maxEpisodeGB"`
-	UpgradeUntil string   `json:"upgradeUntil"`
+	// The largest release per minute of runtime, in MB, for a movie and for
+	// an episode; 0 for none. Used instead of the sizes in GB where the
+	// runtime is known.
+	MaxMovieMBPerMinute   float64 `json:"maxMovieMBPerMinute"`
+	MaxEpisodeMBPerMinute float64 `json:"maxEpisodeMBPerMinute"`
+	UpgradeUntil          string  `json:"upgradeUntil"`
 	// Whether a file in a profile's resolution is still replaced by a
 	// BluRay release of it when from WEB, or by an HDR one when without.
 	UpgradeToBluRay bool `json:"upgradeToBluRay"`
@@ -1451,7 +1481,11 @@ type profileView struct {
 func profileViews(ps []config.Profile) []profileView {
 	out := []profileView{}
 	for _, p := range ps {
-		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB, p.UpgradeUntil, p.UpgradeToBluRay, p.UpgradeToHDR})
+		out = append(out, profileView{
+			ID: p.ID, Name: p.Name, Resolutions: nonNil(p.Resolutions), MaxMovieGB: p.MaxMovieGB, MaxEpisodeGB: p.MaxEpisodeGB,
+			MaxMovieMBPerMinute: p.MaxMovieMBPerMinute, MaxEpisodeMBPerMinute: p.MaxEpisodeMBPerMinute,
+			UpgradeUntil: p.UpgradeUntil, UpgradeToBluRay: p.UpgradeToBluRay, UpgradeToHDR: p.UpgradeToHDR,
+		})
 	}
 	return out
 }

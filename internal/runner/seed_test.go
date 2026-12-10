@@ -219,3 +219,78 @@ func TestMinSeedHours(t *testing.T) {
 		t.Error("still seeding past the ratio after the minimum hours")
 	}
 }
+
+// seedingFrom is seedingInLibrary without a link, for a download grabbed from
+// an indexer with the given rules, at half its ratio.
+func seedingFrom(t *testing.T, ix config.Indexer) (*Runner, *activeDownload) {
+	r, dl := seedingInLibrary(t, false)
+	r.cfg().SeedRatio = 5
+	ix.Name = "tracker"
+	r.cfg().Indexers = []config.Indexer{ix}
+	a := r.seeding[dl.ID]
+	a.dl.Indexer = "tracker"
+	return r, a
+}
+
+func TestIndexerSeedRatio(t *testing.T) {
+	ratio := 0.4
+	r, a := seedingFrom(t, config.Indexer{SeedRatio: &ratio})
+	r.stopSeeding()
+	if r.seeding[a.dl.ID] != nil {
+		t.Error("still seeding past the indexer's ratio, below the global one")
+	}
+}
+
+func TestIndexerMinSeedHours(t *testing.T) {
+	ratio, hours := 0.4, 72.0
+	r, a := seedingFrom(t, config.Indexer{SeedRatio: &ratio, MinSeedHours: &hours})
+	a.seedSince = time.Now().Add(-71 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[a.dl.ID] == nil {
+		t.Fatal("stopped by ratio before the indexer's minimum hours")
+	}
+	a.seedSince = time.Now().Add(-73 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[a.dl.ID] != nil {
+		t.Error("still seeding after the indexer's hours, at its ratio")
+	}
+}
+
+func TestIndexerSeedTimeOnly(t *testing.T) {
+	zero, hours := 0.0, 48.0
+	r, a := seedingFrom(t, config.Indexer{SeedRatio: &zero, MinSeedHours: &hours})
+	a.seedSince = time.Now().Add(-47 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[a.dl.ID] == nil {
+		t.Fatal("stopped before the hours were up")
+	}
+	a.seedSince = time.Now().Add(-49 * time.Hour)
+	r.stopSeeding()
+	if r.seeding[a.dl.ID] != nil {
+		t.Error("still seeding after the hours, with no ratio set")
+	}
+}
+
+func TestIndexerGoneUsesGlobalRules(t *testing.T) {
+	ratio := 0.4
+	r, a := seedingFrom(t, config.Indexer{SeedRatio: &ratio})
+	a.dl.Indexer = "renamed"
+	r.stopSeeding()
+	if r.seeding[a.dl.ID] == nil {
+		t.Error("stopped by the rules of an indexer that is gone")
+	}
+}
+
+func TestIndexerKeptAcrossRestart(t *testing.T) {
+	cfg, st, dl, _ := seedRunner(t)
+	if err := st.SetIndexer(dl.ID, "tracker"); err != nil {
+		t.Fatal(err)
+	}
+	r := newSeedRunner(t, cfg, st)
+	if err := r.resumeSeeds(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.seeding[dl.ID].dl.Indexer; got != "tracker" {
+		t.Errorf("indexer after a restart: %q", got)
+	}
+}

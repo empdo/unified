@@ -227,6 +227,11 @@ export interface FrontStory extends MediaSummary {
   arrived: string[]
 }
 
+/** An episode of a show in the library, with the show, for the calendar. */
+export interface CalendarEpisode extends Item {
+  show: { id: number; title: string; poster: string }
+}
+
 export interface MediaSummary {
   id: number
   kind: Kind
@@ -409,6 +414,10 @@ export interface Indexer {
   apiKey: string
   /** Seconds to wait for an answer; 0 is the default (90). */
   timeoutSeconds: number
+  /** Seed ratio of its own; null uses the global one. */
+  seedRatio: number | null
+  /** Hours to seed at least, of its own; null uses the global ones. */
+  minSeedHours: number | null
 }
 
 /** A quality profile: resolutions, most preferred first, and the largest releases accepted. */
@@ -419,6 +428,9 @@ export interface Profile {
   resolutions: string[]
   maxMovieGB: number
   maxEpisodeGB: number
+  /** Largest release in MB per minute of runtime; 0 is none. Used instead of the GB sizes where the runtime is known. */
+  maxMovieMBPerMinute: number
+  maxEpisodeMBPerMinute: number
   /** A resolution to keep looking for after one less preferred was downloaded; empty: none. */
   upgradeUntil: string
   /** Replace a WEB file of the preferred resolution with a BluRay release. */
@@ -503,6 +515,12 @@ export interface Settings {
     vpnInterface: string
     vpnFromEnv: boolean
     configPath: string
+    /** How many daily backups of the database are kept; 0: backups are off. */
+    backupKeep: number
+    /** When the newest backup was made, RFC 3339; empty: none yet. */
+    lastBackup: string
+    /** Events older than this many days are deleted from the history; 0: kept for good. */
+    historyDays: number
   }
 }
 
@@ -612,7 +630,7 @@ export const api = {
     request<Releases>('GET', `api/releases?${q({ media, season, episode })}`),
   /** Episode 0 grabs for a whole season; a movie needs neither. */
   grab: (media: number, season: number, episode: number, c: Candidate) =>
-    request<void>('POST', 'api/releases/grab', { media, season, episode, title: c.title, link: c.link }),
+    request<void>('POST', 'api/releases/grab', { media, season, episode, title: c.title, link: c.link, indexer: c.indexer }),
   searchNow: () => request<void>('POST', 'api/search'),
   failDownload: (id: number) => request<void>('POST', `api/downloads/${id}/fail`),
   blocklist: () => request<BlockEntry[]>('GET', 'api/blocklist'),
@@ -626,6 +644,9 @@ export const api = {
   testNotify: (url: string) => request<{ ok: boolean; error?: string }>('POST', 'api/notify/test', { url }),
   testJellyfin: (url: string, apiKey: string) => request<JellyfinCheck>('POST', 'api/jellyfin/test', { url, apiKey }),
   frontPage: () => request<FrontStory[]>('GET', 'api/frontpage'),
+  /** The episodes airing from one date to another (2025-01-31), both included, in the order they air. */
+  calendar: (from: string, to: string) =>
+    request<{ episodes: CalendarEpisode[] }>('GET', `api/calendar?${q({ from, to })}`).then((r) => r.episodes),
   history: (p: { media?: number; before?: number; events?: string; limit?: number }) =>
     request<{ events: HistoryEvent[]; more: boolean }>('GET', `api/history?${q(p)}`),
   /** Lists what the movie and TV folders hold, with TMDB matches; adds nothing. */

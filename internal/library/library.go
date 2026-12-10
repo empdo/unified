@@ -40,7 +40,19 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 		if w {
 			wanted = 1
 		}
-		return id, 1, wanted, st.UpsertItem(id, 0, 0, pick.Title, "", w)
+		if err := st.UpsertItem(id, 0, 0, pick.Title, "", w); err != nil {
+			return id, 1, wanted, err
+		}
+		if err := storeRuntimes(cfg, st, id, kind, pick.ID, nil); err != nil {
+			slog.Warn(fmt.Sprintf("could not look up the runtime of %s: %v", pick.Title, err))
+		}
+		if m, err := st.Media(id); err == nil {
+			// Without them the movie is searched by its title.
+			if err := RefreshIDs(cfg, st, m); err != nil {
+				slog.Warn(fmt.Sprintf("could not look up the ids of %s: %v", m.Title, err))
+			}
+		}
+		return id, 1, wanted, nil
 	}
 	episodes, err := tmdb.New(cfg.TMDBKey).Episodes(pick.ID)
 	if err != nil {
@@ -55,6 +67,9 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 			return id, 0, 0, err
 		}
 	}
+	if err := storeRuntimes(cfg, st, id, kind, pick.ID, episodes); err != nil {
+		slog.Warn(fmt.Sprintf("could not look up the runtime of %s: %v", pick.Title, err))
+	}
 	if m, err := st.Media(id); err == nil {
 		// Without it the show is searched by TMDB's numbering, which is
 		// right for most shows, so a failed lookup is not fatal.
@@ -65,11 +80,65 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 	return id, len(episodes), wanted, nil
 }
 
-// RefreshScene looks up on TheXEM how releases name a show and number its
-// episodes, and stores it. Most shows have no entry there and keep TMDB's
-// numbering.
+// RefreshRuntimes looks up the runtime of a movie, or of a show and its
+// episodes, which releases are limited in size by, and stores them.
+func RefreshRuntimes(cfg *config.Config, st *store.Store, m store.Media) error {
+	var episodes []tmdb.Episode
+	if m.IsShow() {
+		var err error
+		if episodes, err = tmdb.New(cfg.TMDBKey).Episodes(m.TMDBID); err != nil {
+			return err
+		}
+	}
+	return storeRuntimes(cfg, st, m.ID, m.Kind, m.TMDBID, episodes)
+}
+
+// storeRuntimes stores the runtime TMDB gives a movie, or for a show the one
+// it gives its episodes in general and those of the episodes given. Episodes
+// have their own where TMDB knows it, which varies in a show with specials
+// or double episodes; the general one is for the rest.
+func storeRuntimes(cfg *config.Config, st *store.Store, id int64, kind string, tmdbID int, episodes []tmdb.Episode) error {
+	byEpisode := map[[2]int]int{}
+	for _, e := range episodes {
+		byEpisode[[2]int{e.Season, e.Number}] = e.Runtime
+	}
+	t, err := tmdb.New(cfg.TMDBKey).Title(kind, tmdbID)
+	if err != nil {
+		// The episodes' own runtimes are still worth keeping.
+		if len(byEpisode) > 0 {
+			if serr := st.SetRuntimes(id, 0, byEpisode); serr != nil {
+				return serr
+			}
+		}
+		return err
+	}
+	return st.SetRuntimes(id, t.RuntimeMinutes(), byEpisode)
+}
+
+// RefreshIDs looks up a movie's or show's ids on TheTVDB and IMDb, which
+// indexers can be searched by, and stores them.
+func RefreshIDs(cfg *config.Config, st *store.Store, m store.Media) error {
+	_, err := refreshIDs(cfg, st, m)
+	return err
+}
+
+func refreshIDs(cfg *config.Config, st *store.Store, m store.Media) (tmdb.IDs, error) {
+	ids, err := tmdb.New(cfg.TMDBKey).ExternalIDs(m.Kind, m.TMDBID)
+	if err != nil {
+		return ids, err
+	}
+	if ids.TVDB != m.TVDBID || ids.IMDB != m.IMDBID {
+		err = st.SetExternalIDs(m.ID, ids.TVDB, ids.IMDB)
+	}
+	return ids, err
+}
+
+// RefreshScene looks up a show's ids, and on TheXEM how releases name it
+// and number its episodes, and stores them. Most shows have no entry there
+// and keep TMDB's numbering.
 func RefreshScene(cfg *config.Config, st *store.Store, m store.Media) error {
-	tvdb, err := tmdb.New(cfg.TMDBKey).TVDBID(m.TMDBID)
+	ids, err := refreshIDs(cfg, st, m)
+	tvdb := ids.TVDB
 	if err != nil || tvdb == 0 {
 		return err
 	}
@@ -86,17 +155,18 @@ func RefreshScene(cfg *config.Config, st *store.Store, m store.Media) error {
 	if err != nil {
 		return err
 	}
-	scene, tvdbNumbers := SceneNumbers(items, maps)
-	return st.SetScene(m.ID, names, scene, tvdbNumbers)
+	scene, tvdbNumbers, absolute := SceneNumbers(items, maps)
+	return st.SetScene(m.ID, names, scene, tvdbNumbers, absolute)
 }
 
 // SceneNumbers matches a show's TMDB episodes to TheXEM's mapping, and
 // returns for those numbered otherwise the numbering releases use (scene)
-// and TheTVDB's, keyed by TMDB season and episode. The mapping's episodes
+// and TheTVDB's, and for those it has one the scene's absolute number,
+// keyed by TMDB season and episode. The mapping's episodes
 // are matched by TVDB numbering when TMDB has the same, else by their order
 // in the whole show (absolute numbering), as TMDB often keeps anime in one
 // long season that TVDB splits.
-func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]int][2]int) {
+func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]int][2]int, absolute map[[2]int]int) {
 	tmdbHas := map[[2]int]bool{}
 	for _, it := range items {
 		tmdbHas[[2]int{it.Season, it.Episode}] = true
@@ -116,17 +186,17 @@ func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]in
 		sameNumbering = sameNumbering && tmdbHas[k]
 	}
 
-	scene, tvdb = map[[2]int][2]int{}, map[[2]int][2]int{}
-	absolute := 0
+	scene, tvdb, absolute = map[[2]int][2]int{}, map[[2]int][2]int{}, map[[2]int]int{}
+	place := 0
 	for _, it := range items { // ordered by season and episode
 		if it.Season == 0 {
 			continue
 		}
-		absolute++
+		place++
 		k := [2]int{it.Season, it.Episode}
 		mp, ok := byTVDB[k]
 		if !sameNumbering {
-			mp, ok = byAbsolute[absolute]
+			mp, ok = byAbsolute[place]
 		}
 		if !ok {
 			continue
@@ -137,8 +207,33 @@ func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]in
 		if t := mp.TVDB; t.Episode > 0 && (t.Season != it.Season || t.Episode != it.Episode) {
 			tvdb[k] = [2]int{t.Season, t.Episode}
 		}
+		if mp.Scene.Absolute > 0 {
+			absolute[k] = mp.Scene.Absolute
+		}
 	}
-	return scene, tvdb
+	return scene, tvdb, absolute
+}
+
+// Absolute is the absolute number releases give an episode, by its scene
+// season and episode, as fansubs of anime number them ("Show - 28"); 0 for
+// a special or an episode not among items. It is TheXEM's where it has one,
+// else the episode's place in the show, counted on from the last one TheXEM
+// numbered.
+func Absolute(items []store.Item, season, episode int) int {
+	place, base := 0, 0        // base: the last TheXEM number less its place
+	for _, it := range items { // ordered by season and episode
+		if it.Season == 0 {
+			continue
+		}
+		place++
+		if it.SceneAbsolute > 0 {
+			base = it.SceneAbsolute - place
+		}
+		if s, e := it.Scene(); s == season && e == episode {
+			return place + base
+		}
+	}
+	return 0
 }
 
 // WantFor describes what to search for: a movie, one episode, or with
@@ -173,6 +268,32 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 	w := release.Want{
 		Title: m.Title, Aliases: m.Aliases, Year: m.Year, Show: m.IsShow(),
 		Season: season, Episode: episode, Count: 1,
+		TMDBID: m.TMDBID, TVDBID: m.TVDBID, IMDBID: m.IMDBID,
+	}
+	if !m.IsShow() {
+		w.Runtime = m.Runtime
+	}
+	if m.IsShow() && episode > 0 {
+		w.Absolute = Absolute(items, season, episode)
+	}
+	if m.IsShow() {
+		// A pack is as long as its episodes together; an episode with no
+		// runtime of its own is as long as the show's others in general.
+		w.Runtime = 0
+		for _, it := range items {
+			s, e := it.Scene()
+			if s != season || (episode > 0 && e != episode) {
+				continue
+			}
+			if it.Runtime > 0 {
+				w.Runtime += it.Runtime
+			} else if m.Runtime > 0 {
+				w.Runtime += m.Runtime
+			} else {
+				w.Runtime = 0 // not all known: no limit by runtime
+				break
+			}
+		}
 	}
 	if m.IsShow() && episode == 0 {
 		w.Count = 0
@@ -185,33 +306,59 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 	return w
 }
 
-// Search queries every configured indexer, reporting failures through
-// logf without giving up on the others.
 // Search searches every indexer for w, and reports whether any of them
-// answered. Indexers that health says are down are skipped, and those that
-// fail are recorded there.
+// answered. An indexer that can be searched by w's ids is, and by its
+// titles only when that finds nothing, as when the indexer doesn't know the
+// ids; and by its titles and the episode's absolute number only when that
+// finds nothing either. Indexers that health says are down are skipped, and those that fail
+// are recorded there.
 func Search(ctx context.Context, cfg *config.Config, w release.Want, warnf func(string, ...any), health *IndexerHealth) (all []torznab.Release, answered bool) {
 	category := torznab.Movies
 	if w.Show {
 		category = torznab.TV
 	}
-	for _, q := range w.Queries() {
-		for _, ix := range cfg.Indexers {
-			if _, down := health.Down(ix.Name); down {
-				continue
-			}
-			rels, err := torznab.Search(ctx, ix, q, category)
-			if err != nil {
-				until := health.Fail(ix.Name, err)
-				if health != nil {
-					warnf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
-				} else {
-					warnf("  indexer error: %v", err)
-				}
-				continue
-			}
+	ids := torznab.IDs{TMDB: w.TMDBID, TVDB: w.TVDBID, IMDB: w.IMDBID, Season: w.Season, Episode: w.Episode}
+	fail := func(ix config.Indexer, err error) {
+		until := health.Fail(ix.Name, err)
+		if health != nil {
+			warnf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
+		} else {
+			warnf("  indexer error: %v", err)
+		}
+	}
+indexers:
+	for _, ix := range cfg.Indexers {
+		if _, down := health.Down(ix.Name); down {
+			continue
+		}
+		rels, byID, err := torznab.SearchByID(ctx, ix, ids, category)
+		if err != nil {
+			fail(ix, err)
+			continue
+		}
+		if byID {
 			answered = true
-			all = append(all, rels...)
+			if len(rels) > 0 {
+				all = append(all, rels...)
+				continue
+			}
+		}
+		// By absolute number last, as fansubs of anime are named.
+		for i, queries := range [][]string{w.Queries(), w.AbsoluteQueries()} {
+			found := 0
+			for _, q := range queries {
+				rels, err := torznab.Search(ctx, ix, q, category)
+				if err != nil {
+					fail(ix, err)
+					continue indexers
+				}
+				answered = true
+				found += len(rels)
+				all = append(all, rels...)
+			}
+			if found > 0 || i > 0 {
+				break
+			}
 		}
 	}
 	return all, answered
@@ -248,4 +395,20 @@ func Describe(m store.Media, items []store.Item) string {
 		}
 	}
 	return fmt.Sprintf("%s season %d (%d episodes)", m.Title, items[0].Season, len(items))
+}
+
+// DescribePart names some episodes of a season of count episodes, as those
+// a season pack is grabbed for: "Severance season 2 (7 of 10 episodes)".
+// With all of the season, or episodes of more than one, it is Describe's.
+func DescribePart(m store.Media, items []store.Item, count int) string {
+	s := Describe(m, items)
+	if !m.IsShow() || len(items) < 2 || len(items) >= count {
+		return s
+	}
+	for _, it := range items[1:] {
+		if it.Season != items[0].Season {
+			return s
+		}
+	}
+	return fmt.Sprintf("%s season %d (%d of %d episodes)", m.Title, items[0].Season, len(items), count)
 }

@@ -77,7 +77,15 @@ type activeDownload struct {
 	resumed bool
 	// Finished, its files being placed into the library.
 	importing bool
+	// The files left out, by their place in the torrent's files: of a
+	// season pack grabbed for some of its episodes, the others' (see
+	// importer.Skip). Nil when it downloads, or seeds, every file.
+	skip []bool
 }
+
+// bytes is how much the download has of the files it downloads, and their
+// size.
+func (a *activeDownload) bytes() (done, total int64) { return engine.Progress(a.t, a.skip) }
 
 // transferred is the torrent data the download has downloaded and uploaded,
 // over all runs.
@@ -86,13 +94,18 @@ func (a *activeDownload) transferred() (down, up int64) {
 	return a.downBefore + st.BytesReadUsefulData.Int64(), a.upBefore + st.BytesWrittenData.Int64()
 }
 
-// ratio is the data uploaded, over all runs, as a multiple of its size.
+// ratio is the data uploaded, over all runs, as a multiple of the size of
+// the files it downloaded.
 func (a *activeDownload) ratio() float64 {
-	if !engine.HasInfo(a.t) || a.t.Length() == 0 {
+	if !engine.HasInfo(a.t) {
+		return 0
+	}
+	_, size := a.bytes()
+	if size == 0 {
 		return 0
 	}
 	_, up := a.transferred()
-	return float64(up) / float64(a.t.Length())
+	return float64(up) / float64(size)
 }
 
 // measureUpload returns the upload rate, in bytes per second, updating it
@@ -252,13 +265,16 @@ func (r *Runner) Fail(id int64) {
 type grabRequest struct {
 	items       []int64
 	title, link string
-	reply       chan error
+	// The indexer it comes from, when the page knows.
+	indexer string
+	reply   chan error
 }
 
 // Grab starts a release chosen by hand for the given items, whatever its
-// ranking.
-func (r *Runner) Grab(ctx context.Context, items []int64, title, link string) error {
-	g := grabRequest{items, title, link, make(chan error, 1)}
+// ranking. The indexer, by name, may be "" when it is not known; the
+// download then follows the global seeding rules.
+func (r *Runner) Grab(ctx context.Context, items []int64, title, link, indexer string) error {
+	g := grabRequest{items, title, link, indexer, make(chan error, 1)}
 	select {
 	case r.grabs <- g:
 	case <-ctx.Done():
@@ -327,6 +343,7 @@ func (r *Runner) Run(keepRunning bool) error {
 	// TheXEM lookup per show: not worth holding up the start for.
 	bg.Go(func() { r.refreshScenes(bgCtx) })
 	bg.Go(func() { r.searchWorker(bgCtx) })
+	bg.Go(func() { r.maintain(bgCtx) })
 	r.applyRateLimits()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -459,6 +476,40 @@ func (r *Runner) Run(keepRunning bool) error {
 		r.stopSeeding()
 		r.limitSeeds()
 		r.balanceConns()
+	}
+}
+
+// maintain does the upkeep of the database that is due once a day, a backup
+// and trimming the history, away from the loop, since a backup of a large
+// database takes a while. It checks every
+// hour whether a day has passed, and not only once a day from the start, so a
+// program restarted often still gets its backups, and one that is not still
+// gets them on time.
+func (r *Runner) maintain(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	var trimmed time.Time
+	for {
+		if c := r.cfg(); c.BackupKeep > 0 {
+			if path, err := r.st.BackupDaily(c.BackupKeep); err != nil {
+				r.Warnf("could not back up the database: %v", err)
+			} else if path != "" {
+				r.Logf("backed up the database to %s", path)
+			}
+		}
+		if c := r.cfg(); c.HistoryDays > 0 && time.Since(trimmed) >= 24*time.Hour {
+			trimmed = time.Now()
+			if n, err := r.st.TrimHistory(c.HistoryDays); err != nil {
+				r.Warnf("could not trim the history: %v", err)
+			} else if n > 0 {
+				r.Logf("trimmed %d events older than %d days from the history", n, c.HistoryDays)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }
 

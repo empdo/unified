@@ -390,13 +390,19 @@ func TestProfilesAPI(t *testing.T) {
 	// Saving profiles; the default one's resolutions are also the quality's.
 	body := `{"quality":{"resolutions":["1080p"],"preferCodecs":["x265"],"minSeeders":1},"profiles":[
 		{"id":"4k","name":"4K","resolutions":["2160p"],"maxMovieGB":70,"maxEpisodeGB":0},
-		{"id":"","name":"Phone","resolutions":["720p"],"maxMovieGB":3,"maxEpisodeGB":1}]}`
+		{"id":"","name":"Phone","resolutions":["720p"],"maxMovieGB":3,"maxEpisodeGB":1,"maxMovieMBPerMinute":40,"maxEpisodeMBPerMinute":55.5}]}`
 	if w := do(h, "PUT", "/api/settings", body, ""); w.Code != 204 {
 		t.Fatalf("save: %d %s", w.Code, w.Body)
 	}
 	c := s.conf.Get()
 	if len(c.Profiles) != 2 || c.Profiles[1].ID != "phone" || c.Quality.Resolutions[0] != "2160p" || c.QualityFor("").MaxMovieGB != 70 {
 		t.Errorf("saved %+v / %+v", c.Profiles, c.Quality)
+	}
+	if p := c.Profiles[1]; p.MaxMovieMBPerMinute != 40 || p.MaxEpisodeMBPerMinute != 55.5 || c.QualityFor("phone").MaxEpisodeMBPerMinute != 55.5 {
+		t.Errorf("sizes per minute not saved: %+v", p)
+	}
+	if got := do(h, "PUT", "/api/settings", `{"quality":{},"profiles":[{"name":"X","resolutions":["720p"],"maxMovieMBPerMinute":-1}]}`, "").Code; got != 400 {
+		t.Errorf("negative size per minute: %d", got)
 	}
 	if got := do(h, "PUT", "/api/settings", `{"quality":{},"profiles":[]}`, "").Code; got != 400 {
 		t.Errorf("no profiles: %d", got)
@@ -486,7 +492,7 @@ func TestSeasonsAsTVDB(t *testing.T) {
 			tvdb[[2]int{1, e}] = [2]int{2, e - 28}
 		}
 	}
-	s.st.SetScene(id, nil, nil, tvdb)
+	s.st.SetScene(id, nil, nil, tvdb, nil)
 
 	var media struct {
 		Seasons []struct {

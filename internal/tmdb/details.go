@@ -10,32 +10,35 @@ import (
 // Title is a movie or show with the details TMDB gives on its own page.
 // Movies use Title and ReleaseDate, shows Name, FirstAirDate and the rest.
 type Title struct {
-	ID            int             `json:"id"`
-	MediaType     string          `json:"media_type"` // "movie", "tv" or "person"; only in mixed results
-	Title         string          `json:"title"`
-	Name          string          `json:"name"`
-	OriginalTitle string          `json:"original_title"`
-	OriginalName  string          `json:"original_name"`
-	Overview      string          `json:"overview"`
-	PosterPath    string          `json:"poster_path"`
-	BackdropPath  string          `json:"backdrop_path"`
-	ProfilePath   string          `json:"profile_path"` // people only
-	ReleaseDate   string          `json:"release_date"`
-	FirstAirDate  string          `json:"first_air_date"`
-	VoteAverage   float64         `json:"vote_average"`
-	VoteCount     int             `json:"vote_count"`
-	Popularity    float64         `json:"popularity"`
-	Language      string          `json:"original_language"`
-	GenreIDs      []int           `json:"genre_ids"`
-	Genres        []Genre         `json:"genres"`
-	Runtime       int             `json:"runtime"`
-	Status        string          `json:"status"`
-	Tagline       string          `json:"tagline"`
-	Seasons       []SeasonSummary `json:"seasons"`
-	NextEpisode   *EpisodeDetails `json:"next_episode_to_air"`
-	LastEpisode   *EpisodeDetails `json:"last_episode_to_air"`
-	NumSeasons    int             `json:"number_of_seasons"`
-	NumEpisodes   int             `json:"number_of_episodes"`
+	ID            int     `json:"id"`
+	MediaType     string  `json:"media_type"` // "movie", "tv" or "person"; only in mixed results
+	Title         string  `json:"title"`
+	Name          string  `json:"name"`
+	OriginalTitle string  `json:"original_title"`
+	OriginalName  string  `json:"original_name"`
+	Overview      string  `json:"overview"`
+	PosterPath    string  `json:"poster_path"`
+	BackdropPath  string  `json:"backdrop_path"`
+	ProfilePath   string  `json:"profile_path"` // people only
+	ReleaseDate   string  `json:"release_date"`
+	FirstAirDate  string  `json:"first_air_date"`
+	VoteAverage   float64 `json:"vote_average"`
+	VoteCount     int     `json:"vote_count"`
+	Popularity    float64 `json:"popularity"`
+	Language      string  `json:"original_language"`
+	GenreIDs      []int   `json:"genre_ids"`
+	Genres        []Genre `json:"genres"`
+	Runtime       int     `json:"runtime"`
+	// Shows only: the lengths of their episodes in general, which TMDB
+	// fills in for some.
+	EpisodeRunTime []int           `json:"episode_run_time"`
+	Status         string          `json:"status"`
+	Tagline        string          `json:"tagline"`
+	Seasons        []SeasonSummary `json:"seasons"`
+	NextEpisode    *EpisodeDetails `json:"next_episode_to_air"`
+	LastEpisode    *EpisodeDetails `json:"last_episode_to_air"`
+	NumSeasons     int             `json:"number_of_seasons"`
+	NumEpisodes    int             `json:"number_of_episodes"`
 }
 
 type Genre struct {
@@ -107,14 +110,7 @@ func (c *Client) Season(showID, season int) (SeasonDetails, error) {
 // IMDBID returns the IMDb id ("tt0133093") of a movie (kind "movie") or
 // show (kind "show"), or "" when TMDB does not know it.
 func (c *Client) IMDBID(kind string, id int) (string, error) {
-	path := "/movie/"
-	if kind == "show" {
-		path = "/tv/"
-	}
-	var ids struct {
-		IMDB string `json:"imdb_id"`
-	}
-	err := c.get(path+strconv.Itoa(id)+"/external_ids", nil, &ids)
+	ids, err := c.ExternalIDs(kind, id)
 	return ids.IMDB, err
 }
 
@@ -165,4 +161,24 @@ func (c *Client) SeasonsGroup(showID int) ([]GroupSeason, error) {
 		return nil, err
 	}
 	return group.Groups, nil
+}
+
+// RuntimeMinutes is the runtime of a movie, or of an episode of a show in
+// general, in minutes; 0 when TMDB gives none. A show's is the average of the
+// lengths TMDB lists.
+func (t Title) RuntimeMinutes() int {
+	if t.Runtime > 0 {
+		return t.Runtime
+	}
+	sum, n := 0, 0
+	for _, m := range t.EpisodeRunTime {
+		if m > 0 {
+			sum += m
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return (sum + n/2) / n
 }

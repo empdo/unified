@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Indexer } from '../../api'
 import { useAction } from '../../hooks'
-import type { Form, Update } from './form'
+import { newRowId, unkeyRows, type Form, type Keyed, type Update } from './form'
 import { Field, NumberInput, SecretInput, Section } from './shared'
 
 /** Where releases and metadata come from: the indexers and the TMDB and Trakt keys. */
@@ -10,17 +10,17 @@ export default function SourcesTab({ form, update }: { form: Form; update: Updat
     <>
       <Section title="Indexers" hint="Torznab indexers, for example one per site in Prowlarr: http://host:9696/<id>/api">
         {form.indexers.length === 0 && <p className="muted">No indexers yet.</p>}
-        {form.indexers.map((ix, i) => (
+        {form.indexers.map((ix) => (
           <IndexerRow
-            key={i}
+            key={ix.rowId}
             indexer={ix}
-            onChange={(next) => update({ indexers: form.indexers.map((x, j) => (j === i ? next : x)) })}
-            onRemove={() => update({ indexers: form.indexers.filter((_, j) => j !== i) })}
+            onChange={(next) => update({ indexers: form.indexers.map((x) => (x.rowId === ix.rowId ? next : x)) })}
+            onRemove={() => update({ indexers: form.indexers.filter((x) => x.rowId !== ix.rowId) })}
           />
         ))}
         <button
           className="button"
-          onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0 }] })}
+          onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0, seedRatio: null, minSeedHours: null, rowId: newRowId() }] })}
         >
           Add indexer
         </button>
@@ -54,13 +54,13 @@ export default function SourcesTab({ form, update }: { form: Form; update: Updat
   )
 }
 
-function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; onRemove: () => void }) {
+function IndexerRow(props: { indexer: Keyed<Indexer>; onChange: (ix: Keyed<Indexer>) => void; onRemove: () => void }) {
   const { indexer, onChange, onRemove } = props
   const test = useAction()
   const [result, setResult] = useState<{ ok: boolean; error?: string }>()
   const run = () => {
     setResult(undefined)
-    test.run(async () => setResult(await api.testIndexer(indexer)))
+    test.run(async () => setResult(await api.testIndexer(unkeyRows([indexer])[0])))
   }
   return (
     <div className="indexer">
@@ -83,6 +83,14 @@ function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; 
           onChange={(v) => onChange({ ...indexer, timeoutSeconds: Math.max(0, Math.round(v)) })}
         />
       </Field>
+      <div className="field-row">
+        <Field label="Seed ratio" help="For private trackers: replaces the global seed ratio for downloads from this indexer. Empty uses the global one; 0 sets no ratio, so only the minimum hours count.">
+          <OptionalNumber value={indexer.seedRatio} onChange={(seedRatio) => onChange({ ...indexer, seedRatio })} />
+        </Field>
+        <Field label="Minimum seed hours" help="Replaces the global minimum. A download is never stopped before this long, then stops once its ratio is reached. With the ratio at 0 it stops when the hours are up. Empty uses the global one.">
+          <OptionalNumber value={indexer.minSeedHours} step={1} onChange={(minSeedHours) => onChange({ ...indexer, minSeedHours })} />
+        </Field>
+      </div>
       <Field label="API key" group>
         <SecretInput label="API key" value={indexer.apiKey} onChange={(apiKey) => onChange({ ...indexer, apiKey })} />
       </Field>
@@ -98,5 +106,19 @@ function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; 
         {test.error && <span className="error-text">{test.error}</span>}
       </div>
     </div>
+  )
+}
+
+/** A number that may be left empty, for a setting that then falls back to the global one. */
+function OptionalNumber(props: { value: number | null; onChange: (v: number | null) => void; step?: number }) {
+  return (
+    <input
+      type="number"
+      min={0}
+      step={props.step ?? 0.5}
+      value={props.value ?? ''}
+      placeholder="Global"
+      onChange={(e) => props.onChange(e.target.value === '' ? null : Math.max(0, Number(e.target.value)))}
+    />
   )
 }

@@ -865,6 +865,19 @@ table { width: 100%; border-collapse: collapse; }
 .media-history { margin-top: 36px; }
 .section-link { margin-left: auto; }
 
+/* Calendar */
+
+.calendar { display: flex; flex-direction: column; gap: 18px; }
+.calendar-day { margin: 0; }
+.calendar-date { margin: 0 0 8px; font: 700 semi-condensed 14px var(--narrow); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.calendar-today .calendar-date { color: var(--accent); }
+.calendar-today .list { border-color: var(--accent); }
+.calendar-empty { margin: 0; }
+.list li.calendar-episode { justify-content: flex-start; }
+.calendar-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.calendar-show { font-weight: 600; overflow-wrap: anywhere; }
+.calendar-episode .item-status { flex: none; }
+
 /* Scan */
 
 .scan-intro { max-width: 72ch; }

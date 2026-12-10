@@ -3,8 +3,13 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
 
 	"unified/internal/store"
 )
@@ -181,6 +186,125 @@ func TestImportInBackground(t *testing.T) {
 	it, _ := r.st.Item(item.ID)
 	if it.State != store.Imported || !exists(it.Path) || r.seeding[a.dl.ID] == nil {
 		t.Errorf("after import: %+v, seeding %v", it, r.seeding[a.dl.ID] != nil)
+	}
+}
+
+// A season pack grabbed for part of the season downloads only the wanted
+// episodes' files, imports only those, and leaves the episode in the
+// library as it was. Seeding after a restart, it does not miss the files
+// it left out.
+func TestPackForPartOfASeason(t *testing.T) {
+	r := loopRunner(t)
+	r.imports = make(chan importDone, 1)
+	cfg := r.cfg()
+	items := wantedShow(t, r, "Show", 3)
+	m, _ := r.st.Media(items[0].MediaID)
+	// The first episode is in the library.
+	have := filepath.Join(cfg.TVDir, "Show (2020)", "Season 01", "Show - S01E01.mkv")
+	os.MkdirAll(filepath.Dir(have), 0o755)
+	os.WriteFile(have, []byte("old"), 0o644)
+	r.st.SetImported(items[0].ID, have)
+
+	// The pack, its files in the download folder as though downloaded:
+	// sparse, and of sizes that leave pieces across files.
+	name := "Show.S01.1080p.WEB.h264-PACK"
+	root := filepath.Join(cfg.DownloadDir, name)
+	os.MkdirAll(root, 0o755)
+	for i, f := range []string{"Show.S01E01.mkv", "Show.S01E02.mkv", "Show.S01E03.mkv"} {
+		fh, err := os.Create(filepath.Join(root, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fh.Truncate(int64(21<<20 + i*1000))
+		fh.Close()
+	}
+	os.WriteFile(filepath.Join(root, "Show.S01E01.en.srt"), []byte("1"), 0o644)
+	info := metainfo.Info{PieceLength: 1 << 20}
+	if err := info.BuildFromFilePath(root); err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{}
+	mi.InfoBytes, _ = bencode.Marshal(info)
+	source := filepath.Join(cfg.DataDir, "pack.torrent")
+	f, _ := os.Create(source)
+	mi.Write(f)
+	f.Close()
+
+	dl, err := r.st.CreateDownload(mi.HashInfoBytes().HexString(), name, source, []int64{items[1].ID, items[2].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tor, err := r.eng.Add(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-tor.GotInfo()
+	a := &activeDownload{dl: dl, mediaID: m.ID, t: tor, added: time.Now(), progress: time.Now(), seedSeen: time.Now(), maxConns: -1}
+	r.active[dl.ID] = a
+	if done, err := r.step(a); done || err != nil || !a.started {
+		t.Fatalf("step: done %v, err %v, started %v", done, err, a.started)
+	}
+	var want int64
+	for i, f := range tor.Files() {
+		first := strings.Contains(f.Path(), "S01E01")
+		if a.skip == nil || a.skip[i] != first {
+			t.Fatalf("skip %v for %s", a.skip, f.Path())
+		}
+		if (f.Priority() == torrent.PiecePriorityNone) != first {
+			t.Errorf("%s at priority %v", f.Path(), f.Priority())
+		}
+		if !first {
+			want += f.Length()
+		}
+	}
+	if _, total := a.bytes(); total != want {
+		t.Errorf("downloading %d bytes, want %d", total, want)
+	}
+
+	// The client may have found the files complete on disk already, and
+	// started the import.
+	if !a.importing {
+		if done, err := r.startImport(a); done || err != nil {
+			t.Fatalf("import: done %v, err %v", done, err)
+		}
+	}
+	d := r.awaitImport(t)
+	delete(r.active, a.dl.ID)
+	if err := r.finishImport(d); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items[1:] {
+		if got, _ := r.st.Item(it.ID); got.State != store.Imported || !exists(got.Path) {
+			t.Errorf("episode %d: %+v", it.Episode, got)
+		}
+	}
+	if got, _ := r.st.Item(items[0].ID); got.Path != have || got.Download.Valid {
+		t.Errorf("the episode in the library: %+v", got)
+	}
+	if b, _ := os.ReadFile(have); string(b) != "old" {
+		t.Errorf("the episode in the library was replaced")
+	}
+	var videos []string
+	filepath.WalkDir(cfg.TVDir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			videos = append(videos, filepath.Base(p))
+		}
+		return nil
+	})
+	if len(videos) != 3 {
+		t.Errorf("library files %v, want the first episode's and the two imported", videos)
+	}
+
+	// Seeding again after a restart, without the files it never downloaded.
+	if r.seeding[dl.ID] == nil {
+		t.Fatal("not seeding")
+	}
+	a.resumed, a.skip = true, nil
+	os.Remove(filepath.Join(root, "Show.S01E01.mkv"))
+	os.Remove(filepath.Join(root, "Show.S01E01.en.srt"))
+	r.stopSeeding()
+	if r.seeding[dl.ID] == nil {
+		t.Error("stopped seeding for the files it left out")
 	}
 }
 

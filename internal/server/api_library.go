@@ -57,6 +57,72 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"events": out, "more": more})
 }
 
+// calendar lists the episodes airing from ?from= to ?to= (both "2006-01-02",
+// included), in the order they air, each with the show it belongs to. A
+// window is at most a year, and the default is from today for four weeks.
+func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
+	const layout = "2006-01-02"
+	from, to := r.FormValue("from"), r.FormValue("to")
+	today := time.Now()
+	if from == "" {
+		from = today.Format(layout)
+	}
+	start, err := time.Parse(layout, from)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("from is not a date like 2006-01-02"))
+		return
+	}
+	if to == "" {
+		to = start.AddDate(0, 0, 27).Format(layout)
+	}
+	end, err := time.Parse(layout, to)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("to is not a date like 2006-01-02"))
+		return
+	}
+	if end.Before(start) || end.Sub(start) > 366*24*time.Hour {
+		writeError(w, http.StatusBadRequest, errors.New("the window must be between a day and a year"))
+		return
+	}
+	items, err := s.st.EpisodesAiring(from, to)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	media, err := s.st.AllMedia()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	type show struct {
+		ID     int64  `json:"id"`
+		Title  string `json:"title"`
+		Poster string `json:"poster"`
+	}
+	shows := map[int64]show{}
+	for _, m := range media {
+		shows[m.ID] = show{m.ID, m.Title, tmdb.ImageURL(m.Poster, "w342")}
+	}
+	type episode struct {
+		itemView
+		Show show `json:"show"`
+	}
+	searches := s.run.Searches()
+	out := []episode{}
+	for _, it := range items {
+		sh, ok := shows[it.MediaID]
+		if !ok {
+			continue
+		}
+		iv := newItemView(it)
+		if search, ok := searches[it.ID]; ok && it.State == store.Wanted {
+			iv.Search = &search
+		}
+		out = append(out, episode{iv, sh})
+	}
+	writeJSON(w, map[string]any{"from": from, "to": to, "episodes": out})
+}
+
 // frontPage returns the movies and shows that arrived most recently, newest
 // first, each with what of it arrived: the stories of the library's front
 // page.

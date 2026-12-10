@@ -24,7 +24,7 @@ func TestSceneNumbersByAbsoluteOrder(t *testing.T) {
 			Scene: xem.Episode{Season: s, Episode: e, Absolute: e},
 		})
 	}
-	got, _ := SceneNumbers(items, maps)
+	got, _, _ := SceneNumbers(items, maps)
 	if len(got) != 10 {
 		t.Fatalf("mapped %d episodes, want 10: %v", len(got), got)
 	}
@@ -42,7 +42,7 @@ func TestSceneNumbersBySeasonAndEpisode(t *testing.T) {
 		{TVDB: xem.Episode{Season: 1, Episode: 2, Absolute: 2}, Scene: xem.Episode{Season: 1, Episode: 2}},
 		{TVDB: xem.Episode{Season: 2, Episode: 1, Absolute: 3}, Scene: xem.Episode{Season: 1, Episode: 3}},
 	}
-	got, _ := SceneNumbers(items, maps)
+	got, _, _ := SceneNumbers(items, maps)
 	if len(got) != 1 || got[[2]int{2, 1}] != [2]int{1, 3} {
 		t.Errorf("got %v, want only S02E01 -> S01E03", got)
 	}
@@ -58,7 +58,7 @@ func TestWantForUsesSceneNumbering(t *testing.T) {
 	for ep := 1; ep <= 4; ep++ {
 		st.UpsertItem(id, 1, ep, "", "2023-09-29", true)
 	}
-	if err := st.SetScene(id, []string{"Sousou no Frieren"}, map[[2]int][2]int{{1, 3}: {2, 1}, {1, 4}: {2, 2}}, nil); err != nil {
+	if err := st.SetScene(id, []string{"Sousou no Frieren"}, map[[2]int][2]int{{1, 3}: {2, 1}, {1, 4}: {2, 2}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := st.Media(id)
@@ -72,7 +72,7 @@ func TestWantForUsesSceneNumbering(t *testing.T) {
 	}
 
 	// Refreshing with no mapping puts the TMDB numbers back.
-	st.SetScene(id, nil, nil, nil)
+	st.SetScene(id, nil, nil, nil, nil)
 	m, _ = st.Media(id)
 	if w, _ := WantFor(st, m, 1, 4); w.Season != 1 || w.Episode != 4 || len(w.Aliases) != 0 {
 		t.Errorf("after clearing: want = %+v", w)
@@ -96,7 +96,7 @@ func TestTVDBNumbers(t *testing.T) {
 		scene.Absolute = ep.Episode
 		maps = append(maps, xem.Mapping{TVDB: ep, Scene: scene})
 	}
-	scene, tvdb := SceneNumbers(items, maps)
+	scene, tvdb, _ := SceneNumbers(items, maps)
 	if len(tvdb) != 10 || tvdb[[2]int{1, 29}] != [2]int{2, 1} || tvdb[[2]int{1, 38}] != [2]int{2, 10} {
 		t.Errorf("tvdb %v", tvdb)
 	}
@@ -105,5 +105,27 @@ func TestTVDBNumbers(t *testing.T) {
 	}
 	if _, ok := tvdb[[2]int{1, 28}]; ok {
 		t.Error("an episode numbered alike got TVDB numbers")
+	}
+}
+
+// An episode's absolute number is its place in the show, specials left
+// out, unless TheXEM numbers it; those after the last it numbers count on
+// from there.
+func TestAbsolute(t *testing.T) {
+	items := []store.Item{
+		{Season: 0, Episode: 1},
+		{Season: 1, Episode: 1}, {Season: 1, Episode: 2},
+		{Season: 2, Episode: 1}, {Season: 2, Episode: 2},
+	}
+	if got := Absolute(items, 2, 2); got != 4 {
+		t.Errorf("S02E02 is %d, want 4", got)
+	}
+	// TheXEM leaves out a recap: S02E01 is 2, and S02E02 counts on to 3.
+	items[3].SceneAbsolute = 2
+	if got := Absolute(items, 2, 2); got != 3 {
+		t.Errorf("after TheXEM: S02E02 is %d, want 3", got)
+	}
+	if Absolute(items, 0, 1) != 0 || Absolute(items, 3, 1) != 0 {
+		t.Error("a special or a missing episode got a number")
 	}
 }

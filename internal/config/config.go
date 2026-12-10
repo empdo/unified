@@ -2,8 +2,10 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -78,6 +80,14 @@ type Config struct {
 	MaxConnections int `toml:"max_connections"`
 	// Network interface all torrent traffic is bound to, e.g. "wg0-mullvad".
 	VPNInterface string `toml:"vpn_interface"`
+	// How many daily backups of the database are kept in the backups folder
+	// of the data directory; 0 turns backups off, including the one made
+	// before a migration.
+	BackupKeep int `toml:"backup_keep"`
+	// Events in the history older than this many days are deleted, once a
+	// day; 0 keeps them all. At least MinHistoryDays, since the web UI
+	// shows what arrived in the last week.
+	HistoryDays int `toml:"history_days"`
 	// A password for the web UI as earlier versions kept it, in plain text,
 	// or from UNIFIED_PASSWORD. serve takes it over into the database as a
 	// hash, and takes one from the file out of it.
@@ -125,10 +135,17 @@ type Config struct {
 
 // Defaults for settings a config file leaves out, as files written before
 // the setting existed do.
-const DefaultMinFreeGB = 20
+const (
+	DefaultMinFreeGB   = 20
+	DefaultBackupKeep  = 7
+	DefaultHistoryDays = 365
+	MinHistoryDays     = 30
+)
 
 var defaults = map[string]func(*Config){
 	"min_free_gb":          func(c *Config) { c.MinFreeGB = DefaultMinFreeGB },
+	"backup_keep":          func(c *Config) { c.BackupKeep = DefaultBackupKeep },
+	"history_days":         func(c *Config) { c.HistoryDays = DefaultHistoryDays },
 	"max_active_downloads": func(c *Config) { c.MaxActiveDownloads = 3 },
 	"max_active_seeds":     func(c *Config) { c.MaxActiveSeeds = 3 },
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
@@ -199,6 +216,12 @@ type Profile struct {
 	Resolutions  []string `toml:"resolutions"`
 	MaxMovieGB   float64  `toml:"max_movie_gb"`
 	MaxEpisodeGB float64  `toml:"max_episode_gb"`
+	// The largest release in MB per minute of runtime, for a movie and for
+	// an episode (a pack is as long as its episodes together); 0 for none.
+	// Where the runtime is known this is used instead of the sizes in GB,
+	// which are for when it is not.
+	MaxMovieMBPerMinute   float64 `toml:"max_movie_mb_per_minute"`
+	MaxEpisodeMBPerMinute float64 `toml:"max_episode_mb_per_minute"`
 	// A resolution of Resolutions to keep looking for after something was
 	// downloaded in a less preferred one, replacing it; "" looks no more.
 	UpgradeUntil string `toml:"upgrade_until"`
@@ -248,6 +271,7 @@ func (c *Config) QualityFor(profile string) Quality {
 	p := c.Profile(profile)
 	q := c.Quality
 	q.Resolutions, q.MaxMovieGB, q.MaxEpisodeGB = slices.Clone(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB
+	q.MaxMovieMBPerMinute, q.MaxEpisodeMBPerMinute = p.MaxMovieMBPerMinute, p.MaxEpisodeMBPerMinute
 	q.UpgradeToBluRay, q.UpgradeToHDR = p.UpgradeToBluRay, p.UpgradeToHDR
 	return q
 }
@@ -274,7 +298,10 @@ type Quality struct {
 	AvoidDubbed  bool    `toml:"avoid_dubbed"`
 	MaxMovieGB   float64 `toml:"max_movie_gb"`
 	MaxEpisodeGB float64 `toml:"max_episode_gb"`
-	MinSeeders   int     `toml:"min_seeders"`
+	// Set from the profile; see Profile.
+	MaxMovieMBPerMinute   float64 `toml:"-"`
+	MaxEpisodeMBPerMinute float64 `toml:"-"`
+	MinSeeders            int     `toml:"min_seeders"`
 	// From the profile: whether a file in the resolution wanted is still
 	// replaced by a BluRay release when it is from WEB, or by an HDR one
 	// when it has no HDR.
@@ -296,6 +323,52 @@ type Indexer struct {
 	// How long to wait for an answer, in seconds; 0 is the default. Sites
 	// behind FlareSolverr can take a minute the first time.
 	TimeoutSeconds int `toml:"timeout_seconds"`
+	// Seeding rules of this indexer, for trackers that require a ratio or a
+	// time. Unset, the global seed_ratio and min_seed_hours apply; set, they
+	// replace those for what was grabbed from this indexer. A SeedRatio of 0
+	// with MinSeedHours above 0 asks only for the time: the download stops
+	// seeding once it has seeded that long, whatever its ratio.
+	SeedRatio    *float64 `toml:"seed_ratio"`
+	MinSeedHours *float64 `toml:"min_seed_hours"`
+}
+
+// SeedRules are the rules a finished download follows to stop seeding.
+type SeedRules struct {
+	// The ratio to reach; 0 sets none.
+	Ratio float64
+	// Seeding is never stopped before this many hours.
+	MinHours float64
+	// Stop as soon as MinHours have passed, with no ratio to reach.
+	TimeOnly bool
+	// Whether an indexer set any of this, rather than the global settings.
+	FromIndexer bool
+}
+
+// SeedRulesFor returns the rules for a download grabbed from the named
+// indexer. An unknown name, as of an indexer that was renamed or removed,
+// or "", gets the global rules. A stop needs the minimum time to have passed
+// and then the ratio to be reached, or the days of seed_days to have passed.
+func (c *Config) SeedRulesFor(indexer string) SeedRules {
+	rules := SeedRules{Ratio: c.SeedRatio, MinHours: c.MinSeedHours}
+	if indexer == "" {
+		return rules
+	}
+	for _, ix := range c.Indexers {
+		if ix.Name != indexer {
+			continue
+		}
+		if ix.SeedRatio != nil {
+			rules.Ratio = *ix.SeedRatio
+			rules.FromIndexer = true
+		}
+		if ix.MinSeedHours != nil {
+			rules.MinHours = *ix.MinSeedHours
+			rules.FromIndexer = true
+		}
+		rules.TimeOnly = ix.SeedRatio != nil && *ix.SeedRatio == 0 && rules.MinHours > 0
+		break
+	}
+	return rules
 }
 
 // Naming is how library folders and files are named, as patterns of
@@ -398,6 +471,16 @@ min_free_gb = 20.0
 # first, unless wait_when_downloads_full is true; then the download waits.
 max_download_gb = 0.0
 wait_when_downloads_full = false
+
+# A copy of the database is made once a day, and before an upgrade changes it,
+# in the backups folder of data_dir. This many daily copies are kept; 0 turns
+# backups off.
+backup_keep = 7
+
+# The history (what was added, grabbed, imported, failed...) is trimmed once a
+# day of events older than this many days. 0 keeps it for good; otherwise at
+# least 30.
+history_days = 365
 
 # Speed limits for all torrents together, in KiB/s (1000 is about 8 Mbit/s).
 # 0 is no limit. A full upload is what makes the rest of the network slow, so
@@ -546,7 +629,10 @@ blocked_groups = []
 allow_unverified_4k = false
 
 # Quality profiles; each movie or show has one, the first is the default.
-# The codecs and seeders above apply to all.
+# The codecs and seeders above apply to all. A profile can also limit sizes
+# by runtime, which suits a 20 minute and a 70 minute episode better than one
+# size: max_movie_mb_per_minute and max_episode_mb_per_minute (0 for none).
+# Where the runtime is known they are used instead of the sizes in GB.
 [[profile]]
 id             = "1080p"
 name           = "1080p"
@@ -570,6 +656,12 @@ upgrade_to_hdr = true      # a file without HDR is replaced by an HDR release
 name    = "example"
 url     = ""
 api_key = ""
+# Private trackers' seeding rules, which replace seed_ratio and min_seed_hours
+# above for what is grabbed from this indexer. Unset uses the global ones.
+# With the minimum hours passed, a download stops once it reaches the ratio;
+# a ratio of 0 with hours set stops it when the hours are up.
+# seed_ratio     = 1.0
+# min_seed_hours = 72
 `
 
 // DefaultPath returns $UNIFIED_CONFIG, or unified/config.toml in the user config dir.
@@ -651,8 +743,22 @@ func (c *Config) normalize() error {
 	if c.MinSeedHours < 0 {
 		return fmt.Errorf("min_seed_hours cannot be negative")
 	}
+	for _, ix := range c.Indexers {
+		if ix.SeedRatio != nil && *ix.SeedRatio < 0 {
+			return fmt.Errorf("indexer %q: seed_ratio cannot be negative", ix.Name)
+		}
+		if ix.MinSeedHours != nil && *ix.MinSeedHours < 0 {
+			return fmt.Errorf("indexer %q: min_seed_hours cannot be negative", ix.Name)
+		}
+	}
 	if c.MinFreeGB < 0 {
 		return fmt.Errorf("min_free_gb cannot be negative")
+	}
+	if c.BackupKeep < 0 {
+		return fmt.Errorf("backup_keep cannot be negative")
+	}
+	if c.HistoryDays != 0 && c.HistoryDays < MinHistoryDays {
+		return fmt.Errorf("history_days is 0, to keep the history for good, or at least %d", MinHistoryDays)
 	}
 	if c.MaxDownloadGB < 0 {
 		return fmt.Errorf("max_download_gb cannot be negative")
@@ -737,7 +843,7 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("two quality profiles are called %q", p.Name)
 		case len(p.Resolutions) == 0:
 			return fmt.Errorf("quality profile %q accepts no resolution", p.Name)
-		case p.MaxMovieGB < 0 || p.MaxEpisodeGB < 0:
+		case p.MaxMovieGB < 0 || p.MaxEpisodeGB < 0 || p.MaxMovieMBPerMinute < 0 || p.MaxEpisodeMBPerMinute < 0:
 			return fmt.Errorf("quality profile %q: sizes cannot be negative", p.Name)
 		case p.UpgradeUntil != "" && !slices.ContainsFunc(p.Resolutions, func(r string) bool { return strings.EqualFold(r, p.UpgradeUntil) }):
 			return fmt.Errorf("quality profile %q upgrades until %s, which it does not accept", p.Name, p.UpgradeUntil)
@@ -865,16 +971,30 @@ func (l *Live) Update(change func(*Config) error) error {
 	return nil
 }
 
-// write replaces the config file. Comments from the original are lost.
+// write replaces the config file with one that holds c. The file's comments,
+// blank lines and key order are kept: only what changed is edited (see
+// mergeTOML). When that is not possible, because the file is new or in a
+// form the merge does not handle, the file is written afresh and its
+// comments are lost.
 func write(path string, c *Config) error {
+	var enc bytes.Buffer
+	if err := toml.NewEncoder(&enc).Encode(c); err != nil {
+		return err
+	}
+	body := "# unified configuration, saved from the settings page.\n\n" + enc.String()
+	if old, err := os.ReadFile(path); err == nil {
+		if merged, err := mergeTOML(string(old), enc.String()); err == nil {
+			body = merged
+		} else {
+			slog.Warn("saving the config without its comments", "path", path, "reason", err)
+		}
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	fmt.Fprintln(tmp, "# unified configuration, saved from the settings page.")
-	fmt.Fprintln(tmp)
-	if err := toml.NewEncoder(tmp).Encode(c); err != nil {
+	if _, err := tmp.WriteString(body); err != nil {
 		tmp.Close()
 		return err
 	}

@@ -71,6 +71,8 @@ type Episode struct {
 	Number  int
 	Title   string
 	AirDate string
+	// Minutes; 0 when TMDB gives none.
+	Runtime int
 }
 
 func (c *Client) get(path string, q url.Values, out any) error {
@@ -220,11 +222,30 @@ func (c *Client) List(id string) (name string, entries []ListEntry, err error) {
 
 // TVDBID returns the TheTVDB id of a show, or 0 when TMDB does not know it.
 func (c *Client) TVDBID(showID int) (int, error) {
-	var ids struct {
-		TVDB int `json:"tvdb_id"`
-	}
-	err := c.get("/tv/"+strconv.Itoa(showID)+"/external_ids", nil, &ids)
+	ids, err := c.ExternalIDs("show", showID)
 	return ids.TVDB, err
+}
+
+// IDs are a movie's or show's ids on other sites; zero where TMDB does not
+// know them.
+type IDs struct {
+	TVDB int    `json:"tvdb_id"`
+	IMDB string `json:"imdb_id"` // "tt0133093"
+}
+
+// ExternalIDs returns the ids of a movie (kind "movie") or show (kind
+// "show") on TheTVDB and IMDb. Movies have no TheTVDB id.
+func (c *Client) ExternalIDs(kind string, id int) (IDs, error) {
+	path := "/movie/"
+	if kind == "show" {
+		path = "/tv/"
+	}
+	var ids IDs
+	err := c.get(path+strconv.Itoa(id)+"/external_ids", nil, &ids)
+	if kind != "show" {
+		ids.TVDB = 0
+	}
+	return ids, err
 }
 
 // Episodes returns every episode of a show, skipping specials (season 0).
@@ -247,13 +268,14 @@ func (c *Client) Episodes(showID int) ([]Episode, error) {
 				Number  int    `json:"episode_number"`
 				Name    string `json:"name"`
 				AirDate string `json:"air_date"`
+				Runtime int    `json:"runtime"`
 			} `json:"episodes"`
 		}
 		if err := c.get(fmt.Sprintf("/tv/%d/season/%d", showID, s.Number), nil, &season); err != nil {
 			return nil, err
 		}
 		for _, e := range season.Episodes {
-			out = append(out, Episode{Season: s.Number, Number: e.Number, Title: e.Name, AirDate: e.AirDate})
+			out = append(out, Episode{Season: s.Number, Number: e.Number, Title: e.Name, AirDate: e.AirDate, Runtime: e.Runtime})
 		}
 	}
 	return out, nil

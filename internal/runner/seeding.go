@@ -10,14 +10,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/anacrolix/torrent"
-
 	"unified/internal/engine"
 	"unified/internal/store"
 )
 
 // stopSeeding removes imported downloads that reached the seed ratio from
-// the client. Their files stay where they are.
+// the client. Their files stay where they are. Each follows the rules of the
+// indexer it came from, or the global ones; see config.SeedRulesFor.
 // Seeds whose files are gone, as when they were deleted while unified was
 // not running, are stopped too.
 func (r *Runner) stopSeeding() {
@@ -25,23 +24,27 @@ func (r *Runner) stopSeeding() {
 	for id, a := range r.seeding {
 		if a.resumed && engine.HasInfo(a.t) {
 			a.resumed = false
-			if missing := r.missingFile(a.t); missing != "" {
+			a.skip = r.skipFiles(a, true)
+			if missing := r.missingFile(a); missing != "" {
 				r.Logf("[%d] %s is gone, stopped seeding %s", id, missing, a.dl.Name)
 				r.stopSeed(a)
 				continue
 			}
 		}
-		if cfg.SeedRatio <= 0 && cfg.SeedDays <= 0 {
+		rules := cfg.SeedRulesFor(a.dl.Indexer)
+		if rules.Ratio <= 0 && cfg.SeedDays <= 0 && !rules.TimeOnly {
 			continue
 		}
 		ratio := a.ratio()
 		seeded := time.Since(a.seedSince)
 		var reason string
 		switch {
-		case seeded < time.Duration(cfg.MinSeedHours*float64(time.Hour)):
+		case seeded < time.Duration(rules.MinHours*float64(time.Hour)):
 		case cfg.SeedWhileInLibrary && r.inLibrary(a):
-		case cfg.SeedRatio > 0 && ratio >= cfg.SeedRatio:
+		case rules.Ratio > 0 && ratio >= rules.Ratio:
 			reason = fmt.Sprintf("reached seed ratio %.2f", ratio)
+		case rules.TimeOnly:
+			reason = fmt.Sprintf("seeded for %.1f hours", seeded.Hours())
 		case cfg.SeedDays > 0 && seeded >= time.Duration(cfg.SeedDays*24*float64(time.Hour)):
 			reason = fmt.Sprintf("seeded for %.1f days", seeded.Hours()/24)
 		}
@@ -98,10 +101,14 @@ func (r *Runner) stopSeed(a *activeDownload) {
 	}
 }
 
-// missingFile returns the first of a torrent's files that is not in the
-// download directory at its full size, or "" when all are.
-func (r *Runner) missingFile(t *torrent.Torrent) string {
-	for _, f := range t.Files() {
+// missingFile returns the first of a seed's files that is not in the
+// download directory at its full size, or "" when all are. Files it left
+// out, of episodes not wanted, are not looked for.
+func (r *Runner) missingFile(a *activeDownload) string {
+	for i, f := range a.t.Files() {
+		if a.skip != nil && a.skip[i] {
+			continue
+		}
 		fi, err := os.Stat(filepath.Join(r.cfg().DownloadDir, f.Path()))
 		if err != nil || fi.Size() < f.Length() {
 			return f.Path()

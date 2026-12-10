@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -122,6 +123,14 @@ type Media struct {
 	Profile string
 	// Its folder in the library, where its files go; "" until it has one.
 	Folder string
+	// Its ids on TheTVDB (shows only) and IMDb ("tt0133093"); zero until
+	// looked up, or when TMDB does not know them.
+	TVDBID int
+	IMDBID string
+	// A movie's runtime in minutes, or for a show what TMDB gives for its
+	// episodes in general, which an episode without a runtime of its own
+	// has; 0 when unknown.
+	Runtime int
 }
 
 func (m Media) IsShow() bool { return m.Kind == "show" }
@@ -139,6 +148,9 @@ type Item struct {
 	// The numbering releases use when it differs from TMDB's; see Scene.
 	SceneSeason  int
 	SceneEpisode int
+	// The absolute number releases use, from TheXEM; 0 when it has none,
+	// and the item is counted in order (see library.SceneWant).
+	SceneAbsolute int
 	// Wanted again, while its file stays, for a better release.
 	Upgrade bool
 	// The numbering TheTVDB uses when it differs from TMDB's, as for much
@@ -150,6 +162,8 @@ type Item struct {
 	// the count again.
 	SearchMisses int
 	SearchedAt   time.Time
+	// Its runtime in minutes; 0 when unknown.
+	Runtime int
 }
 
 // TVDB returns the season and episode TheTVDB, and Jellyfin with its TVDB
@@ -183,11 +197,30 @@ type Download struct {
 	// reaches the seed ratio or is removed.
 	Seeding    bool
 	FinishedAt time.Time
+	// The indexer it was grabbed from, by name; "" when not known.
+	Indexer string
 }
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+	// The data directory, where backups go.
+	dir string
+}
 
-func Open(dataDir string) (*Store, error) {
+// An Option changes how Open opens the database.
+type Option func(*openOptions)
+
+type openOptions struct{ noBackup bool }
+
+// WithoutBackups makes Open skip the backup it otherwise makes before
+// migrating a database that has data.
+func WithoutBackups() Option { return func(o *openOptions) { o.noBackup = true } }
+
+func Open(dataDir string, opts ...Option) (*Store, error) {
+	var o openOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -195,11 +228,18 @@ func Open(dataDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	st := &Store{db: db, dir: dataDir}
+	if !o.noBackup {
+		if err := st.backupBeforeMigrating(migrations); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if err := migrate(db, migrations); err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db}, nil
+	return st, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -234,6 +274,37 @@ func (s *Store) AddMedia(m Media) (int64, error) {
 func (s *Store) SetFolder(id int64, folder string) error {
 	_, err := s.db.Exec(`UPDATE media SET folder = ? WHERE id = ?`, folder, id)
 	return err
+}
+
+// SetExternalIDs records a movie's or show's ids on TheTVDB and IMDb.
+func (s *Store) SetExternalIDs(id int64, tvdb int, imdb string) error {
+	_, err := s.db.Exec(`UPDATE media SET tvdb_id = ?, imdb_id = ? WHERE id = ?`, tvdb, imdb, id)
+	return err
+}
+
+// SetRuntimes records a movie's runtime, or a show's general episode runtime
+// and the runtimes of its episodes by season and episode, in minutes. A
+// runtime of 0 keeps what is known.
+func (s *Store) SetRuntimes(id int64, runtime int, episodes map[[2]int]int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if runtime > 0 {
+		if _, err := tx.Exec(`UPDATE media SET runtime = ? WHERE id = ?`, runtime, id); err != nil {
+			return err
+		}
+	}
+	for k, minutes := range episodes {
+		if minutes <= 0 {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE items SET runtime = ? WHERE media_id = ? AND season = ? AND episode = ?`, minutes, id, k[0], k[1]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SetProfile gives a movie or show a quality profile; "" is the default.
@@ -305,9 +376,10 @@ func (s *Store) WantUpgrade(ids []int64) error {
 }
 
 // SetScene records how releases name a show: other titles, and for each
-// episode (keyed by TMDB season and episode) the scene numbering, and
-// TheTVDB's. Episodes left out of the maps lose any earlier numbering.
-func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]int][2]int) error {
+// episode (keyed by TMDB season and episode) the scene numbering, TheTVDB's
+// and the scene's absolute number. Episodes left out of the maps lose any
+// earlier numbering.
+func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]int][2]int, absolute map[[2]int]int) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -316,12 +388,18 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]i
 	if _, err := tx.Exec(`UPDATE media SET aliases = ? WHERE id = ?`, strings.Join(aliases, "\n"), mediaID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE items SET scene_season = 0, scene_episode = 0, tvdb_season = 0, tvdb_episode = 0 WHERE media_id = ?`, mediaID); err != nil {
+	if _, err := tx.Exec(`UPDATE items SET scene_season = 0, scene_episode = 0, tvdb_season = 0, tvdb_episode = 0, scene_absolute = 0 WHERE media_id = ?`, mediaID); err != nil {
 		return err
 	}
 	for tmdb, n := range tvdb {
 		if _, err := tx.Exec(`UPDATE items SET tvdb_season = ?, tvdb_episode = ? WHERE media_id = ? AND season = ? AND episode = ?`,
 			n[0], n[1], mediaID, tmdb[0], tmdb[1]); err != nil {
+			return err
+		}
+	}
+	for tmdb, n := range absolute {
+		if _, err := tx.Exec(`UPDATE items SET scene_absolute = ? WHERE media_id = ? AND season = ? AND episode = ?`,
+			n, mediaID, tmdb[0], tmdb[1]); err != nil {
 			return err
 		}
 	}
@@ -334,12 +412,12 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]i
 	return tx.Commit()
 }
 
-const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile, folder`
+const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile, folder, tvdb_id, imdb_id, runtime`
 
 func scanMedia(row interface{ Scan(...any) error }) (Media, error) {
 	var m Media
 	var aliases string
-	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile, &m.Folder)
+	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile, &m.Folder, &m.TVDBID, &m.IMDBID, &m.Runtime)
 	if aliases != "" {
 		m.Aliases = strings.Split(aliases, "\n")
 	}
@@ -372,7 +450,7 @@ func (s *Store) RemoveMedia(id int64) error {
 	return err
 }
 
-const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at`
+const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at, scene_absolute, runtime`
 
 func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY media_id, season, episode`, args...)
@@ -384,7 +462,7 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	for rows.Next() {
 		var i Item
 		var searched string
-		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched); err != nil {
+		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched, &i.SceneAbsolute, &i.Runtime); err != nil {
 			return nil, err
 		}
 		if searched != "" {
@@ -397,6 +475,18 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 
 func (s *Store) Items(mediaID int64) ([]Item, error) {
 	return s.queryItems(`media_id = ?`, mediaID)
+}
+
+// EpisodesAiring returns the episodes of shows that air from one date to
+// another, both included ("2006-01-02"), in the order they air.
+func (s *Store) EpisodesAiring(from, to string) ([]Item, error) {
+	items, err := s.queryItems(`air_date != '' AND air_date >= ? AND air_date <= ?
+		AND media_id IN (SELECT id FROM media WHERE kind = 'show')`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(items, func(a, b int) bool { return items[a].AirDate < items[b].AirDate })
+	return items, nil
 }
 
 // WantedItems returns wanted items that should exist by now: every wanted
@@ -451,7 +541,7 @@ func (s *Store) SeedingDownloads() ([]Download, error) {
 }
 
 func (s *Store) queryDownloads(where string) ([]Download, error) {
-	rows, err := s.db.Query(`SELECT id, infohash, name, source, state, downloaded, uploaded, seeding, finished_at
+	rows, err := s.db.Query(`SELECT id, infohash, name, source, state, downloaded, uploaded, seeding, finished_at, indexer
 		FROM downloads WHERE ` + where + ` ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -461,7 +551,7 @@ func (s *Store) queryDownloads(where string) ([]Download, error) {
 	for rows.Next() {
 		var d Download
 		var finished string
-		if err := rows.Scan(&d.ID, &d.InfoHash, &d.Name, &d.Source, &d.State, &d.Downloaded, &d.Uploaded, &d.Seeding, &finished); err != nil {
+		if err := rows.Scan(&d.ID, &d.InfoHash, &d.Name, &d.Source, &d.State, &d.Downloaded, &d.Uploaded, &d.Seeding, &finished, &d.Indexer); err != nil {
 			return nil, err
 		}
 		d.FinishedAt, _ = time.Parse(time.RFC3339, finished)
@@ -474,6 +564,12 @@ func (s *Store) queryDownloads(where string) ([]Download, error) {
 // over all runs.
 func (s *Store) SetTransferred(id, downloaded, uploaded int64) error {
 	_, err := s.db.Exec(`UPDATE downloads SET downloaded = ?, uploaded = ? WHERE id = ?`, downloaded, uploaded, id)
+	return err
+}
+
+// SetIndexer records the indexer a download was grabbed from.
+func (s *Store) SetIndexer(id int64, indexer string) error {
+	_, err := s.db.Exec(`UPDATE downloads SET indexer = ? WHERE id = ?`, indexer, id)
 	return err
 }
 

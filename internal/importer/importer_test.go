@@ -483,3 +483,40 @@ func TestNaming(t *testing.T) {
 		t.Errorf("no season folder: %s", got)
 	}
 }
+
+// A season pack grabbed for some of its episodes leaves out the others'
+// videos and subtitles, and nothing else.
+func TestSkip(t *testing.T) {
+	show := store.Media{Kind: "show", Title: "Show", Year: 2020}
+	files := []File{
+		{Path: "Show.S01.1080p.WEB-GRP/Show.S01E01.1080p.WEB-GRP.mkv", Size: 10},
+		{Path: "Show.S01.1080p.WEB-GRP/Show.S01E02.1080p.WEB-GRP.mkv", Size: 10},
+		{Path: "Show.S01.1080p.WEB-GRP/Show.S01E03.1080p.WEB-GRP.mkv", Size: 10},
+		{Path: "Show.S01.1080p.WEB-GRP/Show.S01E01.1080p.WEB-GRP.en.srt", Size: 1},
+		{Path: "Show.S01.1080p.WEB-GRP/Subs/Show.S01E03/2_English.srt", Size: 1},
+		{Path: "Show.S01.1080p.WEB-GRP/Sample/show.s01e01.sample.mkv", Size: 1},
+		{Path: "Show.S01.1080p.WEB-GRP/info.nfo", Size: 1},
+		{Path: "Show.S01.1080p.WEB-GRP/Featurette.mkv", Size: 10},
+	}
+	for _, c := range []struct {
+		m     store.Media
+		items []store.Item
+		want  string
+	}{
+		// The second episode is in the library: its files are left out.
+		{show, []store.Item{{Season: 1, Episode: 1}, {Season: 1, Episode: 3}}, "[false true false false false false false false]"},
+		// Only the second: the first's subtitle goes too, and the third's.
+		{show, []store.Item{{Season: 1, Episode: 2}}, "[true false true true true false false false]"},
+		// All of it, none of it, or a movie: every file.
+		{show, []store.Item{{Season: 1, Episode: 1}, {Season: 1, Episode: 2}, {Season: 1, Episode: 3}}, "[]"},
+		{show, []store.Item{{Season: 2, Episode: 1}}, "[]"},
+		{store.Media{Kind: "movie", Title: "Show", Year: 2020}, []store.Item{{}}, "[]"},
+		// By the numbering releases use.
+		{show, []store.Item{{Season: 1, Episode: 14, SceneSeason: 1, SceneEpisode: 1}, {Season: 1, Episode: 16, SceneSeason: 1, SceneEpisode: 3}},
+			"[false true false false false false false false]"},
+	} {
+		if got := fmt.Sprint(Skip(c.m, c.items, "Show.S01.1080p.WEB-GRP", files)); got != c.want {
+			t.Errorf("skip for %+v = %s, want %s", c.items, got, c.want)
+		}
+	}
+}

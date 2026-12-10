@@ -212,7 +212,7 @@ func (r *Runner) publish() {
 	for _, a := range r.active {
 		p := Progress{
 			ID: a.dl.ID, MediaID: a.mediaID, Name: a.dl.Name,
-			Status: engine.Status(a.t), Peers: a.t.Stats().ActivePeers,
+			Status: engine.Status(a.t, a.skip), Peers: a.t.Stats().ActivePeers,
 		}
 		if a.importing {
 			p.Status = "importing"
@@ -224,9 +224,11 @@ func (r *Runner) publish() {
 		if engine.HasInfo(a.t) {
 			p.GivesUpAt, _ = giveUpAt(a.progress, a.seedSeen, a.lastDone)
 		}
-		if engine.HasInfo(a.t) && a.t.Length() > 0 {
+		if engine.HasInfo(a.t) {
+			p.Done, p.Total = a.bytes()
+		}
+		if p.Total > 0 {
 			p.HasInfo = true
-			p.Done, p.Total = a.t.BytesCompleted(), a.t.Length()
 			p.Percent = float64(p.Done) / float64(p.Total) * 100
 			if el := now.Sub(a.rateAt).Seconds(); el >= 2 {
 				if !a.rateAt.IsZero() {
@@ -251,12 +253,13 @@ func (r *Runner) publish() {
 	for _, a := range r.seeding {
 		_, up := a.transferred()
 		p := Progress{
-			ID: a.dl.ID, MediaID: a.mediaID, Name: a.dl.Name, Status: engine.Status(a.t),
-			HasInfo: engine.HasInfo(a.t), Percent: 100, Done: a.t.Length(), Total: a.t.Length(), Peers: a.t.Stats().ActivePeers,
+			ID: a.dl.ID, MediaID: a.mediaID, Name: a.dl.Name, Status: engine.Status(a.t, a.skip),
+			HasInfo: engine.HasInfo(a.t), Percent: 100, Peers: a.t.Stats().ActivePeers,
 			Uploaded: up, Ratio: a.ratio(), Paused: a.paused, UpRate: a.measureUpload(now),
 		}
-		if !p.HasInfo {
-			p.Done, p.Total = 0, 0
+		if p.HasInfo {
+			_, p.Total = a.bytes()
+			p.Done = p.Total
 		}
 		p.UTP, p.TCP, _ = engine.Conns(a.t)
 		seeds = append(seeds, p)

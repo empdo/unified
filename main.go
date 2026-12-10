@@ -85,7 +85,11 @@ func dispatch(cmd string, args []string) error {
 		return err
 	}
 	setupLogging(cfg)
-	st, err := store.Open(cfg.DataDir)
+	var storeOpts []store.Option
+	if cfg.BackupKeep == 0 {
+		storeOpts = append(storeOpts, store.WithoutBackups())
+	}
+	st, err := store.Open(cfg.DataDir, storeOpts...)
 	if err != nil {
 		return err
 	}
@@ -326,7 +330,7 @@ func cmdGet(ctx context.Context, cfg *config.Config, link string) error {
 			t.DownloadAll()
 			started = true
 		}
-		fmt.Println(" ", engine.Status(t))
+		fmt.Println(" ", engine.Status(t, nil))
 		if started && t.Complete().Bool() {
 			fmt.Println("done:", filepath.Join(cfg.DownloadDir, t.Name()))
 			return nil
