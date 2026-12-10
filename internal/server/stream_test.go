@@ -142,8 +142,8 @@ func TestStream(t *testing.T) {
 	token := strings.Split(first.URL, "/")[1]
 	for _, p := range []string{
 		"/stream/" + strings.Repeat("0", len(token)) + "/0/x.mkv", // wrong secret
-		"/stream/" + token + "/2/Show.S01E03.1080p.WEB-DL.mkv",   // left out
-		"/stream/" + token + "/3/notes.txt",                      // not a video
+		"/stream/" + token + "/2/Show.S01E03.1080p.WEB-DL.mkv",    // left out
+		"/stream/" + token + "/3/notes.txt",                       // not a video
 		"/stream/" + token + "/9/x.mkv",
 		"/stream/" + token + "/x/x.mkv",
 	} {
