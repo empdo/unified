@@ -55,7 +55,8 @@ func (r *Runner) stillToCome() uint64 {
 	var n uint64
 	for _, a := range r.active {
 		if engine.HasInfo(a.t) {
-			n += uint64(max(a.t.Length()-a.t.BytesCompleted(), 0))
+			done, total := a.bytes()
+			n += uint64(max(total-done, 0))
 		}
 	}
 	for _, q := range r.queue {

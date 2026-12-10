@@ -396,3 +396,19 @@ func Describe(m store.Media, items []store.Item) string {
 	}
 	return fmt.Sprintf("%s season %d (%d episodes)", m.Title, items[0].Season, len(items))
 }
+
+// DescribePart names some episodes of a season of count episodes, as those
+// a season pack is grabbed for: "Severance season 2 (7 of 10 episodes)".
+// With all of the season, or episodes of more than one, it is Describe's.
+func DescribePart(m store.Media, items []store.Item, count int) string {
+	s := Describe(m, items)
+	if !m.IsShow() || len(items) < 2 || len(items) >= count {
+		return s
+	}
+	for _, it := range items[1:] {
+		if it.Season != items[0].Season {
+			return s
+		}
+	}
+	return fmt.Sprintf("%s season %d (%d of %d episodes)", m.Title, items[0].Season, len(items), count)
+}

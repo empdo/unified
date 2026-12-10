@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -95,6 +96,60 @@ func Check(files []File) string {
 	return "it has no video file"
 }
 
+// Skip tells which of a download's files it need not download for the
+// given items, by their place in files: in a season pack grabbed for some
+// of its episodes, the videos of the others, which are in the library
+// already or not wanted, and the subtitles named after those episodes.
+// Import would leave them alone. Only files named as another episode, with
+// a season and an episode number, are skipped; anything else, such as
+// samples, extras, or files named by absolute number, is downloaded as
+// before. It returns nil when every file is to be downloaded: for a movie,
+// a pack wanted whole, or a pack with no video of any of the items, which
+// fails as such once it is downloaded.
+func Skip(m store.Media, items []store.Item, torrentName string, files []File) []bool {
+	if !m.IsShow() {
+		return nil
+	}
+	videos := 0
+	for _, f := range files {
+		if IsVideo(f.Path) {
+			videos++
+		}
+	}
+	wanted := func(season, episode int) bool {
+		for _, it := range items {
+			if s, e := it.Scene(); s == season && e == episode {
+				return true
+			}
+		}
+		return false
+	}
+	skip := make([]bool, len(files))
+	hit, some := false, false
+	for i, f := range files {
+		var info release.Info
+		switch {
+		case IsVideo(f.Path):
+			if slices.ContainsFunc(items, func(it store.Item) bool { return matches(m, it, f, torrentName, videos) }) {
+				hit = true
+				continue
+			}
+			info = release.Parse(filepath.Base(f.Path))
+		case subtitleExts[strings.ToLower(filepath.Ext(f.Path))]:
+			info = subtitleEpisode(f.Path)
+		default:
+			continue
+		}
+		if info.Season != 0 && info.Episode != 0 && !wanted(info.Season, info.Episode) {
+			skip[i], some = true, true
+		}
+	}
+	if !hit || !some {
+		return nil
+	}
+	return skip
+}
+
 // IsVideo reports whether a file is a video, not counting samples.
 func IsVideo(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
@@ -173,6 +228,17 @@ func subtitlesFor(m store.Media, items []store.Item, chosen map[int64]File, file
 	return out
 }
 
+// subtitleEpisode is the episode a subtitle file names, in its name or its
+// directory's (Subs/Show.S01E02/2_English.srt); Episode is 0 when neither
+// names one.
+func subtitleEpisode(path string) release.Info {
+	info := release.Parse(filepath.Base(path))
+	if info.Episode == 0 {
+		info = release.Parse(filepath.Base(filepath.Dir(path)))
+	}
+	return info
+}
+
 func subtitleItem(m store.Media, items []store.Item, chosen map[int64]File, sub File) (int64, bool) {
 	for id, v := range chosen {
 		stem := strings.TrimSuffix(v.Path, filepath.Ext(v.Path))
@@ -181,11 +247,7 @@ func subtitleItem(m store.Media, items []store.Item, chosen map[int64]File, sub 
 		}
 	}
 	if m.IsShow() {
-		info := release.Parse(filepath.Base(sub.Path))
-		if info.Episode == 0 {
-			info = release.Parse(filepath.Base(filepath.Dir(sub.Path)))
-		}
-		if info.Episode != 0 {
+		if info := subtitleEpisode(sub.Path); info.Episode != 0 {
 			for _, it := range items {
 				season, episode := it.Scene()
 				if _, ok := chosen[it.ID]; ok && info.Season == season && info.Episode == episode {

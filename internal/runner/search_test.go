@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -127,10 +128,9 @@ func TestEpisodesAfterPackDuringReplan(t *testing.T) {
 	}
 }
 
-// A season pack is only taken for the whole season. With an episode no
-// longer wanted by the time the search is done, the rest are searched one
-// by one.
-func TestPackForPartOfASeason(t *testing.T) {
+// With only one of a season pack's episodes still wanted by the time its
+// search is done, that one is searched on its own.
+func TestPackForOneEpisodeLeft(t *testing.T) {
 	r := loopRunner(t, fakeIndexer(t,
 		"Show.S01.1080p.WEB.h264-PACK",
 		"Show.S01E02.1080p.WEB.h264-EP",
@@ -156,6 +156,102 @@ func TestPackForPartOfASeason(t *testing.T) {
 	dls, _ := r.st.Downloads(false)
 	if len(dls) != 1 || dls[0].Name != "Show.S01E02.1080p.WEB.h264-EP" {
 		t.Errorf("downloads %+v, want only the second episode", dls)
+	}
+}
+
+// With part of a season in the library, the rest is looked for as a season
+// pack first, and the pack is grabbed for the episodes still wanted.
+func TestSearchPackForPartOfASeason(t *testing.T) {
+	r := loopRunner(t, fakeIndexer(t,
+		"Show.S01E03.1080p.WEB.h264-EP",
+		"Show.S01.1080p.WEB.h264-PACK",
+	))
+	items := wantedShow(t, r, "Show", 4)
+	have := filepath.Join(r.cfg().TVDir, "Show", "S01E01.mkv")
+	r.st.SetImported(items[0].ID, have)
+	if err := r.planSearch(false); err != nil {
+		t.Fatal(err)
+	}
+	job, err := r.nextSearch()
+	if err != nil || job == nil || !job.pack || len(job.items) != 3 || job.want.Count != 4 {
+		t.Fatalf("first search %+v, %v; want the season pack for 3 of its 4 episodes", job, err)
+	}
+	r.beginSearch(job)
+	if cur := r.Snapshot().Search.Current; cur == nil || cur.Label != "Show season 1 (3 of 4 episodes)" {
+		t.Errorf("searching for %+v", cur)
+	}
+	if err := r.finishSearch(r.runSearch(context.Background(), *job)); err != nil {
+		t.Fatal(err)
+	}
+	dls, _ := r.st.Downloads(false)
+	if len(dls) != 1 || dls[0].Name != "Show.S01.1080p.WEB.h264-PACK" {
+		t.Fatalf("downloads %+v, want the pack", dls)
+	}
+	if got, _ := r.st.Item(items[0].ID); got.State != store.Imported || got.Path != have || got.Download.Valid {
+		t.Errorf("the episode in the library: %+v", got)
+	}
+	for _, it := range items[1:] {
+		if got, _ := r.st.Item(it.ID); got.State != store.Downloading || got.Download.Int64 != dls[0].ID {
+			t.Errorf("episode %d: %+v", it.Episode, got)
+		}
+	}
+	evs, _ := r.st.History(store.HistoryQuery{Events: []string{store.EventGrabbed}, Limit: 5})
+	if len(evs) != 1 || evs[0].Title != "Show season 1 (3 of 4 episodes)" {
+		t.Errorf("history %+v", evs)
+	}
+}
+
+// With no season pack for part of a season, its episodes are searched one
+// by one.
+func TestSearchEpisodesWithoutPackForPart(t *testing.T) {
+	r := loopRunner(t, fakeIndexer(t,
+		"Show.S01E02.1080p.WEB.h264-EP",
+		"Show.S01E03.1080p.WEB.h264-EP",
+	))
+	items := wantedShow(t, r, "Show", 3)
+	r.st.SetImported(items[0].ID, filepath.Join(r.cfg().TVDir, "Show", "S01E01.mkv"))
+	if err := r.planSearch(false); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := r.nextSearch(); err != nil || job == nil || !job.pack {
+		t.Fatalf("first search %+v, %v; want the season pack", job, err)
+	} else if err := r.finishSearch(r.runSearch(context.Background(), *job)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		job, err := r.nextSearch()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job == nil {
+			break
+		}
+		if err := r.finishSearch(r.runSearch(context.Background(), *job)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if dls, _ := r.st.Downloads(false); len(dls) != 2 {
+		t.Fatalf("downloads %+v, want one per episode", dls)
+	}
+	for _, it := range items[1:] {
+		if got, _ := r.st.Item(it.ID); got.State != store.Downloading {
+			t.Errorf("episode %d is %s, want downloading", it.Episode, got.State)
+		}
+	}
+}
+
+// A season still airing has no pack yet: its episodes are searched one by
+// one from the start.
+func TestNoPackWhileSeasonAirs(t *testing.T) {
+	r := loopRunner(t, config.Indexer{Name: "unused", URL: "http://127.0.0.1:1"})
+	items := wantedShow(t, r, "Show", 2)
+	r.st.UpsertItem(items[0].MediaID, 1, 3, "", "2999-01-01", true)
+	if err := r.planSearch(false); err != nil {
+		t.Fatal(err)
+	}
+	job, err := r.nextSearch()
+	if err != nil || job == nil || job.pack || len(job.items) != 1 {
+		t.Fatalf("first search %+v, %v; want the first episode alone", job, err)
 	}
 }
 

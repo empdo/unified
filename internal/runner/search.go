@@ -122,8 +122,8 @@ func bySeason(items []store.Item) []itemGroup {
 // What a search found is judged and grabbed back on the loop.
 
 // searchTask is a step of a round: the wanted items of a movie, or of a
-// season of a show as releases number it, tried as a season pack when all
-// of it is wanted; or, with single set, one episode.
+// season of a show as releases number it, tried as a season pack when two
+// or more of it are wanted (see packFor); or, with single set, one episode.
 type searchTask struct {
 	group  itemGroup
 	single bool
@@ -265,15 +265,41 @@ func (r *Runner) nextSearch() (*searchJob, error) {
 			job.want.Have = library.HaveOf(r.st, items)
 			return job, nil
 		}
-		pack := library.SceneWant(m, all, t.group.season, 0)
-		if len(items) > 1 && len(items) == pack.Count {
-			pack.Have = library.HaveOf(r.st, items)
+		if pack, ok := r.packFor(m, all, items, t.group.season); ok {
 			job.want, job.pack = pack, true
 			return job, nil
 		}
 		r.searchEpisodes(t.group.media, items)
 	}
 	return nil, nil
+}
+
+// packFor is the season pack to look for some wanted episodes of a season
+// in, as releases number it, and whether to look for one: when two or more
+// of it are wanted, all of it or part, and every episode of it has aired,
+// as before then there is no pack of it. Older seasons often have only
+// packs, and one search for the pack takes the place of one per episode.
+//
+// A pack is looked for even when few of its episodes are wanted, as the
+// rest are in the library already: only the wanted episodes' files are
+// downloaded from it (see importer.Skip), so it costs about what releases
+// of those episodes would, and it is more often well seeded. Its size is
+// judged against the cap for all the episodes in it, which comes to the
+// same as judging what is downloaded against the cap for the wanted ones
+// when its episodes are of a size; its Count is the whole season's.
+func (r *Runner) packFor(m store.Media, all, items []store.Item, season int) (release.Want, bool) {
+	if len(items) < 2 {
+		return release.Want{}, false
+	}
+	today := time.Now().Format("2006-01-02")
+	for _, it := range all {
+		if s, _ := it.Scene(); s == season && (it.AirDate == "" || it.AirDate > today) {
+			return release.Want{}, false
+		}
+	}
+	w := library.SceneWant(m, all, season, 0)
+	w.Have = library.HaveOf(r.st, items)
+	return w, true
 }
 
 // searchEpisodes puts searches for each of some episodes first in the round.
@@ -289,8 +315,12 @@ func (r *Runner) searchEpisodes(media int64, items []store.Item) {
 // beginSearch shows a search as under way.
 func (r *Runner) beginSearch(job *searchJob) {
 	r.setSearch(job.items, "searching", "")
+	label := library.Describe(job.m, job.items)
+	if job.pack {
+		label = library.DescribePart(job.m, job.items, job.want.Count)
+	}
 	r.mu.Lock()
-	r.searching = &SearchView{MediaID: job.m.ID, Label: library.Describe(job.m, job.items)}
+	r.searching = &SearchView{MediaID: job.m.ID, Label: label}
 	r.mu.Unlock()
 }
 
@@ -319,12 +349,16 @@ func (r *Runner) finishSearch(res searchResult) error {
 	if err != nil || len(items) == 0 {
 		return err
 	}
-	// A pack is only for the whole season; with part of it gone meanwhile,
-	// the rest are searched one by one.
+	// With part of a pack's episodes gone meanwhile, as grabbed from an RSS
+	// feed, the pack is for the rest, or with only one left, that one is
+	// searched on its own.
 	if job.pack && len(items) < len(job.items) {
-		r.setSearch(items, "queued", "")
-		r.searchEpisodes(job.m.ID, items)
-		return nil
+		if len(items) < 2 {
+			r.setSearch(items, "queued", "")
+			r.searchEpisodes(job.m.ID, items)
+			return nil
+		}
+		job.want.Have = library.HaveOf(r.st, items)
 	}
 	if !res.answered {
 		// Not counted as a search: the indexers are down, and the items are
@@ -441,25 +475,42 @@ func (r *Runner) grabFrom(m store.Media, items []store.Item, w release.Want, rel
 	for i, it := range items {
 		ids[i] = it.ID
 	}
+	// A season pack grabbed for part of the season downloads only the wanted
+	// episodes' files. Which they are, and their size, is known once the
+	// torrent's metadata is; until then, the episodes are taken to be of a
+	// size, for whether it fits.
+	partial := w.Show && w.Episode == 0 && w.Count > len(items)
+	what := library.Describe(m, items)
+	if partial {
+		what = library.DescribePart(m, items, w.Count)
+	}
 	attempts, tooBig, full := 0, 0, false
 	for _, c := range cands {
 		if c.Reject != "" || attempts == maxAttempts {
 			break
 		}
-		if ok, why := r.fits(c.Size); !ok {
+		need := c.Size
+		if partial {
+			need = c.Size * int64(len(items)) / int64(w.Count)
+		}
+		if ok, why := r.fits(need); !ok {
 			tooBig++
 			full = full || why == "folder"
 			continue
 		}
 		attempts++
-		dl, err := r.start(ids, c.Title, c.Link, c.Indexer, c.Size)
+		dl, err := r.start(ids, c.Title, c.Link, c.Indexer, need)
 		if err != nil {
 			warnf("  skipping %s: %v", c.Title, err)
 			continue
 		}
-		r.Logf("  grabbed [%d] %s (%s, %d seeders)", dl.ID, c.Title, engine.Size(c.Size), c.Seeders)
-		r.record(store.EventGrabbed, m.ID, library.Describe(m, items),
-			fmt.Sprintf("%s (%s, %d seeders, from %s)", c.Title, engine.Size(c.Size), c.Seeders, c.Indexer))
+		size := engine.Size(c.Size)
+		if partial {
+			size = fmt.Sprintf("%s, %d of its %d episodes wanted", size, len(items), w.Count)
+		}
+		r.Logf("  grabbed [%d] %s (%s, %d seeders)", dl.ID, c.Title, size, c.Seeders)
+		r.record(store.EventGrabbed, m.ID, what,
+			fmt.Sprintf("%s (%s, %d seeders, from %s)", c.Title, size, c.Seeders, c.Indexer))
 		return true, ""
 	}
 	if tooBig > 0 && full {

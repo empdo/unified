@@ -102,8 +102,9 @@ func (r *Runner) readFeeds(parts []feedPart) {
 	}
 }
 
-// grabFromFeed grabs what is wanted from a feed: a movie, a whole season
-// when all of it is wanted, else episodes.
+// grabFromFeed grabs what is wanted from a feed: a movie, a season pack
+// for the wanted episodes of a season, as a search would look for (see
+// packFor), else episodes.
 func (r *Runner) grabFromFeed(f feed) error {
 	wanted, err := r.st.WantedItems()
 	if err != nil {
@@ -139,8 +140,7 @@ func (r *Runner) grabFromFeed(f feed) error {
 		if err != nil {
 			continue
 		}
-		pack := library.SceneWant(m, all, g.season, 0)
-		if len(items) > 1 && len(items) == pack.Count && try(items, pack) {
+		if pack, ok := r.packFor(m, all, items, g.season); ok && try(items, pack) {
 			continue
 		}
 		for _, it := range items {

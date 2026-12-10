@@ -225,6 +225,18 @@ Vision show with wrong colours. Unified looks for a film before it is out,
 so cinema copies would otherwise turn up first. The releases page shows why
 a release was turned down; Grab still takes it if you want it.
 
+When two or more episodes of a season are wanted and all of the season has
+aired, a season pack is looked for first, also when the rest of the season
+is in the library already: older seasons are often to be had only as packs,
+and one search for the pack takes the place of one per episode. The same
+goes for the RSS feeds. From a pack grabbed for part of a season only the
+wanted episodes' files are downloaded, once its file list is known, and only
+they are imported; the episodes in the library stay as they are. A pack's
+size is judged against the limit for every episode of the season (see the
+size limits below), wanted or not, so its episodes are held to the size
+episodes one by one are. When no pack will do, the episodes are searched one
+by one.
+
 Once a torrent's file list is known, before anything is downloaded, one
 with a program or script in it (`.exe`, `.lnk`, `.scr` ...), or no video but
 archives or samples, is given up on and blocklisted: fakes on public

@@ -77,7 +77,15 @@ type activeDownload struct {
 	resumed bool
 	// Finished, its files being placed into the library.
 	importing bool
+	// The files left out, by their place in the torrent's files: of a
+	// season pack grabbed for some of its episodes, the others' (see
+	// importer.Skip). Nil when it downloads, or seeds, every file.
+	skip []bool
 }
+
+// bytes is how much the download has of the files it downloads, and their
+// size.
+func (a *activeDownload) bytes() (done, total int64) { return engine.Progress(a.t, a.skip) }
 
 // transferred is the torrent data the download has downloaded and uploaded,
 // over all runs.
@@ -86,13 +94,18 @@ func (a *activeDownload) transferred() (down, up int64) {
 	return a.downBefore + st.BytesReadUsefulData.Int64(), a.upBefore + st.BytesWrittenData.Int64()
 }
 
-// ratio is the data uploaded, over all runs, as a multiple of its size.
+// ratio is the data uploaded, over all runs, as a multiple of the size of
+// the files it downloaded.
 func (a *activeDownload) ratio() float64 {
-	if !engine.HasInfo(a.t) || a.t.Length() == 0 {
+	if !engine.HasInfo(a.t) {
+		return 0
+	}
+	_, size := a.bytes()
+	if size == 0 {
 		return 0
 	}
 	_, up := a.transferred()
-	return float64(up) / float64(a.t.Length())
+	return float64(up) / float64(size)
 }
 
 // measureUpload returns the upload rate, in bytes per second, updating it

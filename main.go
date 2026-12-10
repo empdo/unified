@@ -330,7 +330,7 @@ func cmdGet(ctx context.Context, cfg *config.Config, link string) error {
 			t.DownloadAll()
 			started = true
 		}
-		fmt.Println(" ", engine.Status(t))
+		fmt.Println(" ", engine.Status(t, nil))
 		if started && t.Complete().Bool() {
 			fmt.Println("done:", filepath.Join(cfg.DownloadDir, t.Name()))
 			return nil

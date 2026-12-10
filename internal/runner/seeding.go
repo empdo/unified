@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/anacrolix/torrent"
-
 	"unified/internal/engine"
 	"unified/internal/store"
 )
@@ -26,7 +24,8 @@ func (r *Runner) stopSeeding() {
 	for id, a := range r.seeding {
 		if a.resumed && engine.HasInfo(a.t) {
 			a.resumed = false
-			if missing := r.missingFile(a.t); missing != "" {
+			a.skip = r.skipFiles(a, true)
+			if missing := r.missingFile(a); missing != "" {
 				r.Logf("[%d] %s is gone, stopped seeding %s", id, missing, a.dl.Name)
 				r.stopSeed(a)
 				continue
@@ -102,10 +101,14 @@ func (r *Runner) stopSeed(a *activeDownload) {
 	}
 }
 
-// missingFile returns the first of a torrent's files that is not in the
-// download directory at its full size, or "" when all are.
-func (r *Runner) missingFile(t *torrent.Torrent) string {
-	for _, f := range t.Files() {
+// missingFile returns the first of a seed's files that is not in the
+// download directory at its full size, or "" when all are. Files it left
+// out, of episodes not wanted, are not looked for.
+func (r *Runner) missingFile(a *activeDownload) string {
+	for i, f := range a.t.Files() {
+		if a.skip != nil && a.skip[i] {
+			continue
+		}
 		fi, err := os.Stat(filepath.Join(r.cfg().DownloadDir, f.Path()))
 		if err != nil || fi.Size() < f.Length() {
 			return f.Path()
