@@ -414,6 +414,19 @@ exceeded." or "Series Quota exceeded."; Jellyfin admins have no limits. A show
 counts the seasons the request adds. Apps read their quota from
 `/api/v1/user/{id}/quota`, and requests show who made them.
 
+**Staying in step with Jellyfin.** A sign-in lasts 30 days, but once an hour
+unified asks Jellyfin whether each signed-in person may still sign in, and
+whether as an admin. A deleted or disabled account is signed out, and an
+admin who lost the rights in Jellyfin loses them here too. Deleting files
+always asks Jellyfin first, however recent the last check, and while Jellyfin
+can't be reached nothing is deleted; other requests go on with the rights
+people had. With `jellyfin_api_key` set, unified asks with that key. Without
+it, unified keeps the Jellyfin session each sign-in opens and asks with it:
+it shows in Jellyfin's Devices list as "unified", signing it out there signs
+the person out of unified, and signing out of unified everywhere ends it.
+Admins who signed in before unified kept these sessions, and have no API key
+to be checked with, sign in again before they can delete files.
+
 **Web apps on other sites.** Apps on phones and TVs need nothing more. A web
 app on another site, such as mako in a browser, also needs its address in
 `seerr_origins`, for example `seerr_origins = ["https://mako.example.com"]`.
