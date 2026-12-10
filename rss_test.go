@@ -194,7 +194,7 @@ func TestUpgradeUntil(t *testing.T) {
 	_ = dl
 
 	// Its file in 2160p already, as when found so: it settles.
-	r.st.CreateDownload(fmt.Sprintf("%040x", 2), "Film.2020.2160p.WEB-DL.x265-GRP", "magnet:", []int64{items[0].ID})
+	r.st.CreateDownload(fmt.Sprintf("%040x", 2), "Film.2020.2160p.WEB-DL.HDR.x265-GRP", "magnet:", []int64{items[0].ID})
 	r.st.SetImported(items[0].ID, file)
 	r.st.WantUpgrade([]int64{items[0].ID})
 	it, _ = r.st.Item(items[0].ID)
@@ -203,6 +203,53 @@ func TestUpgradeUntil(t *testing.T) {
 	}
 	if it, _ = r.st.Item(items[0].ID); it.State != store.Imported || it.Upgrade {
 		t.Errorf("after settling: %+v", it)
+	}
+}
+
+func TestUpgradeToHDRAndBluRay(t *testing.T) {
+	r := loopRunner(t)
+	id, _ := r.st.AddMedia(store.Media{Kind: "movie", TMDBID: 1, Title: "Film", Year: 2020, Profile: "4k"})
+	r.st.UpsertItem(id, 0, 0, "Film", "", true)
+	items, _ := r.st.Items(id)
+	file := filepath.Join(r.cfg().MoviesDir, "Film (2020)", "Film (2020).mkv")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte("x"), 0o644)
+	m, _ := r.st.Media(id)
+	state := func() store.Item { it, _ := r.st.Item(items[0].ID); return it }
+
+	// 2160p without HDR: the default 4K HDR profile wants HDR.
+	r.st.CreateDownload(fmt.Sprintf("%040x", 1), "Film.2020.2160p.WEB-DL.x265-GRP", "magnet:", []int64{items[0].ID})
+	r.st.SetImported(items[0].ID, file)
+	r.autoUpgrade(m, state())
+	if it := state(); it.State != store.Wanted || !it.Upgrade {
+		t.Fatalf("2160p without HDR: %+v", it)
+	}
+	if got := haveOf(r.st, []store.Item{state()}); got.Resolution != "2160p" || got.HDR || got.Source != "WEB-DL" {
+		t.Errorf("have: %+v", got)
+	}
+	if left := r.settleUpgrades([]store.Item{state()}); len(left) != 1 {
+		t.Errorf("settled without HDR: %+v", left)
+	}
+
+	// With HDR, nothing is better: it settles, and is not upgradable.
+	r.st.CreateDownload(fmt.Sprintf("%040x", 2), "Film.2020.2160p.WEB-DL.HDR.x265-GRP", "magnet:", []int64{items[0].ID})
+	r.st.SetImported(items[0].ID, file)
+	r.st.WantUpgrade([]int64{items[0].ID})
+	if left := r.settleUpgrades([]store.Item{state()}); len(left) != 0 {
+		t.Errorf("still wanted with HDR: %+v", left)
+	}
+	if up := upgradable(r.cfg(), r.st, m, []store.Item{state()}); len(up) != 0 {
+		t.Errorf("upgradable with HDR: %+v", up)
+	}
+
+	// A profile upgrading to BluRay finds a WEB file with HDR upgradable.
+	cfg := *r.cfg()
+	cfg.Profiles = append([]config.Profile(nil), cfg.Profiles...)
+	for i := range cfg.Profiles {
+		cfg.Profiles[i].UpgradeToBluRay = true
+	}
+	if up := upgradable(&cfg, r.st, m, []store.Item{state()}); len(up) != 1 {
+		t.Errorf("WEB with BluRay wanted: %+v", up)
 	}
 }
 

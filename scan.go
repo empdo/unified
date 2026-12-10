@@ -288,6 +288,12 @@ func importOne(cfg *config.Config, st *store.Store, c scanChoice, wantMissing bo
 		return res, err
 	}
 	res.MediaID, res.Title = id, describe(m, nil)
+	// Its files are here: so is its folder, for what comes later.
+	if fi, err := os.Stat(path); err == nil && fi.IsDir() && m.Folder == "" {
+		if err := st.SetFolder(id, path); err != nil {
+			return res, err
+		}
+	}
 	items, err := st.Items(id)
 	if err != nil {
 		return res, err

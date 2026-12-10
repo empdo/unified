@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/BurntSushi/toml"
@@ -28,6 +29,15 @@ type Config struct {
 	// Finished downloads stop seeding once they have uploaded this many times
 	// their size; 0 seeds for as long as unified runs.
 	SeedRatio float64 `toml:"seed_ratio"`
+	// While a seed's data is the same file as a library file, a hardlink that
+	// costs no extra space, it keeps seeding without limit.
+	SeedWhileInLibrary bool `toml:"seed_while_in_library"`
+	// Other seeds also stop after this many days of seeding; 0 sets no such
+	// limit.
+	SeedDays float64 `toml:"seed_days"`
+	// A seed is never stopped, by ratio or days, before it has seeded for this
+	// many hours; 0 sets no minimum.
+	MinSeedHours float64 `toml:"min_seed_hours"`
 	// Nothing new is downloaded when it would leave less than this much free
 	// space for downloads; 0 turns the check off.
 	MinFreeGB float64 `toml:"min_free_gb"`
@@ -41,6 +51,15 @@ type Config struct {
 	// Where to send notifications: an ntfy topic URL, a Discord webhook, or
 	// any URL that takes a plain text POST. Empty sends none.
 	NotifyURL string `toml:"notify_url"`
+	// A shell command run for each file after it is imported, with what is
+	// known about it in UNIFIED_* environment variables, so other tools can
+	// act on it, for instance by setting default audio and subtitle tracks.
+	// Only the config file sets it, never the web UI or its API, since it
+	// runs with unified's rights. Empty runs nothing.
+	OnImportCommand string `toml:"on_import_command"`
+	// A URL that gets the same information as JSON in a POST for each file
+	// imported. Empty sends nothing.
+	OnImportURL string `toml:"on_import_url"`
 	// Speed limits for all torrents, in KiB/s; 0 is no limit. During
 	// AltSchedule ("08:00-23:00"), the alt limits apply instead.
 	MaxDownloadKBps int    `toml:"max_download_kbps"`
@@ -71,9 +90,12 @@ type Config struct {
 	// or "tvdb", as with Jellyfin's TheTVDB plugin. They differ for much
 	// anime, which TMDB keeps in one long season and TVDB splits.
 	EpisodeNumbering string `toml:"episode_numbering"`
+	// How folders and files in the library are named; see Naming.
+	Naming Naming `toml:"naming"`
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
 	// it replaces the password.
 	OIDC      OIDC      `toml:"oidc"`
+	Requests  Requests  `toml:"requests"`
 	Subtitles Subtitles `toml:"subtitles"`
 	Quality   Quality   `toml:"quality"`
 	// Quality profiles a movie or show can have, the first the default.
@@ -93,6 +115,8 @@ var defaults = map[string]func(*Config){
 	"max_active_seeds":     func(c *Config) { c.MaxActiveSeeds = 3 },
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
 	"jellyfin_url":         func(c *Config) { c.JellyfinURL = DefaultJellyfinURL },
+	"requests.movie_days":  func(c *Config) { c.Requests.MovieDays = DefaultQuotaDays },
+	"requests.season_days": func(c *Config) { c.Requests.SeasonDays = DefaultQuotaDays },
 	"subtitles.languages":  func(c *Config) { c.Subtitles.Languages = []string{"sv", "en"} },
 	"quality.avoid_dubbed": func(c *Config) { c.Quality.AvoidDubbed = true },
 }
@@ -100,6 +124,22 @@ var defaults = map[string]func(*Config){
 // DefaultJellyfinURL is Jellyfin's address in a Docker network where it runs
 // as a container named jellyfin.
 const DefaultJellyfinURL = "http://jellyfin:8096"
+
+// DefaultQuotaDays is how many days back a request quota counts requests.
+const DefaultQuotaDays = 7
+
+// Requests is how much each person who requests through the Seerr API may
+// request, as Seerr's request limits. They apply to everyone without limits
+// of their own, but never to Jellyfin admins.
+type Requests struct {
+	// Movies a person may request within MovieDays days; 0 is no limit.
+	MovieLimit int `toml:"movie_limit"`
+	MovieDays  int `toml:"movie_days"`
+	// Seasons of shows a person may request within SeasonDays days; 0 is no
+	// limit.
+	SeasonLimit int `toml:"season_limit"`
+	SeasonDays  int `toml:"season_days"`
+}
 
 // OIDC is an OpenID Connect provider for signing in to the web UI, such as
 // Pocket ID, Authelia, Authentik or Keycloak.
@@ -144,6 +184,10 @@ type Profile struct {
 	// A resolution of Resolutions to keep looking for after something was
 	// downloaded in a less preferred one, replacing it; "" looks no more.
 	UpgradeUntil string `toml:"upgrade_until"`
+	// Replace a WEB file with a BluRay release of the same resolution, and a
+	// file without HDR with an HDR release of it.
+	UpgradeToBluRay bool `toml:"upgrade_to_bluray"`
+	UpgradeToHDR    bool `toml:"upgrade_to_hdr"`
 }
 
 // DefaultProfiles are the profiles of a config without any: 1080p, as the
@@ -162,7 +206,7 @@ func DefaultProfiles(q Quality) []Profile {
 	}
 	return []Profile{
 		{ID: "1080p", Name: "1080p", Resolutions: slices.Clone(res), MaxMovieGB: q.MaxMovieGB, MaxEpisodeGB: q.MaxEpisodeGB},
-		{ID: "4k", Name: "4K HDR", Resolutions: []string{"2160p", "1080p"}, MaxMovieGB: big(q.MaxMovieGB, 60), MaxEpisodeGB: big(q.MaxEpisodeGB, 15), UpgradeUntil: "2160p"},
+		{ID: "4k", Name: "4K HDR", Resolutions: []string{"2160p", "1080p"}, MaxMovieGB: big(q.MaxMovieGB, 60), MaxEpisodeGB: big(q.MaxEpisodeGB, 15), UpgradeUntil: "2160p", UpgradeToHDR: true},
 	}
 }
 
@@ -186,6 +230,7 @@ func (c *Config) QualityFor(profile string) Quality {
 	p := c.Profile(profile)
 	q := c.Quality
 	q.Resolutions, q.MaxMovieGB, q.MaxEpisodeGB = slices.Clone(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB
+	q.UpgradeToBluRay, q.UpgradeToHDR = p.UpgradeToBluRay, p.UpgradeToHDR
 	return q
 }
 
@@ -212,12 +257,79 @@ type Quality struct {
 	MaxMovieGB   float64 `toml:"max_movie_gb"`
 	MaxEpisodeGB float64 `toml:"max_episode_gb"`
 	MinSeeders   int     `toml:"min_seeders"`
+	// From the profile: whether a file in the resolution wanted is still
+	// replaced by a BluRay release when it is from WEB, or by an HDR one
+	// when it has no HDR.
+	UpgradeToBluRay bool `toml:"-"`
+	UpgradeToHDR    bool `toml:"-"`
+	// Release groups whose releases are never taken, such as those known
+	// for upscales.
+	BlockedGroups []string `toml:"blocked_groups"`
+	// Take any 2160p release. Otherwise one is taken only with a sign it was
+	// made in 4K: a 4K streaming service or a UHD BluRay as its source, or
+	// another group having it in 2160p too.
+	AllowUnverified4K bool `toml:"allow_unverified_4k"`
 }
 
 type Indexer struct {
 	Name   string `toml:"name"`
 	URL    string `toml:"url"`
 	APIKey string `toml:"api_key"`
+	// How long to wait for an answer, in seconds; 0 is the default. Sites
+	// behind FlareSolverr can take a minute the first time.
+	TimeoutSeconds int `toml:"timeout_seconds"`
+}
+
+// Naming is how library folders and files are named, as patterns of
+// {Title}, {Year}, {Season}, {Episode} (or {Season:00}, {Episode:00} for two
+// digits), {EpisodeTitle}, {Quality}, {Resolution} and {Source}. What a
+// value leaves empty, as brackets or a trailing " - ", is dropped. An empty
+// pattern is the default. A show or movie already in a folder, as one found
+// by a scan, stays in it; so does a season.
+type Naming struct {
+	ShowFolder string `toml:"show_folder"`
+	// "." puts episodes straight in the show's folder.
+	SeasonFolder string `toml:"season_folder"`
+	EpisodeFile  string `toml:"episode_file"`
+	MovieFolder  string `toml:"movie_folder"`
+	MovieFile    string `toml:"movie_file"`
+}
+
+// DefaultNaming is how unified names folders and files unless told.
+var DefaultNaming = Naming{
+	ShowFolder:   "{Title} ({Year})",
+	SeasonFolder: "Season {Season:00}",
+	EpisodeFile:  "{Title} - S{Season:00}E{Episode:00} - {EpisodeTitle}",
+	MovieFolder:  "{Title} ({Year})",
+	MovieFile:    "{Title} ({Year})",
+}
+
+// Or fills in the patterns left empty from the defaults.
+func (n Naming) Or(d Naming) Naming {
+	for _, p := range []struct {
+		v *string
+		d string
+	}{
+		{&n.ShowFolder, d.ShowFolder}, {&n.SeasonFolder, d.SeasonFolder}, {&n.EpisodeFile, d.EpisodeFile},
+		{&n.MovieFolder, d.MovieFolder}, {&n.MovieFile, d.MovieFile},
+	} {
+		if strings.TrimSpace(*p.v) == "" {
+			*p.v = p.d
+		}
+	}
+	return n
+}
+
+// DefaultIndexerTimeout is how long an indexer may take to answer unless it
+// says otherwise.
+const DefaultIndexerTimeout = 90 * time.Second
+
+// Timeout is how long to wait for this indexer.
+func (ix Indexer) Timeout() time.Duration {
+	if ix.TimeoutSeconds > 0 {
+		return time.Duration(ix.TimeoutSeconds) * time.Second
+	}
+	return DefaultIndexerTimeout
 }
 
 const template = `# unified configuration
@@ -244,6 +356,18 @@ listen_port = 42069
 # Stop seeding a finished download once it has uploaded this many times its
 # size. 0 keeps seeding for as long as unified runs.
 seed_ratio = 1.0
+
+# Keep seeding without limit while the seeded files are hardlinked into the
+# library, which costs no extra space. The ratio and days then apply only
+# once the download folder holds the only copy.
+seed_while_in_library = false
+
+# Also stop seeding after this many days. 0 sets no limit.
+seed_days = 0
+
+# Never stop seeding, by ratio or days, before this many hours of seeding.
+# 0 sets no minimum.
+min_seed_hours = 0
 
 # Don't start downloads that would leave less than this much free space (GB)
 # where downloads go. 0 turns the check off.
@@ -283,6 +407,20 @@ max_connections = 200
 # URL that accepts a plain text POST. Leave empty for none.
 notify_url = ""
 
+# A shell command (run with /bin/sh -c) for each file after it is imported, so
+# other tools can act on it, e.g. set default audio and subtitle tracks. It gets
+# UNIFIED_EVENT (import or upgrade), UNIFIED_PATH, UNIFIED_PREVIOUS_PATH,
+# UNIFIED_MEDIA_TYPE (movie or show), UNIFIED_TITLE, UNIFIED_YEAR,
+# UNIFIED_TMDB_ID, UNIFIED_SEASON, UNIFIED_EPISODE, UNIFIED_TVDB_SEASON,
+# UNIFIED_TVDB_EPISODE, UNIFIED_EPISODE_TITLE, UNIFIED_RELEASE,
+# UNIFIED_ORIGINAL_LANGUAGE and UNIFIED_PROFILE in its environment. It runs
+# in the background, for at most 10 minutes. Only this file sets it, not the
+# web UI. Leave empty for none.
+on_import_command = ""
+# A URL that gets the same information as JSON in a POST for each imported
+# file. Leave empty for none.
+on_import_url = ""
+
 # Bind all torrent traffic to this network interface, so it stops instead of
 # leaking if the VPN drops. The Mullvad app on Linux uses "wg0-mullvad"; run
 # "ip -br addr" while connected to see the name. Leave empty to not bind.
@@ -305,6 +443,18 @@ jellyfin_api_key = ""
 # plugin. They differ for much anime, which TMDB keeps in one long season.
 episode_numbering = "tmdb"
 
+# How library folders and files are named, of {Title}, {Year}, {Season},
+# {Episode}, {Season:00}, {Episode:00}, {EpisodeTitle}, {Quality},
+# {Resolution} and {Source}; empty brackets and dashes left by an empty value
+# are dropped. A show or movie already in a folder stays in it, and a new
+# season follows the style of the show's other season folders.
+[naming]
+show_folder   = "{Title} ({Year})"
+season_folder = "Season {Season:00}"   # "." for none
+episode_file  = "{Title} - S{Season:00}E{Episode:00} - {EpisodeTitle}"
+movie_folder  = "{Title} ({Year})"
+movie_file    = "{Title} ({Year})"
+
 # Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
 # Authentik, Keycloak...) instead of the password, which then no longer works.
 # Register unified with the provider as a confidential client with the
@@ -318,6 +468,16 @@ client_secret = ""
 users         = []
 # Only needed if unified can't tell its own address, e.g. behind some proxies.
 # redirect_url = "https://unified.example.com/auth/callback"
+
+# How much each person requesting through the Seerr API may request: at most
+# this many movies, and this many seasons of shows, within this many days. 0
+# is no limit. Jellyfin admins have none, and each person can be given limits
+# of their own in the settings.
+[requests]
+movie_limit  = 0
+movie_days   = 7
+season_limit = 0
+season_days  = 7
 
 # Subtitles for what is in the library, in these languages (ISO 639-1 codes,
 # e.g. ["sv", "en"]). Found on OpenSubtitles.com, which needs an API key (a
@@ -341,6 +501,13 @@ avoid_dubbed   = true
 max_movie_gb   = 15.0
 max_episode_gb = 4.0
 min_seeders    = 2
+# Releases tagged as upscaled or regraded are never taken. Neither are those
+# of these groups: add groups known for upscales.
+blocked_groups = []
+# A 2160p release is taken only with a sign it was made in 4K: a 4K
+# streaming service (AMZN, NF, ATVP, DSNP ...) or a UHD BluRay as its
+# source, or another group having it in 2160p too. true takes any.
+allow_unverified_4k = false
 
 # Quality profiles; each movie or show has one, the first is the default.
 # The codecs and seeders above apply to all.
@@ -358,6 +525,8 @@ resolutions    = ["2160p", "1080p"]   # 1080p when there is no 2160p
 max_movie_gb   = 60.0
 max_episode_gb = 15.0
 upgrade_until  = "2160p"   # and replaced by 2160p when it comes
+upgrade_to_hdr = true      # a file without HDR is replaced by an HDR release
+# upgrade_to_bluray = true   # and a WEB file by a BluRay release
 
 # One block per Torznab indexer, same details as in Sonarr/Radarr.
 # For Prowlarr the URL looks like http://localhost:9696/1/api
@@ -440,11 +609,40 @@ func (c *Config) normalize() error {
 	if c.SeedRatio < 0 {
 		return fmt.Errorf("seed_ratio cannot be negative")
 	}
+	if c.SeedDays < 0 {
+		return fmt.Errorf("seed_days cannot be negative")
+	}
+	if c.MinSeedHours < 0 {
+		return fmt.Errorf("min_seed_hours cannot be negative")
+	}
 	if c.MinFreeGB < 0 {
 		return fmt.Errorf("min_free_gb cannot be negative")
 	}
 	if c.MaxDownloadGB < 0 {
 		return fmt.Errorf("max_download_gb cannot be negative")
+	}
+	for name, p := range map[string]string{
+		"show_folder": c.Naming.ShowFolder, "season_folder": c.Naming.SeasonFolder, "episode_file": c.Naming.EpisodeFile,
+		"movie_folder": c.Naming.MovieFolder, "movie_file": c.Naming.MovieFile,
+	} {
+		if strings.ContainsAny(p, `/\`) || strings.Contains(p, "..") {
+			return fmt.Errorf("naming.%s is a name, without / or ..", name)
+		}
+	}
+	for name, v := range map[string]int{
+		"requests.movie_limit": c.Requests.MovieLimit, "requests.movie_days": c.Requests.MovieDays,
+		"requests.season_limit": c.Requests.SeasonLimit, "requests.season_days": c.Requests.SeasonDays,
+	} {
+		if v < 0 {
+			return fmt.Errorf("%s cannot be negative", name)
+		}
+	}
+	// A window of no days would count nothing.
+	if c.Requests.MovieDays == 0 {
+		c.Requests.MovieDays = DefaultQuotaDays
+	}
+	if c.Requests.SeasonDays == 0 {
+		c.Requests.SeasonDays = DefaultQuotaDays
 	}
 	switch c.EpisodeNumbering {
 	case "":
@@ -541,6 +739,7 @@ func (c *Config) clone() *Config {
 	n.Subtitles.Languages = slices.Clone(c.Subtitles.Languages)
 	n.Quality.Resolutions = slices.Clone(c.Quality.Resolutions)
 	n.Quality.PreferCodecs = slices.Clone(c.Quality.PreferCodecs)
+	n.Quality.BlockedGroups = slices.Clone(c.Quality.BlockedGroups)
 	return &n
 }
 

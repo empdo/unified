@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type DownloadFolder, type Indexer, type JellyfinCheck, type Profile, type Quality, type Settings, type Transfer } from '../api'
+import { api, type DownloadFolder, type Indexer, type JellyfinCheck, type Naming, type OwnLimits, type Profile, type Quality, type RequestLimits, type RequestUser, type Settings, type Transfer } from '../api'
 import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
@@ -14,13 +14,19 @@ interface Form {
   quality: Quality
   profiles: Profile[]
   seedRatio: number
+  seedWhileInLibrary: boolean
+  seedDays: number
+  minSeedHours: number
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string
+  onImportUrl: string
   jellyfinUrl: string
   jellyfinApiKey: string
   episodeNumbering: 'tmdb' | 'tvdb'
+  naming: Naming
   subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
+  requests: RequestLimits
   transfer: Transfer
   newPassword: string
   removePassword: boolean
@@ -33,13 +39,19 @@ const toForm = (s: Settings): Form => ({
   quality: s.quality,
   profiles: s.profiles,
   seedRatio: s.seedRatio,
+  seedWhileInLibrary: s.seedWhileInLibrary,
+  seedDays: s.seedDays,
+  minSeedHours: s.minSeedHours,
   minFreeGB: s.minFreeGB,
   downloadFolder: s.downloadFolder,
   notifyURL: s.notifyURL,
+  onImportUrl: s.onImportUrl,
   jellyfinUrl: s.jellyfinUrl,
   jellyfinApiKey: s.jellyfinApiKey,
   episodeNumbering: s.episodeNumbering,
+  naming: s.naming,
   subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
+  requests: s.requests,
   transfer: s.transfer,
   newPassword: '',
   removePassword: false,
@@ -50,10 +62,10 @@ const toForm = (s: Settings): Form => ({
 const TABS = [
   { id: 'sources', label: 'Sources', hint: 'Indexers, TMDB, Trakt', keys: ['indexers', 'tmdbKey', 'traktClientId'] },
   { id: 'quality', label: 'Quality', hint: 'Profiles, codecs, sizes', keys: ['quality', 'profiles'] },
-  { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'transfer', 'minFreeGB', 'downloadFolder'] },
+  { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, storage', keys: ['seedRatio', 'seedWhileInLibrary', 'seedDays', 'minSeedHours', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
-  { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord', keys: ['notifyURL'] },
-  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering'] },
+  { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord, after import', keys: ['notifyURL', 'onImportUrl'] },
+  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'episodeNumbering', 'naming', 'requests'] },
   { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
@@ -107,6 +119,8 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
   const updateQuality = (change: Partial<Quality>) => update({ quality: { ...form.quality, ...change } })
   const updateTransfer = (change: Partial<Transfer>) => update({ transfer: { ...form.transfer, ...change } })
   const updateSubs = (change: Partial<Form['subtitles']>) => update({ subtitles: { ...form.subtitles, ...change } })
+  const updateNaming = (change: Partial<Naming>) => update({ naming: { ...form.naming, ...change } })
+  const updateRequests = (change: Partial<RequestLimits>) => update({ requests: { ...form.requests, ...change } })
   const whole = (v: number) => Math.max(0, Math.round(v))
 
   const submit = async () => {
@@ -114,7 +128,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
       api.saveSettings({
         tmdbKey: form.tmdbKey.trim(),
         traktClientId: form.traktClientId.trim(),
-        indexers: form.indexers.map((ix) => ({ name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
+        indexers: form.indexers.map((ix) => ({ ...ix, name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
         quality: {
           ...form.quality,
           resolutions: form.profiles[0]?.resolutions ?? [],
@@ -123,12 +137,17 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         },
         profiles: form.profiles.map((p) => ({ ...p, name: p.name.trim() })),
         seedRatio: form.seedRatio,
+        seedWhileInLibrary: form.seedWhileInLibrary,
+        seedDays: form.seedDays,
+        minSeedHours: form.minSeedHours,
         minFreeGB: form.minFreeGB,
         downloadFolder: form.downloadFolder,
         notifyURL: form.notifyURL.trim(),
+        onImportUrl: form.onImportUrl.trim(),
         jellyfinUrl: form.jellyfinUrl.trim(),
         jellyfinApiKey: form.jellyfinApiKey.trim(),
         episodeNumbering: form.episodeNumbering,
+        naming: form.naming,
         subtitles: {
           ...form.subtitles,
           languages: form.subtitles.languages.split(/[\s,]+/).filter(Boolean),
@@ -136,6 +155,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
           openSubtitlesUser: form.subtitles.openSubtitlesUser.trim(),
           subdlKey: form.subtitles.subdlKey.trim(),
         },
+        requests: form.requests,
         transfer: { ...form.transfer, altSchedule: form.transfer.altSchedule.trim() },
         password: form.removePassword ? '' : form.newPassword || undefined,
       }),
@@ -182,7 +202,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               ))}
               <button
                 className="button"
-                onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '' }] })}
+                onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0 }] })}
               >
                 Add indexer
               </button>
@@ -240,7 +260,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   update({
                     profiles: [
                       ...form.profiles,
-                      { id: '', name: '', resolutions: ['1080p'], upgradeUntil: '', maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0 },
+                      { id: '', name: '', resolutions: ['1080p'], upgradeUntil: '', upgradeToBluRay: false, upgradeToHDR: false, maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0 },
                     ],
                   })
                 }
@@ -287,6 +307,30 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                 />
                 Rank dubbed releases last
               </label>
+              <Field
+                label="Blocked release groups"
+                help="Comma-separated. Their releases are never taken: add groups known for upscales. Releases tagged as upscaled or regraded are never taken either."
+              >
+                <input
+                  value={form.quality.blockedGroups.join(', ')}
+                  onChange={(e) =>
+                    updateQuality({
+                      blockedGroups: e.target.value
+                        .split(',')
+                        .map((g) => g.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </Field>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={form.quality.allowUnverified4K}
+                  onChange={(e) => updateQuality({ allowUnverified4K: e.target.checked })}
+                />
+                Take any 2160p release, also without a sign it was made in 4K (a 4K streaming service or UHD BluRay, or a second group with it)
+              </label>
               <Field label="Min seeders">
                 <NumberInput
                   value={form.quality.minSeeders}
@@ -305,6 +349,26 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                 help="Stop seeding once a download has uploaded this many times its size. 0 seeds until unified stops."
               >
                 <NumberInput value={form.seedRatio} onChange={(seedRatio) => update({ seedRatio })} />
+              </Field>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={form.seedWhileInLibrary}
+                  onChange={(e) => update({ seedWhileInLibrary: e.target.checked })}
+                />
+                Seed without limit while the files are hardlinked into the library
+              </label>
+              <Field
+                label="Seed days"
+                help="Also stop seeding after this many days. 0 sets no limit."
+              >
+                <NumberInput value={form.seedDays} onChange={(seedDays) => update({ seedDays })} />
+              </Field>
+              <Field
+                label="Minimum seed hours"
+                help="Never stop seeding, by ratio or days, before this many hours. 0 sets no minimum."
+              >
+                <NumberInput value={form.minSeedHours} onChange={(minSeedHours) => update({ minSeedHours })} />
               </Field>
             </Section>
 
@@ -481,6 +545,30 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                 <NotifyInput value={form.notifyURL} onChange={(notifyURL) => update({ notifyURL })} />
               </Field>
             </Section>
+            <Section
+              title="After import"
+              hint="Lets other tools act on each new file, for instance by setting its default audio and subtitle tracks."
+            >
+              <Field
+                label="Command"
+                help="Run with /bin/sh -c for each imported file. It runs with unified's rights, so it can only be set as on_import_command in the config file."
+                group
+              >
+                <input type="text" value={settings.data?.onImportCommand ?? ''} readOnly placeholder="Not set" />
+              </Field>
+              <Field
+                label="URL"
+                help="Gets a POST with the same data as JSON (camelCase keys) for each imported file. Empty sends none."
+                group
+              >
+                <input type="url" value={form.onImportUrl} onChange={(e) => update({ onImportUrl: e.target.value })} placeholder="https://example.com/hook" />
+              </Field>
+              <p className="muted">
+                The command gets UNIFIED_EVENT (import or upgrade), UNIFIED_PATH, UNIFIED_PREVIOUS_PATH, UNIFIED_MEDIA_TYPE,
+                UNIFIED_TITLE, UNIFIED_YEAR, UNIFIED_TMDB_ID, UNIFIED_SEASON, UNIFIED_EPISODE, UNIFIED_TVDB_SEASON,
+                UNIFIED_TVDB_EPISODE, UNIFIED_EPISODE_TITLE, UNIFIED_RELEASE, UNIFIED_ORIGINAL_LANGUAGE and UNIFIED_PROFILE.
+              </p>
+            </Section>
             </>
           )}
           {tab.id === 'jellyfin' && (
@@ -505,7 +593,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
             </Section>
 
             <Section
-              title="Episode file names"
+              title="Folders and file names"
               hint="Much anime is one long season on TMDB and split into seasons on TheTVDB: Frieren's 29th episode is S01E29 on one and S02E01 on the other. Files must be numbered as your Jellyfin numbers episodes, or it matches them to the wrong ones. Unified shows seasons the TheTVDB way either way."
             >
               <Field
@@ -520,6 +608,31 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   <option value="tvdb">TheTVDB: Show - S02E01 (Jellyfin with the TheTVDB plugin)</option>
                 </select>
               </Field>
+              <p className="small muted">
+                Names are patterns of {'{Title}'}, {'{Year}'}, {'{Season}'}, {'{Episode}'} ({'{Season:00}'} for two digits),{' '}
+                {'{EpisodeTitle}'}, {'{Quality}'}, {'{Resolution}'} and {'{Source}'}. Brackets and dashes an empty value leaves
+                are dropped. A show or movie already in a folder stays in it, and a new season follows the style of the show's
+                other season folders.
+              </p>
+              <div className="field-row">
+                <Field label="Show folder">
+                  <input value={form.naming.showFolder} onChange={(e) => updateNaming({ showFolder: e.target.value })} />
+                </Field>
+                <Field label="Season folder" help='"." for none'>
+                  <input value={form.naming.seasonFolder} onChange={(e) => updateNaming({ seasonFolder: e.target.value })} />
+                </Field>
+              </div>
+              <Field label="Episode file">
+                <input value={form.naming.episodeFile} onChange={(e) => updateNaming({ episodeFile: e.target.value })} />
+              </Field>
+              <div className="field-row">
+                <Field label="Movie folder">
+                  <input value={form.naming.movieFolder} onChange={(e) => updateNaming({ movieFolder: e.target.value })} />
+                </Field>
+                <Field label="Movie file">
+                  <input value={form.naming.movieFile} onChange={(e) => updateNaming({ movieFile: e.target.value })} />
+                </Field>
+              </div>
             </Section>
 
             <Section
@@ -531,6 +644,47 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                 the app, enter this server's address where it asks for Seerr. Requests are on while a Jellyfin address is
                 set.
               </p>
+              <Field label="Movies" group help="How many movies each person may request within this many days. 0 is no limit.">
+                <span className="quota-inputs">
+                  <input
+                    type="number"
+                    min={0}
+                    aria-label="Movie limit"
+                    value={form.requests.movieLimit}
+                    onChange={(e) => updateRequests({ movieLimit: whole(Number(e.target.value)) })}
+                  />
+                  <span>per</span>
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="Movie window in days"
+                    value={form.requests.movieDays}
+                    onChange={(e) => updateRequests({ movieDays: Math.max(1, whole(Number(e.target.value))) })}
+                  />
+                  <span>days</span>
+                </span>
+              </Field>
+              <Field label="Seasons" group help="How many seasons of shows each person may request within this many days. 0 is no limit.">
+                <span className="quota-inputs">
+                  <input
+                    type="number"
+                    min={0}
+                    aria-label="Season limit"
+                    value={form.requests.seasonLimit}
+                    onChange={(e) => updateRequests({ seasonLimit: whole(Number(e.target.value)) })}
+                  />
+                  <span>per</span>
+                  <input
+                    type="number"
+                    min={1}
+                    aria-label="Season window in days"
+                    value={form.requests.seasonDays}
+                    onChange={(e) => updateRequests({ seasonDays: Math.max(1, whole(Number(e.target.value))) })}
+                  />
+                  <span>days</span>
+                </span>
+              </Field>
+              <UserLimits defaults={settings.data.requests} />
             </Section>
             </>
           )}
@@ -668,6 +822,94 @@ function Field(props: { label: string; help?: ReactNode; group?: boolean; childr
   )
 }
 
+/** The people who requested, with limits of their own that replace the defaults; blank uses the default. */
+function UserLimits({ defaults }: { defaults: RequestLimits }) {
+  const users = useData(api.users, [defaults])
+  if (users.error) return <Notice kind="error">{users.error}</Notice>
+  if (!users.data) return <Spinner label="Loading people…" />
+  if (users.data.length === 0) return <p className="muted small">Nobody has signed in through the Seerr API yet.</p>
+  return (
+    <div className="table-wrap">
+      <table className="releases user-limits">
+        <thead>
+          <tr>
+            <th>Person</th>
+            <th>Movies</th>
+            <th>Days</th>
+            <th>Seasons</th>
+            <th>Days</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {users.data.map((u) => (
+            <UserLimitsRow key={u.id} user={u} defaults={defaults} reload={users.reload} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+type OwnText = Record<keyof OwnLimits, string>
+
+const toText = (o: OwnLimits): OwnText => ({
+  movieLimit: o.movieLimit?.toString() ?? '',
+  movieDays: o.movieDays?.toString() ?? '',
+  seasonLimit: o.seasonLimit?.toString() ?? '',
+  seasonDays: o.seasonDays?.toString() ?? '',
+})
+
+function UserLimitsRow({ user, defaults, reload }: { user: RequestUser; defaults: RequestLimits; reload: () => void }) {
+  const [text, setText] = useState<OwnText>(toText(user.own))
+  const save = useAction()
+  const dirty = JSON.stringify(text) !== JSON.stringify(toText(user.own))
+  const number = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.round(Number(v))))
+  const field = (key: keyof OwnLimits, label: string, fallback: number) => (
+    <td>
+      <input
+        type="number"
+        min={key.endsWith('Days') ? 1 : 0}
+        aria-label={`${label} for ${user.name}`}
+        placeholder={String(fallback)}
+        disabled={user.admin && !key.endsWith('Days')}
+        value={text[key]}
+        onChange={(e) => setText({ ...text, [key]: e.target.value })}
+      />
+    </td>
+  )
+  const submit = async () => {
+    const own: OwnLimits = {
+      movieLimit: number(text.movieLimit),
+      movieDays: number(text.movieDays),
+      seasonLimit: number(text.seasonLimit),
+      seasonDays: number(text.seasonDays),
+    }
+    if (await save.run(() => api.saveUser(user.id, own))) reload()
+  }
+  return (
+    <tr>
+      <td>
+        <div className="release-name">{user.name}</div>
+        <div className="muted small">
+          {user.admin ? 'Admin, no limits. ' : ''}
+          Used {user.movieUsed} movies, {user.seasonUsed} seasons
+        </div>
+        {save.error && <div className="error small">{save.error}</div>}
+      </td>
+      {field('movieLimit', 'Movie limit', defaults.movieLimit)}
+      {field('movieDays', 'Movie days', defaults.movieDays)}
+      {field('seasonLimit', 'Season limit', defaults.seasonLimit)}
+      {field('seasonDays', 'Season days', defaults.seasonDays)}
+      <td>
+        <button type="button" className="button small" disabled={!dirty || save.busy} onClick={submit}>
+          Save
+        </button>
+      </td>
+    </tr>
+  )
+}
+
 function SecretInput(props: { label: string; value: string; onChange: (v: string) => void }) {
   const { label, value, onChange } = props
   const [shown, setShown] = useState(false)
@@ -758,6 +1000,13 @@ function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; 
           />
         </Field>
       </div>
+      <Field label="Timeout (seconds)" help="How long to wait for an answer. 0 is the default, 90: enough for sites behind FlareSolverr, whose first search can take a minute.">
+        <NumberInput
+          value={indexer.timeoutSeconds ?? 0}
+          step={10}
+          onChange={(v) => onChange({ ...indexer, timeoutSeconds: Math.max(0, Math.round(v)) })}
+        />
+      </Field>
       <Field label="API key" group>
         <SecretInput label="API key" value={indexer.apiKey} onChange={(apiKey) => onChange({ ...indexer, apiKey })} />
       </Field>
@@ -916,6 +1165,14 @@ function ProfileEditor(props: {
           ))}
         </select>
       </Field>
+      <label className="check">
+        <input type="checkbox" checked={p.upgradeToBluRay} onChange={(e) => set({ upgradeToBluRay: e.target.checked })} />
+        Replace a WEB file with a BluRay release of the same resolution
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={p.upgradeToHDR} onChange={(e) => set({ upgradeToHDR: e.target.checked })} />
+        Replace a file without HDR with an HDR release of the same resolution
+      </label>
       {onRemove && (
         <div className="actions">
           <button type="button" className="button small danger" onClick={onRemove}>

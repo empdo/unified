@@ -37,6 +37,12 @@ type Info struct {
 	Dubbed bool
 	// A PROPER or REPACK: the same release fixed.
 	Proper bool
+	// The streaming service a WEB release is from, such as AMZN or NF; ""
+	// when it names none.
+	Service string
+	// Upscaled from a lower resolution than its own, or regraded (often
+	// SDR passed off as HDR), as its name says.
+	Upscaled bool
 }
 
 // languageTags are the language words in release names, as the parser
@@ -61,6 +67,8 @@ func Parse(name string) Info {
 		DV:         slices.Contains(r.HDR, "DV"),
 		Remux:      slices.Contains(r.Other, "REMUX"),
 		Dubbed:     slices.Contains(r.Language, "DUBBED"),
+		Service:    r.Collection,
+		Upscaled:   slices.Contains(r.Other, "AI.Upscale"),
 	}
 	for _, tag := range r.Language {
 		for _, l := range languageTags[tag] {
@@ -83,6 +91,24 @@ func Parse(name string) Info {
 	// The group's name, last, is not a tag.
 	if n := len(words); n > 0 && r.Group != "" && words[n-1] == strings.ToLower(r.Group) {
 		words = words[:n-1]
+	}
+	// Tags follow the title; words of it, as in "Mad Max", are not tags.
+	tags := words
+	if n := len(strings.FieldsFunc(r.Title, func(c rune) bool {
+		return !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '+'
+	})); n <= len(words) {
+		tags = words[n:]
+	}
+	for _, w := range tags {
+		switch w {
+		case "upscale", "upscaled", "upscaling", "aiupscale", "aiupscaled", "regrade", "regraded":
+			in.Upscaled = true
+		case "max", "skst", "crav":
+			// Services the parser does not know.
+			if in.Service == "" {
+				in.Service = strings.ToUpper(w)
+			}
+		}
 	}
 	for _, w := range words {
 		switch w {
@@ -125,10 +151,79 @@ type Want struct {
 	Season  int
 	Episode int
 	Count   int
-	// The resolution of the file it has already, when one in better quality
-	// is wanted: only releases of a more preferred resolution are taken.
-	// "" when it has none, or its resolution is unknown.
-	Have string
+	// The file it has already, when one in better quality is wanted: only
+	// releases that are better than it are taken. The zero Have when it has
+	// none, or its resolution is unknown.
+	Have Have
+}
+
+// Have describes a file already in the library, to tell whether a release
+// would be an upgrade of it.
+type Have struct {
+	// Resolution is "" when unknown, which means no file to beat.
+	Resolution string
+	// Source is the release's source word, such as WEB-DL or BluRay; "" when
+	// unknown.
+	Source string
+	// HDR is whether the file is HDR10, HDR10+ or HLG.
+	HDR bool
+}
+
+// IsBluRay tells whether a source, as Parse names it, is a disc's: BluRay,
+// UHD.BluRay, BDRip, BRRip or a BD remux.
+func IsBluRay(source string) bool {
+	s := strings.ToLower(source)
+	return strings.Contains(s, "bluray") || strings.Contains(s, "bdrip") ||
+		strings.Contains(s, "brrip") || strings.Contains(s, "bdremux")
+}
+
+// services4K are the streaming services that offer 4K, as release names
+// name them: a 2160p release from one is the service's own 4K. Anime
+// services such as Crunchyroll stream 1080p at most.
+var services4K = map[string]bool{
+	"AMZN": true, "NF": true, "ATVP": true, "DSNP": true, "DSNY": true, "HMAX": true, "MAX": true,
+	"HULU": true, "PMTP": true, "PCOK": true, "ITUNES": true, "STAN": true, "SKST": true, "CRAV": true,
+	"MA": true, "VUDU": true,
+}
+
+// servicesHD are streaming services that stream 1080p at most, as release
+// names name them: a 2160p release from one is an upscale.
+var servicesHD = map[string]bool{"CR": true, "FUNI": true, "HIDI": true, "HIDIVE": true, "ADN": true, "VRV": true}
+
+// upscaledFromHD tells whether a release is in 2160p though its service
+// streams 1080p at most.
+func upscaledFromHD(in Info) bool {
+	return strings.EqualFold(in.Resolution, "2160p") && servicesHD[strings.ToUpper(in.Service)]
+}
+
+// native4K tells whether a 2160p release shows it was made in 4K: from a
+// streaming service that offers 4K, or from a UHD BluRay.
+func native4K(in Info) bool {
+	return IsBluRay(in.Source) || IsWeb(in.Source) && services4K[strings.ToUpper(in.Service)]
+}
+
+// IsWeb tells whether a source, as Parse names it, is a streaming
+// service's: WEB, WEB-DL or WEBRip.
+func IsWeb(source string) bool {
+	return strings.Contains(strings.ToLower(source), "web")
+}
+
+// better tells whether a release of resolution rank rank, with have the rank
+// of the file's resolution in the quality (-1 when it is not in it),
+// improves on the file h under the upgrade options of q. In the same
+// resolution it takes a BluRay over a WEB file, or HDR over a file without
+// it, when q asks to.
+func (h Have) better(q config.Quality, in Info, rank, have int) bool {
+	if rank > have {
+		return true
+	}
+	if rank < have {
+		return false
+	}
+	if q.UpgradeToBluRay && IsWeb(h.Source) && IsBluRay(in.Source) {
+		return true
+	}
+	return q.UpgradeToHDR && !h.HDR && in.HDR
 }
 
 // Query is the text sent to the indexers.
@@ -175,6 +270,17 @@ type Candidate struct {
 func Rank(q config.Quality, w Want, rels []torznab.Release, blocked func(name string) bool) []Candidate {
 	seen := map[string]bool{}
 	var out []Candidate
+	// The groups with a 2160p release of what is wanted: two or more
+	// vouch for each other's being made in 4K, as an upscale is most often
+	// one group's.
+	groups4K := map[string]bool{}
+	for _, r := range rels {
+		in := Parse(r.Title)
+		if strings.EqualFold(in.Resolution, "2160p") && !in.Upscaled && !upscaledFromHD(in) && in.Group != "" &&
+			!blockedGroup(q, in.Group) && sameTitle(w, in) && in.Season == w.Season && in.Episode == w.Episode {
+			groups4K[strings.ToLower(in.Group)] = true
+		}
+	}
 	for _, r := range rels {
 		if seen[r.Title] {
 			continue
@@ -186,7 +292,7 @@ func Rank(q config.Quality, w Want, rels []torznab.Release, blocked func(name st
 		if in := c.Info; in.Year != 0 && normalize(fmt.Sprintf("%s %d", in.Title, in.Year)) == normalize(w.Title) {
 			c.Info.Title, c.Info.Year = fmt.Sprintf("%s %d", in.Title, in.Year), 0
 		}
-		c.Reject, c.score = judge(q, w, c, blocked)
+		c.Reject, c.score = judge(q, w, c, blocked, len(groups4K))
 		out = append(out, c)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -198,7 +304,13 @@ func Rank(q config.Quality, w Want, rels []torznab.Release, blocked func(name st
 	return out
 }
 
-func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (reject string, score int) {
+func blockedGroup(q config.Quality, group string) bool {
+	return group != "" && slices.ContainsFunc(q.BlockedGroups, func(g string) bool { return strings.EqualFold(g, group) })
+}
+
+// judge tells whether a release is acceptable, and how good it is. groups4K
+// is how many groups have a 2160p release of what is wanted.
+func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool, groups4K int) (reject string, score int) {
 	in := c.Info
 	if !sameTitle(w, in) {
 		return fmt.Sprintf("title %q does not match", in.Title), 0
@@ -225,6 +337,15 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 	if in.DV && !in.HDR {
 		return "Dolby Vision without HDR, which other screens show with wrong colours", 0
 	}
+	if in.Upscaled {
+		return "upscaled or regraded, not made in its resolution", 0
+	}
+	if upscaledFromHD(in) {
+		return "upscaled: 2160p from " + in.Service + ", which streams 1080p at most", 0
+	}
+	if blockedGroup(q, in.Group) {
+		return "from " + in.Group + ", a blocked group", 0
+	}
 
 	rank := -1
 	for i, res := range q.Resolutions {
@@ -238,15 +359,19 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 		}
 		return "resolution " + in.Resolution + " not accepted", 0
 	}
-	if w.Have != "" {
+	native := strings.EqualFold(in.Resolution, "2160p") && native4K(in)
+	if strings.EqualFold(in.Resolution, "2160p") && !native && !q.AllowUnverified4K && groups4K < 2 {
+		return "2160p with no sign it was made in 4K: not from a 4K streaming service or a UHD BluRay, and no other group has it in 2160p", 0
+	}
+	if w.Have.Resolution != "" {
 		have := -1
 		for i, res := range q.Resolutions {
-			if strings.EqualFold(res, w.Have) {
+			if strings.EqualFold(res, w.Have.Resolution) {
 				have = len(q.Resolutions) - i
 			}
 		}
-		if rank <= have {
-			return "not better than the " + w.Have + " file you have", 0
+		if !w.Have.better(q, in, rank, have) {
+			return "not better than the " + w.Have.Resolution + " file you have", 0
 		}
 	}
 
@@ -264,8 +389,9 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 		return "blocklisted", 0
 	}
 
-	// Resolution dominates, then a preferred language, then the preferred
-	// codec, then HDR, then a PROPER, then seeders. A dub, when avoided,
+	// Resolution dominates, then a preferred language, then a 2160p that
+	// shows it was made in 4K, then the preferred codec, then HDR, then a
+	// PROPER, then seeders. A dub, when avoided,
 	// ranks below every release that is not one.
 	score = rank * 10000
 	if q.AvoidDubbed && in.Dubbed {
@@ -276,6 +402,9 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool) (re
 			score += 4000
 			break
 		}
+	}
+	if native {
+		score += 3000
 	}
 	for _, codec := range q.PreferCodecs {
 		if strings.Contains(strings.ToLower(in.Codec), strings.ToLower(codec)) {

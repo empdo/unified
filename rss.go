@@ -93,7 +93,7 @@ func (r *runner) grabFromFeed(f feed) error {
 			continue
 		}
 		try := func(items []store.Item, w release.Want) bool {
-			w.Have = haveResolution(r.st, items)
+			w.Have = haveOf(r.st, items)
 			rels := f.matching(w)
 			if len(rels) == 0 {
 				return false

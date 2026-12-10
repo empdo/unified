@@ -63,6 +63,10 @@ type activeDownload struct {
 	// Bytes downloaded and uploaded in earlier runs, before the torrent was
 	// added this time; the torrent's own counts start from 0.
 	downBefore, upBefore int64
+	// Whether a seed's data is still a file of the library, as of the last
+	// check, which is made at most once a minute.
+	inLibrary        bool
+	inLibraryChecked time.Time
 	// A seed added back after a restart, whose files are yet to be checked.
 	resumed bool
 	// Finished, its files being placed into the library.
@@ -138,6 +142,10 @@ type runner struct {
 	// the loop goroutine uses these.
 	folderUsed   uint64
 	folderUsedAt time.Time
+
+	// Original languages looked up for the after-import hooks, by media id.
+	langMu sync.Mutex
+	langs  map[int64]string
 
 	mu        sync.Mutex
 	snapshot  []Progress
@@ -278,6 +286,7 @@ func (r *runner) loop(keepRunning bool) error {
 	if err := r.resume(keepRunning); err != nil {
 		return err
 	}
+	r.backfillFolders()
 	r.refreshScenes()
 	r.applyRateLimits()
 	tick := time.NewTicker(5 * time.Second)

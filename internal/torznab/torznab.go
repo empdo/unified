@@ -5,12 +5,12 @@ package torznab
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
 
 	"unified/internal/config"
 )
@@ -46,7 +46,8 @@ type feed struct {
 	} `xml:"channel>item"`
 }
 
-var client = &http.Client{Timeout: 30 * time.Second}
+// Each request has its indexer's own timeout; see config.Indexer.Timeout.
+var client = &http.Client{}
 
 func Search(ctx context.Context, ix config.Indexer, query string, category int) ([]Release, error) {
 	body, err := get(ctx, ix, url.Values{
@@ -143,11 +144,16 @@ func get(ctx context.Context, ix config.Indexer, q url.Values) ([]byte, error) {
 	}
 	u.RawQuery = query.Encode()
 
+	ctx, cancel := context.WithTimeout(ctx, ix.Timeout())
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := client.Do(req)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, fmt.Errorf("%s: no answer within %s", ix.Name, ix.Timeout())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", ix.Name, redact(err, ix.APIKey))
 	}

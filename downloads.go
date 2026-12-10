@@ -221,6 +221,12 @@ func (r *runner) finishImport(d importDone) error {
 	}
 	var imported []store.Item
 	var dests []string
+	if m.Folder == "" && len(results) > 0 && results[0].Root != "" {
+		// Its folder from now on, whatever the naming says later.
+		if err := r.st.SetFolder(m.ID, results[0].Root); err == nil {
+			m.Folder = results[0].Root
+		}
+	}
 	for _, res := range results {
 		if err := r.st.SetImported(res.ItemID, res.Dest); err != nil {
 			return err
@@ -245,6 +251,7 @@ func (r *runner) finishImport(d importDone) error {
 				now := it
 				now.Path, now.Download = res.Dest, sql.NullInt64{Int64: a.dl.ID, Valid: true}
 				r.autoUpgrade(m, now)
+				r.runImportHooks(a.dl.Name, m, it, res.Dest)
 			}
 		}
 	}

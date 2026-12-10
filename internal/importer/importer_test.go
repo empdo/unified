@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,13 +261,65 @@ func TestDestinationNumbering(t *testing.T) {
 		"tvdb": "/tv/Frieren (2023)/Season 02/Frieren - S02E01 - Journey.mkv",
 	} {
 		cfg.EpisodeNumbering = numbering
-		if got := destination(cfg, m, it, ".mkv"); got != want {
+		if got, _ := destination(cfg, m, it, ".mkv", ""); got != want {
 			t.Errorf("%s: %s, want %s", numbering, got, want)
 		}
 	}
 	// Numbered alike: the same either way.
 	cfg.EpisodeNumbering = "tvdb"
-	if got := destination(cfg, m, store.Item{Season: 1, Episode: 3}, ".mkv"); got != "/tv/Frieren (2023)/Season 01/Frieren - S01E03.mkv" {
+	if got, _ := destination(cfg, m, store.Item{Season: 1, Episode: 3}, ".mkv", ""); got != "/tv/Frieren (2023)/Season 01/Frieren - S01E03.mkv" {
 		t.Errorf("alike: %s", got)
+	}
+}
+
+func TestNaming(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{TVDir: filepath.Join(dir, "tv"), MoviesDir: filepath.Join(dir, "movies")}
+	show := store.Media{Kind: "show", Title: "Dexter", Year: 2006}
+	ep := store.Item{Season: 9, Episode: 1, Title: "Cold Snap"}
+
+	// As before, unless told otherwise.
+	got, root := destination(cfg, show, ep, ".mkv", "")
+	if want := filepath.Join(cfg.TVDir, "Dexter (2006)", "Season 09", "Dexter - S09E01 - Cold Snap.mkv"); got != want || root != filepath.Join(cfg.TVDir, "Dexter (2006)") {
+		t.Errorf("default: %s (%s)", got, root)
+	}
+
+	// A show found in its own folder stays there, and a new season follows
+	// the style of the others: "Season 9" after "Season 1" to "Season 8".
+	show.Folder = filepath.Join(cfg.TVDir, "Dexter")
+	for i := 1; i <= 8; i++ {
+		os.MkdirAll(filepath.Join(show.Folder, fmt.Sprintf("Season %d", i)), 0o755)
+	}
+	if got, _ := destination(cfg, show, ep, ".mkv", ""); got != filepath.Join(show.Folder, "Season 9", "Dexter - S09E01 - Cold Snap.mkv") {
+		t.Errorf("existing show: %s", got)
+	}
+	// A season folder there already, however named, is used.
+	os.MkdirAll(filepath.Join(show.Folder, "S09"), 0o755)
+	if got, _ := destination(cfg, show, ep, ".mkv", ""); filepath.Base(filepath.Dir(got)) != "S09" {
+		t.Errorf("existing season: %s", got)
+	}
+
+	// Patterns, and what empty values leave dropped.
+	cfg.Naming = config.Naming{
+		EpisodeFile: "{Title} - {Season}x{Episode:00} - {EpisodeTitle} [{Quality}]",
+		MovieFile:   "{Title} ({Year}) [{Resolution}]",
+	}
+	show.Folder = ""
+	if got, _ := destination(cfg, show, store.Item{Season: 1, Episode: 2}, ".mkv", "Dexter.S01E02.1080p.WEB-DL.x264-GRP"); filepath.Base(got) != "Dexter - 1x02 [WEB-DL 1080p].mkv" {
+		t.Errorf("pattern: %s", filepath.Base(got))
+	}
+	movie := store.Media{Kind: "movie", Title: "Film: The Sequel?", Year: 2020}
+	if got, _ := destination(cfg, movie, store.Item{}, ".mkv", ""); filepath.Base(got) != "Film The Sequel (2020).mkv" {
+		t.Errorf("movie without quality: %s", filepath.Base(got))
+	}
+	// A movie found in its own folder stays there.
+	movie.Folder = filepath.Join(cfg.MoviesDir, "film-2020")
+	if got, root := destination(cfg, movie, store.Item{}, ".mkv", "Film.2020.2160p.WEB-DL-GRP"); filepath.Dir(got) != movie.Folder || root != movie.Folder {
+		t.Errorf("existing movie folder: %s", got)
+	}
+	// No season folders.
+	cfg.Naming = config.Naming{SeasonFolder: "."}
+	if got, _ := destination(cfg, store.Media{Kind: "show", Title: "Show", Year: 2020}, store.Item{Season: 1, Episode: 1}, ".mkv", ""); filepath.Base(filepath.Dir(got)) != "Show (2020)" {
+		t.Errorf("no season folder: %s", got)
 	}
 }

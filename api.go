@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -58,6 +59,9 @@ type server struct {
 	storageMu   sync.Mutex
 	storageAt   time.Time
 	storageLast []folderView
+
+	// How shows' seasons are shown to Seerr apps; see seasonSplit.
+	splits splitCache
 }
 
 func cmdServe(ctx context.Context, st *store.Store, args []string) error {
@@ -130,6 +134,8 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/downloads/{id}/fail", s.failDownload)
 	api.HandleFunc("GET /api/settings", s.settings)
 	api.HandleFunc("PUT /api/settings", s.saveSettings)
+	api.HandleFunc("GET /api/users", s.users)
+	api.HandleFunc("PUT /api/users/{id}", s.saveUser)
 	api.HandleFunc("POST /api/indexers/test", s.testIndexer)
 	api.HandleFunc("POST /api/notify/test", s.testNotify)
 	api.HandleFunc("POST /api/jellyfin/test", s.testJellyfin)
@@ -830,6 +836,8 @@ type indexerView struct {
 	Name   string `json:"name"`
 	URL    string `json:"url"`
 	APIKey string `json:"apiKey"`
+	// Seconds to wait for an answer; 0 is the default.
+	TimeoutSeconds int `json:"timeoutSeconds"`
 }
 
 // transferView is how much bandwidth and how many connections torrents use.
@@ -853,6 +861,9 @@ type qualityView struct {
 	// ISO 639-1 codes of languages releases naming them are preferred for.
 	PreferLanguages []string `json:"preferLanguages"`
 	AvoidDubbed     bool     `json:"avoidDubbed"`
+	// Release groups never taken, such as those known for upscales.
+	BlockedGroups     []string `json:"blockedGroups"`
+	AllowUnverified4K bool     `json:"allowUnverified4K"`
 }
 
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
@@ -860,7 +871,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	live := s.conf.Get()
 	indexers := []indexerView{}
 	for _, ix := range c.Indexers {
-		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey})
+		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds})
 	}
 	writeJSON(w, map[string]any{
 		"tmdbKey":       c.TMDBKey,
@@ -870,21 +881,31 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			Resolutions: nonNil(c.Quality.Resolutions), PreferCodecs: nonNil(c.Quality.PreferCodecs),
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
 			PreferLanguages: nonNil(c.Quality.PreferLanguages), AvoidDubbed: c.Quality.AvoidDubbed,
+			BlockedGroups: nonNil(c.Quality.BlockedGroups), AllowUnverified4K: c.Quality.AllowUnverified4K,
 		},
-		"profiles":       profileViews(c.Profiles),
-		"seedRatio":      c.SeedRatio,
-		"minFreeGB":      c.MinFreeGB,
-		"downloadFolder": downloadFolderView{c.MaxDownloadGB, c.WaitWhenDownloadsFull},
+		"profiles":           profileViews(c.Profiles),
+		"seedRatio":          c.SeedRatio,
+		"seedWhileInLibrary": c.SeedWhileInLibrary,
+		"seedDays":           c.SeedDays,
+		"minSeedHours":       c.MinSeedHours,
+		"minFreeGB":          c.MinFreeGB,
+		"downloadFolder":     downloadFolderView{c.MaxDownloadGB, c.WaitWhenDownloadsFull},
 		"transfer": transferView{
 			c.MaxDownloadKBps, c.MaxUploadKBps, c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule,
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
 		},
 		"notifyURL":        c.NotifyURL,
+		"onImportCommand":  c.OnImportCommand, // read-only: only the config file sets it
+		"onImportUrl":      c.OnImportURL,
 		"jellyfinUrl":      c.JellyfinURL,
 		"jellyfinApiKey":   c.JellyfinAPIKey,
 		"episodeNumbering": c.EpisodeNumbering,
+		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      live.Password != "",
 		"oidcIssuer":       oidcIssuer(live),
+		"requests": requestSettings{
+			c.Requests.MovieLimit, c.Requests.MovieDays, c.Requests.SeasonLimit, c.Requests.SeasonDays,
+		},
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
@@ -921,13 +942,19 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		// nil leaves these as they are.
 		TraktClientID *string             `json:"traktClientId"`
 		SeedRatio     *float64            `json:"seedRatio"`
+		SeedInLibrary *bool               `json:"seedWhileInLibrary"`
+		SeedDays      *float64            `json:"seedDays"`
+		MinSeedHours  *float64            `json:"minSeedHours"`
 		MinFreeGB     *float64            `json:"minFreeGB"`
 		Folder        *downloadFolderView `json:"downloadFolder"`
 		NotifyURL     *string             `json:"notifyURL"`
+		OnImportURL   *string             `json:"onImportUrl"`
 		JellyfinURL   *string             `json:"jellyfinUrl"`
 		JellyfinKey   *string             `json:"jellyfinApiKey"`
 		Numbering     *string             `json:"episodeNumbering"`
+		Naming        *namingView         `json:"naming"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
+		Requests      *requestSettings    `json:"requests"`
 		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
@@ -953,12 +980,20 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			if ix.URL == "" {
 				return fmt.Errorf("indexer %q has no URL", ix.Name)
 			}
-			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey})
+			if ix.TimeoutSeconds < 0 {
+				return fmt.Errorf("indexer %q: the timeout cannot be negative", ix.Name)
+			}
+			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds})
 		}
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,
 			MaxMovieGB: req.Quality.MaxMovieGB, MaxEpisodeGB: req.Quality.MaxEpisodeGB, MinSeeders: req.Quality.MinSeeders,
-			AvoidDubbed: req.Quality.AvoidDubbed,
+			AvoidDubbed: req.Quality.AvoidDubbed, AllowUnverified4K: req.Quality.AllowUnverified4K,
+		}
+		for _, g := range req.Quality.BlockedGroups {
+			if g = strings.TrimSpace(g); g != "" && !slices.ContainsFunc(c.Quality.BlockedGroups, func(b string) bool { return strings.EqualFold(b, g) }) {
+				c.Quality.BlockedGroups = append(c.Quality.BlockedGroups, g)
+			}
 		}
 		for _, l := range req.Quality.PreferLanguages {
 			l = strings.ToLower(strings.TrimSpace(l))
@@ -975,7 +1010,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			for _, p := range req.Profiles {
 				c.Profiles = append(c.Profiles, config.Profile{
 					ID: p.ID, Name: p.Name, Resolutions: p.Resolutions, MaxMovieGB: p.MaxMovieGB, MaxEpisodeGB: p.MaxEpisodeGB,
-					UpgradeUntil: p.UpgradeUntil,
+					UpgradeUntil: p.UpgradeUntil, UpgradeToBluRay: p.UpgradeToBluRay, UpgradeToHDR: p.UpgradeToHDR,
 				})
 			}
 		} else if len(c.Profiles) > 0 {
@@ -985,6 +1020,15 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		if req.SeedRatio != nil {
 			c.SeedRatio = *req.SeedRatio
 		}
+		if req.SeedInLibrary != nil {
+			c.SeedWhileInLibrary = *req.SeedInLibrary
+		}
+		if req.SeedDays != nil {
+			c.SeedDays = *req.SeedDays
+		}
+		if req.MinSeedHours != nil {
+			c.MinSeedHours = *req.MinSeedHours
+		}
 		if req.MinFreeGB != nil {
 			c.MinFreeGB = *req.MinFreeGB
 		}
@@ -993,6 +1037,13 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.NotifyURL != nil {
 			c.NotifyURL = *req.NotifyURL
+		}
+		if req.OnImportURL != nil {
+			u := strings.TrimSpace(*req.OnImportURL)
+			if u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				return fmt.Errorf("the address to tell about imports must start with http:// or https://")
+			}
+			c.OnImportURL = u
 		}
 		if sub := req.Subtitles; sub != nil {
 			var langs []string
@@ -1010,6 +1061,14 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 				Languages: langs, OpenSubtitlesKey: strings.TrimSpace(sub.OpenSubtitlesKey),
 				OpenSubtitlesUser: strings.TrimSpace(sub.OpenSubtitlesUser), OpenSubtitlesPassword: sub.OpenSubtitlesPassword,
 				SubdlKey: strings.TrimSpace(sub.SubdlKey),
+			}
+		}
+		if n := req.Naming; n != nil {
+			c.Naming = config.Naming(*n)
+		}
+		if rq := req.Requests; rq != nil {
+			c.Requests = config.Requests{
+				MovieLimit: rq.MovieLimit, MovieDays: rq.MovieDays, SeasonLimit: rq.SeasonLimit, SeasonDays: rq.SeasonDays,
 			}
 		}
 		if req.Numbering != nil {
@@ -1053,9 +1112,11 @@ func (s *server) testIndexer(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &ix) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	// As long as the indexer may take, which behind FlareSolverr is long.
+	test := config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds}
+	ctx, cancel := context.WithTimeout(r.Context(), test.Timeout()+5*time.Second)
 	defer cancel()
-	if err := torznab.Test(ctx, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey}); err != nil {
+	if err := torznab.Test(ctx, test); err != nil {
 		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -1167,6 +1228,90 @@ func oidcIssuer(c *config.Config) string {
 	return ""
 }
 
+// requestSettings are the request limits of people without limits of their
+// own; 0 is no limit.
+type requestSettings struct {
+	MovieLimit  int `json:"movieLimit"`
+	MovieDays   int `json:"movieDays"`
+	SeasonLimit int `json:"seasonLimit"`
+	SeasonDays  int `json:"seasonDays"`
+}
+
+// userView is a person who requests through the Seerr API, with the limits
+// that count for them and what they have used of them.
+type userView struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Admin bool   `json:"admin"`
+	// Own are the limits set for this person; null ones use the defaults.
+	Own store.Limits `json:"own"`
+	// Limits are the ones in effect, though admins have none.
+	Limits     requestSettings `json:"limits"`
+	MovieUsed  int             `json:"movieUsed"`
+	SeasonUsed int             `json:"seasonUsed"`
+}
+
+// users lists the people who signed in through the Seerr API.
+func (s *server) users(w http.ResponseWriter, r *http.Request) {
+	users, err := s.st.Users()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := []userView{}
+	for _, u := range users {
+		own, err := s.st.UserLimits(u.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		l := effectiveLimits(s.conf.Get().Requests, own)
+		movie, tv, err := s.quotasOf(u)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		out = append(out, userView{
+			ID: u.ID, Name: u.Name, Admin: u.Admin, Own: own,
+			Limits:    requestSettings{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays},
+			MovieUsed: movie.Used, SeasonUsed: tv.Used,
+		})
+	}
+	writeJSON(w, out)
+}
+
+// saveUser sets a person's own request limits; null ones use the defaults.
+func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var l store.Limits
+	if !readJSON(w, r, &l) {
+		return
+	}
+	for _, v := range []*int{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays} {
+		if v != nil && *v < 0 {
+			writeError(w, http.StatusBadRequest, errors.New("limits cannot be negative"))
+			return
+		}
+	}
+	for _, v := range []*int{l.MovieDays, l.SeasonDays} {
+		if v != nil && *v == 0 {
+			writeError(w, http.StatusBadRequest, errors.New("a window needs at least one day"))
+			return
+		}
+	}
+	if err := s.st.SetUserLimits(id, l); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, errors.New("no such user"))
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type subtitleSettings struct {
 	Languages             []string `json:"languages"`
 	OpenSubtitlesKey      string   `json:"openSubtitlesKey"`
@@ -1200,12 +1345,16 @@ type profileView struct {
 	MaxMovieGB   float64  `json:"maxMovieGB"`
 	MaxEpisodeGB float64  `json:"maxEpisodeGB"`
 	UpgradeUntil string   `json:"upgradeUntil"`
+	// Whether a file in a profile's resolution is still replaced by a
+	// BluRay release of it when from WEB, or by an HDR one when without.
+	UpgradeToBluRay bool `json:"upgradeToBluRay"`
+	UpgradeToHDR    bool `json:"upgradeToHDR"`
 }
 
 func profileViews(ps []config.Profile) []profileView {
 	out := []profileView{}
 	for _, p := range ps {
-		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB, p.UpgradeUntil})
+		out = append(out, profileView{p.ID, p.Name, nonNil(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB, p.UpgradeUntil, p.UpgradeToBluRay, p.UpgradeToHDR})
 	}
 	return out
 }
@@ -1380,4 +1529,13 @@ func (s *server) setSeasonWanted(items []store.Item, season int, want bool) erro
 		}
 	}
 	return nil
+}
+
+// namingView is how library folders and files are named; see config.Naming.
+type namingView struct {
+	ShowFolder   string `json:"showFolder"`
+	SeasonFolder string `json:"seasonFolder"`
+	EpisodeFile  string `json:"episodeFile"`
+	MovieFolder  string `json:"movieFolder"`
+	MovieFile    string `json:"movieFile"`
 }

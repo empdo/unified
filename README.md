@@ -89,6 +89,15 @@ the web UI or from a list, with download progress. Jellyfin admins can
 withdraw a request, which stops its downloads and removes it from the library
 if nothing of it is there yet. Specials and 4K requests aren't supported.
 
+Request quotas work as in Seerr: `[requests]` in the config (Settings →
+Jellyfin) limits how many movies and how many seasons of shows each person may
+request within a number of days, for example `movie_limit = 5` with
+`movie_days = 7`; 0 is no limit. The same page gives a person limits of their
+own, and shows what each has used. A request over the limit is refused with
+"Movie Quota exceeded." or "Series Quota exceeded."; Jellyfin admins have no
+limits. A show counts the seasons the request adds. Apps read their quota from
+`/api/v1/user/{id}/quota`, and requests show who made them.
+
 This API does not use the web UI's password; without `jellyfin_url` it is off.
 
 ### Jellyfin library updates
@@ -102,6 +111,23 @@ folders to Jellyfin's movie and show libraries (the only one of its kind, or
 the one with the same folder name) and has Jellyfin scan just the changed
 folder. When it can't tell where a change is, Jellyfin scans all its
 libraries. Test, next to the key, shows what it found.
+
+### After import
+
+So other tools can act on a new file, for instance to set its default audio
+and subtitle tracks, unified can run a command or call a URL for each file it
+imports. `on_import_command` runs with `/bin/sh -c` and gets the details in
+environment variables: `UNIFIED_EVENT` (`import`, or `upgrade` when it
+replaced a file), `UNIFIED_PATH`, `UNIFIED_PREVIOUS_PATH`,
+`UNIFIED_MEDIA_TYPE`, `UNIFIED_TITLE`, `UNIFIED_YEAR`, `UNIFIED_TMDB_ID`,
+`UNIFIED_SEASON`, `UNIFIED_EPISODE`, `UNIFIED_TVDB_SEASON`,
+`UNIFIED_TVDB_EPISODE`, `UNIFIED_EPISODE_TITLE`, `UNIFIED_RELEASE`,
+`UNIFIED_ORIGINAL_LANGUAGE` and `UNIFIED_PROFILE`. Because it runs with
+unified's rights, only the config file sets it; the web UI shows it read-only.
+`on_import_url` (also in Settings → Notifications) gets the same data as JSON
+in a POST, with camelCase keys. Both run in the background, the command for at
+most 10 minutes and the call for 30 seconds; a failure is logged and nothing
+more.
 
 ### Which release is chosen
 
@@ -133,11 +159,25 @@ first, and the largest releases it takes. There are two to begin with,
 or change it on its page; a change applies to what it downloads from then on.
 Profiles are edited under Settings → Quality, or as `[[profile]]` blocks in the
 config. A profile can upgrade until a resolution: 4K HDR does until 2160p, so
-a movie that came in 1080p is replaced when a 2160p release turns up. Preferred codecs and the minimum seeders apply to every profile.
+a movie that came in 1080p is replaced when a 2160p release turns up. It
+can also upgrade within a resolution: with `upgrade_to_bluray` a WEB file is
+replaced by a BluRay release (not a remux) and with `upgrade_to_hdr` a file
+without HDR by an HDR one; 4K HDR has the latter on. Both are checkboxes
+under Settings → Quality. Preferred codecs and the minimum seeders apply to every profile.
+
+Upscales are left alone. A release whose name says it is upscaled or regraded
+(`Upscaled`, `AI.Upscale`, `Regraded` …) is never taken, nor a 2160p release
+from a service that streams 1080p at most (Crunchyroll, HIDIVE …), nor any
+release of a group under "Blocked release groups" (`blocked_groups`). A 2160p
+release is taken only with a sign it was made in 4K: a 4K streaming service
+(AMZN, NF, ATVP, DSNP, MAX …) or a UHD BluRay as its source, or a second group
+with it in 2160p too; one that has such a sign ranks above the preferred codec.
+"Take any 2160p release" (`allow_unverified_4k`) turns that check off.
 
 Files already in the library can move to a profile's quality too: next to
 the profile, and per season, "Replace … with 2160p" wants them again. Only a
-release in a more preferred resolution than the file's is taken (the file's
+release in a more preferred resolution than the file's, or a better one in
+the same resolution when the profile upgrades to BluRay or HDR, is taken (the file's
 resolution comes from the release it was, else from an MKV's video track),
 and the file stays until the better one is imported. "Keep this file" stops
 looking.
@@ -181,8 +221,13 @@ message when something is imported, a download fails, the VPN drops, or disk
 space runs low.
 
 Finished downloads keep seeding until they have uploaded `seed_ratio` times
-their size (0: no limit), also after a restart: `serve` seeds them again,
-counting what they uploaded before towards the ratio. A download whose files
+their size (0: no limit) or, with `seed_days` set, have seeded for that many
+days, also after a restart: `serve` seeds them again, counting what they
+uploaded before towards the ratio. With `seed_while_in_library` on, a download
+whose files are hardlinked into the library, so seeding costs no extra space,
+seeds without limit until that stops being true; the ratio and days then apply
+to the rest. `min_seed_hours` holds every download back from stopping, by ratio
+or days, before it has seeded that long. A download whose files
 are gone from the download folder stops seeding. Indexers,
 the TMDB key, quality rules and the password can be changed there and apply
 at once; saving rewrites the config file (without its comments).
@@ -302,6 +347,27 @@ container refuses to start, unless `VPN=off` is set.
 The image builds for amd64 and arm64:
 
     docker buildx build --platform linux/amd64,linux/arm64 -t unified .
+
+### Published image
+
+Every push to the default branch and every version tag publishes a
+multi-arch (amd64, arm64) image to `ghcr.io/<owner>/unified`. To use it
+instead of building from source, in `compose.yaml` remove `build: .` and set:
+
+    image: ghcr.io/<owner>/unified:latest
+
+Tags: `latest` is the newest release, `X.Y.Z` and `X.Y` follow release tags,
+`edge` is the newest commit on the default branch and `sha-<short>` is one
+specific commit. To be able to roll back, pin a version (for example
+`ghcr.io/<owner>/unified:1.4.2`) and change it back if an update misbehaves.
+
+Releases are made with:
+
+    git tag vX.Y.Z && git push --tags
+
+For automatic nightly updates, point any image updater (Watchtower, Diun,
+Renovate and the like) at the container; use `latest` or `edge` to follow
+along, or a pinned tag if you want to approve updates yourself.
 
 ## Layout
 

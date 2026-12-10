@@ -1046,3 +1046,7 @@ table { width: 100%; border-collapse: collapse; }
 .profile-select label { display: flex; align-items: center; gap: 8px; }
 .download-limit { display: flex; flex-direction: column; gap: 6px; max-width: 520px; margin-bottom: 20px; }
 .ep-tmdb { display: block; font: 400 11px var(--sans); color: var(--muted); letter-spacing: 0; white-space: nowrap; }
+.quota-inputs { display: flex; align-items: center; gap: 8px; }
+.quota-inputs input { width: 5.5em; flex: none; }
+.user-limits input { width: 5.5em; }
+.user-limits td { vertical-align: middle; }

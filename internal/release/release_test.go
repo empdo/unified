@@ -2,6 +2,7 @@ package release
 
 import (
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -162,7 +163,7 @@ func TestReject(t *testing.T) {
 
 func TestSourceAndHDRRules(t *testing.T) {
 	movie := Want{Title: "Dune Part Two", Year: 2024}
-	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, PreferCodecs: []string{"x265"}, MinSeeders: 1}
+	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, PreferCodecs: []string{"x265"}, MinSeeders: 1, AllowUnverified4K: true}
 	judgeOne := func(name string) Candidate {
 		return Rank(q, movie, []torznab.Release{{Title: name, Seeders: 50, Size: gb}}, nil)[0]
 	}
@@ -231,7 +232,7 @@ func TestSourceAndHDRRules(t *testing.T) {
 }
 
 func TestUpgradeOnlyBetter(t *testing.T) {
-	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, MinSeeders: 1}
+	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, MinSeeders: 1, AllowUnverified4K: true}
 	rels := []torznab.Release{
 		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.HDR.x265-A", Seeders: 10, Size: gb},
 		{Title: "Dune.Part.Two.2024.1080p.WEB-DL.x265-B", Seeders: 10, Size: gb},
@@ -244,15 +245,71 @@ func TestUpgradeOnlyBetter(t *testing.T) {
 		return out
 	}
 	// Has 1080p: only 2160p is better.
-	got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: "1080p"})
+	got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: Have{Resolution: "1080p"}})
 	if got["A"] != "" || !strings.Contains(got["B"], "not better than the 1080p") {
 		t.Errorf("upgrade from 1080p: %v", got)
 	}
 	// Has 2160p under a profile without it, as when moving to a smaller
 	// one: anything the profile accepts.
 	q.Resolutions = []string{"1080p", "720p"}
-	if got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: "2160p"}); got["B"] != "" {
+	if got := verdicts(Want{Title: "Dune Part Two", Year: 2024, Have: Have{Resolution: "2160p"}}); got["B"] != "" {
 		t.Errorf("down from 2160p: %v", got)
+	}
+}
+
+func TestUpgradeSourceAndHDR(t *testing.T) {
+	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, MinSeeders: 1, AllowUnverified4K: true}
+	rels := []torznab.Release{
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.x265-A", Seeders: 10, Size: gb},
+		{Title: "Dune.Part.Two.2024.2160p.BluRay.x265-B", Seeders: 10, Size: gb},
+		{Title: "Dune.Part.Two.2024.2160p.WEB-DL.HDR.x265-C", Seeders: 10, Size: gb},
+		{Title: "Dune.Part.Two.2024.1080p.BluRay.x264-D", Seeders: 10, Size: gb},
+	}
+	taken := func(have Have) string {
+		var out []string
+		for _, c := range Rank(q, Want{Title: "Dune Part Two", Year: 2024, Have: have}, rels, nil) {
+			if c.Reject == "" {
+				out = append(out, c.Info.Group)
+			}
+		}
+		sort.Strings(out)
+		return strings.Join(out, "")
+	}
+	web := Have{Resolution: "2160p", Source: "WEB-DL"}
+	// Without the options, only a more preferred resolution is better.
+	if got := taken(web); got != "" {
+		t.Errorf("no options: %q", got)
+	}
+	q.UpgradeToBluRay = true
+	if got := taken(web); got != "B" {
+		t.Errorf("to BluRay: %q", got)
+	}
+	// A BluRay file is not replaced by another.
+	if got := taken(Have{Resolution: "2160p", Source: "BluRay"}); got != "" {
+		t.Errorf("BluRay already: %q", got)
+	}
+	q.UpgradeToBluRay, q.UpgradeToHDR = false, true
+	if got := taken(web); got != "C" {
+		t.Errorf("to HDR: %q", got)
+	}
+	if got := taken(Have{Resolution: "2160p", Source: "WEB-DL", HDR: true}); got != "" {
+		t.Errorf("HDR already: %q", got)
+	}
+	// A lower resolution is never better, whatever its source.
+	q.UpgradeToBluRay = true
+	if got := taken(Have{Resolution: "2160p", Source: "WEB-DL", HDR: true}); got != "B" {
+		t.Errorf("both: %q", got)
+	}
+}
+
+func TestIsSource(t *testing.T) {
+	for src, want := range map[string][2]bool{
+		"BluRay": {true, false}, "UHD.BluRay": {true, false}, "BDRiP": {true, false}, "BRRip": {true, false},
+		"WEB": {false, true}, "WEB-DL": {false, true}, "WEBRiP": {false, true}, "HDTV": {false, false}, "": {false, false},
+	} {
+		if IsBluRay(src) != want[0] || IsWeb(src) != want[1] {
+			t.Errorf("%q: bluray %v, web %v", src, IsBluRay(src), IsWeb(src))
+		}
 	}
 }
 
@@ -296,5 +353,81 @@ func TestLanguagesDubsAndPropers(t *testing.T) {
 	}
 	if !got[3].Info.Proper {
 		t.Error("the REPACK does not come before the release it fixes")
+	}
+}
+
+func TestUpscales(t *testing.T) {
+	q := config.Quality{Resolutions: []string{"2160p", "1080p"}, MinSeeders: 1, BlockedGroups: []string{"fakes"}}
+	ep := Want{Title: "Frieren", Show: true, Season: 1, Episode: 5}
+	verdicts := func(rels ...string) map[string]string {
+		var in []torznab.Release
+		for _, r := range rels {
+			in = append(in, torznab.Release{Title: r, Seeders: 10, Size: gb})
+		}
+		out := map[string]string{}
+		for _, c := range Rank(q, ep, in, nil) {
+			out[c.Title] = c.Reject
+		}
+		return out
+	}
+	for name, want := range verdicts(
+		"Frieren.S01E05.2160p.AI.Upscale.WEB-DL.x265-A",
+		"Frieren.S01E05.2160p.Upscaled.WEB-DL.x265-B",
+		"Frieren.S01E05.1080p.UPSCALE.WEBRip.x265-C",
+		"Frieren.S01E05.2160p.HMAX.WEB-DL.HDR.Regraded.x265-D",
+		"Frieren.S01E05.1080p.WEB-DL.x265-FAKES",
+		// Only one group has it in 2160p (the CR one is an upscale, which
+		// vouches for nothing), and not from a 4K service.
+		"Frieren.S01E05.2160p.WEB-DL.x265-LONE",
+		"Frieren.S01E05.2160p.CR.WEB-DL.x265-ANIME",
+		"Frieren.S01E05.1080p.CR.WEB-DL.x264-SUBS",
+	) {
+		reason := map[string]string{"A": "upscaled", "B": "upscaled", "C": "upscaled", "D": "upscaled",
+			"FAKES": "blocked group", "LONE": "no sign it was made in 4K", "ANIME": "streams 1080p at most", "SUBS": ""}[Parse(name).Group]
+		if reason == "" && want != "" || reason != "" && !strings.Contains(want, reason) {
+			t.Errorf("%s: rejected %q, want %q", name, want, reason)
+		}
+	}
+
+	// From a 4K service, or a UHD BluRay, or with a second group: taken.
+	for _, rels := range [][]string{
+		{"Frieren.S01E05.2160p.AMZN.WEB-DL.DDP2.0.H.265-VARYG"},
+		{"Frieren.S01E05.2160p.MAX.WEB-DL.x265-GRP"},
+		{"Frieren.S01E05.2160p.UHD.BluRay.x265-GRP"},
+		{"Frieren.S01E05.2160p.WEB-DL.x265-ONE", "Frieren.S01E05.2160p.WEBRip.x265-TWO"},
+	} {
+		for name, reject := range verdicts(rels...) {
+			if reject != "" {
+				t.Errorf("%s: rejected %q", name, reject)
+			}
+		}
+	}
+	// A second group that is blocked, or an upscale, vouches for nothing.
+	if got := verdicts("Frieren.S01E05.2160p.WEB-DL.x265-ONE", "Frieren.S01E05.2160p.WEB-DL.x265-FAKES",
+		"Frieren.S01E05.2160p.Upscaled.WEB-DL.x265-TWO"); got["Frieren.S01E05.2160p.WEB-DL.x265-ONE"] == "" {
+		t.Errorf("one real group: %v", got)
+	}
+	// Titles with tag-like words are not tags.
+	if in := Parse("Mad.Max.Fury.Road.2015.2160p.WEB-DL-GRP"); in.Service != "" || in.Upscaled {
+		t.Errorf("Mad Max: %+v", in)
+	}
+	if in := Parse("Upscale.Living.S01E01.1080p.WEB-DL-GRP"); in.Upscaled {
+		t.Errorf("a title: %+v", in)
+	}
+
+	// Made in 4K ranks above the preferred codec, so the AMZN one wins.
+	q.PreferCodecs = []string{"x265"}
+	got := Rank(q, ep, []torznab.Release{
+		{Title: "Frieren.S01E05.2160p.WEB-DL.x265-ONE", Seeders: 100, Size: gb},
+		{Title: "Frieren.S01E05.2160p.WEB-DL.x265-TWO", Seeders: 100, Size: gb},
+		{Title: "Frieren.S01E05.2160p.AMZN.WEB-DL.H.264-VARYG", Seeders: 5, Size: gb},
+	}, nil)
+	if got[0].Info.Group != "VARYG" {
+		t.Errorf("best: %s", got[0].Title)
+	}
+
+	q.AllowUnverified4K = true
+	if got := verdicts("Frieren.S01E05.2160p.WEB-DL.x265-LONE"); got["Frieren.S01E05.2160p.WEB-DL.x265-LONE"] != "" {
+		t.Errorf("allowed unverified: %v", got)
 	}
 }

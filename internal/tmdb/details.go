@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Title is a movie or show with the details TMDB gives on its own page.
@@ -115,4 +116,53 @@ func (c *Client) IMDBID(kind string, id int) (string, error) {
 	}
 	err := c.get(path+strconv.Itoa(id)+"/external_ids", nil, &ids)
 	return ids.IMDB, err
+}
+
+// GroupSeason is one group of an episode group: a season, as the group
+// divides the show, with its episodes in TMDB's own numbering.
+type GroupSeason struct {
+	Name     string           `json:"name"`
+	Order    int              `json:"order"`
+	Episodes []EpisodeDetails `json:"episodes"`
+}
+
+// SeasonsGroup returns the groups of a show's episode group that divides it
+// into seasons as they aired, where TMDB has one: a "Production" group, or
+// one named "Seasons". TMDB keeps some shows, often anime, in one long
+// season and such a group splits it. Nil when the show has none.
+func (c *Client) SeasonsGroup(showID int) ([]GroupSeason, error) {
+	var list struct {
+		Results []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Type int    `json:"type"`
+		} `json:"results"`
+	}
+	if err := c.get(fmt.Sprintf("/tv/%d/episode_groups", showID), nil, &list); err != nil {
+		return nil, err
+	}
+	const production = 6
+	pick := ""
+	for _, g := range list.Results {
+		named := strings.EqualFold(strings.TrimSpace(g.Name), "seasons")
+		switch {
+		case g.Type == production && named:
+			pick = g.ID
+		case pick == "" && (g.Type == production || named):
+			pick = g.ID
+		}
+		if g.Type == production && named {
+			break
+		}
+	}
+	if pick == "" {
+		return nil, nil
+	}
+	var group struct {
+		Groups []GroupSeason `json:"groups"`
+	}
+	if err := c.get("/tv/episode_group/"+url.PathEscape(pick), nil, &group); err != nil {
+		return nil, err
+	}
+	return group.Groups, nil
 }

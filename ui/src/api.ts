@@ -302,6 +302,34 @@ export interface SubtitleSettings {
   subdlKey: string
 }
 
+/** How much may be requested within a number of days; 0 is no limit. */
+export interface RequestLimits {
+  movieLimit: number
+  movieDays: number
+  seasonLimit: number
+  seasonDays: number
+}
+
+/** A person's own limits; null uses the default. */
+export interface OwnLimits {
+  movieLimit: number | null
+  movieDays: number | null
+  seasonLimit: number | null
+  seasonDays: number | null
+}
+
+/** Someone who signed in through the Seerr API, with what they may request and have. */
+export interface RequestUser {
+  id: number
+  name: string
+  admin: boolean
+  own: OwnLimits
+  /** The limits in effect, though admins have none. */
+  limits: RequestLimits
+  movieUsed: number
+  seasonUsed: number
+}
+
 export interface MediaDetail extends MediaSummary {
   movie?: Item
   seasons: { number: number; episodes: Item[] }[]
@@ -368,6 +396,8 @@ export interface Indexer {
   name: string
   url: string
   apiKey: string
+  /** Seconds to wait for an answer; 0 is the default (90). */
+  timeoutSeconds: number
 }
 
 /** A quality profile: resolutions, most preferred first, and the largest releases accepted. */
@@ -380,6 +410,10 @@ export interface Profile {
   maxEpisodeGB: number
   /** A resolution to keep looking for after one less preferred was downloaded; empty: none. */
   upgradeUntil: string
+  /** Replace a WEB file of the preferred resolution with a BluRay release. */
+  upgradeToBluRay: boolean
+  /** Replace a file without HDR with an HDR release of its resolution. */
+  upgradeToHDR: boolean
 }
 
 export interface Quality {
@@ -392,6 +426,10 @@ export interface Quality {
   preferLanguages: string[]
   /** Rank dubbed releases below all others. */
   avoidDubbed: boolean
+  /** Release groups never taken, such as those known for upscales. */
+  blockedGroups: string[]
+  /** Take any 2160p release, not only those with a sign they were made in 4K. */
+  allowUnverified4K: boolean
 }
 
 /** Speed limits in KiB/s and counts; 0 is no limit. */
@@ -415,17 +453,29 @@ export interface Settings {
   quality: Quality
   /** 0 means no limit. */
   seedRatio: number
+  seedWhileInLibrary: boolean
+  /** 0 means no limit. */
+  seedDays: number
+  /** 0 means no minimum. */
+  minSeedHours: number
   /** 0 turns the free space check off. */
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string
+  /** Shell command run after each import; set in the config file only, so read-only here. */
+  onImportCommand: string
+  /** Receives a JSON POST about each imported file; empty: none. */
+  onImportUrl: string
   /** Jellyfin server whose users may request through the Seerr API; empty: off. */
   jellyfinUrl: string
   /** Lets unified tell Jellyfin about new and deleted files; empty: it doesn't. */
   jellyfinApiKey: string
   /** How episode files are numbered: as TMDB (Jellyfin's default) or TheTVDB. */
   episodeNumbering: 'tmdb' | 'tvdb'
+  naming: Naming
   subtitles: SubtitleSettings
+  /** Limits for people without their own. */
+  requests: RequestLimits
   transfer: Transfer
   passwordSet: boolean
   passwordFromEnv: boolean
@@ -450,13 +500,19 @@ export interface SettingsUpdate {
   indexers: Indexer[]
   quality: Quality
   seedRatio: number
+  seedWhileInLibrary: boolean
+  seedDays: number
+  minSeedHours: number
   minFreeGB: number
   downloadFolder: DownloadFolder
   notifyURL: string
+  onImportUrl: string
   jellyfinUrl: string
   jellyfinApiKey: string
   episodeNumbering: 'tmdb' | 'tvdb'
+  naming: Naming
   subtitles: SubtitleSettings
+  requests: RequestLimits
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */
   password?: string
@@ -543,6 +599,8 @@ export const api = {
   failDownload: (id: number) => request<void>('POST', `api/downloads/${id}/fail`),
   settings: () => request<Settings>('GET', 'api/settings'),
   saveSettings: (s: SettingsUpdate) => request<void>('PUT', 'api/settings', s),
+  users: () => request<RequestUser[]>('GET', 'api/users'),
+  saveUser: (id: number, own: OwnLimits) => request<void>('PUT', `api/users/${id}`, own),
   testIndexer: (ix: Indexer) => request<{ ok: boolean; error?: string }>('POST', 'api/indexers/test', ix),
   storage: (fresh = false) => request<StorageReport>('GET', `api/storage${fresh ? '?fresh=1' : ''}`),
   testNotify: (url: string) => request<{ ok: boolean; error?: string }>('POST', 'api/notify/test', { url }),
@@ -580,4 +638,13 @@ export interface DownloadFolder {
   maxGB: number
   /** When full, new downloads wait rather than seeding stopping early. */
   wait: boolean
+}
+
+/** How library folders and files are named, as patterns of {Title}, {Year}, {Season:00} … */
+export interface Naming {
+  showFolder: string
+  seasonFolder: string
+  episodeFile: string
+  movieFolder: string
+  movieFile: string
 }
