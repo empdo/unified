@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// quotaSchema is part of the first migration, so it must not change; see migrations.
 const quotaSchema = `
 -- What people requested through the Seerr API, which request quotas count.
 CREATE TABLE IF NOT EXISTS request_log (

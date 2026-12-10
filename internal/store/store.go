@@ -27,6 +27,8 @@ const (
 	Failed = "failed"
 )
 
+// schema is part of the first migration, so it must not change; to change the
+// schema, add a migration (see migrations).
 const schema = `
 CREATE TABLE IF NOT EXISTS media (
 	id      INTEGER PRIMARY KEY,
@@ -185,57 +187,11 @@ func Open(dataDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + usersSchema + subtitlesSchema + quotaSchema); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := migrate(db); err != nil {
+	if err := migrate(db, migrations); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &Store{db}, nil
-}
-
-// migrate adds columns that databases created by older versions lack.
-func migrate(db *sql.DB) error {
-	for _, c := range []struct{ table, col, def string }{
-		{"media", "poster", `TEXT NOT NULL DEFAULT ''`},
-		{"media", "overview", `TEXT NOT NULL DEFAULT ''`},
-		{"media", "aliases", `TEXT NOT NULL DEFAULT ''`},
-		{"media", "profile", `TEXT NOT NULL DEFAULT ''`},
-		{"media", "folder", `TEXT NOT NULL DEFAULT ''`},
-		{"items", "scene_season", `INTEGER NOT NULL DEFAULT 0`},
-		{"items", "scene_episode", `INTEGER NOT NULL DEFAULT 0`},
-		{"downloads", "downloaded", `INTEGER NOT NULL DEFAULT 0`},
-		{"downloads", "uploaded", `INTEGER NOT NULL DEFAULT 0`},
-		{"downloads", "seeding", `INTEGER NOT NULL DEFAULT 0`},
-		{"downloads", "finished_at", `TEXT NOT NULL DEFAULT ''`},
-		{"items", "upgrade", `INTEGER NOT NULL DEFAULT 0`},
-		{"items", "tvdb_season", `INTEGER NOT NULL DEFAULT 0`},
-		{"items", "tvdb_episode", `INTEGER NOT NULL DEFAULT 0`},
-		// A user's own request limits; NULL uses the default from the config.
-		{"users", "movie_limit", `INTEGER`},
-		{"users", "movie_days", `INTEGER`},
-		{"users", "season_limit", `INTEGER`},
-		{"users", "season_days", `INTEGER`},
-	} {
-		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.col).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.col + ` ` + c.def); err != nil {
-				return err
-			}
-			// Before the flag, an item wanted with a file was being upgraded.
-			if c.col == "upgrade" {
-				if _, err := db.Exec(`UPDATE items SET upgrade = 1 WHERE state IN ('wanted', 'downloading') AND path != ''`); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
