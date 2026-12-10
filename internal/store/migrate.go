@@ -47,6 +47,14 @@ var migrations = []migration{
 	statements(`ALTER TABLE blocklist ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''`),
 	// 7: the reason and time of entries from before, from the history.
 	backfillBlocklist,
+	// 8: how the web UI is signed in to: with a password, kept as a hash,
+	// or with none, as its owner chose. No row: not chosen yet.
+	statements(`CREATE TABLE web_login (
+		id            INTEGER PRIMARY KEY CHECK (id = 1),
+		mode          TEXT NOT NULL,
+		password_hash TEXT NOT NULL DEFAULT '',
+		changed_at    TEXT NOT NULL
+	)`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"unified/internal/config"
 	"unified/internal/engine"
 	"unified/internal/library"
+	"unified/internal/password"
 	"unified/internal/release"
 	"unified/internal/runner"
 	"unified/internal/server"
@@ -39,6 +41,7 @@ const usage = `usage: unified <command>
   run [--seed]                      grab, download and import everything wanted
   downloads                         list downloads
   fail <download-id>                blocklist a download and look for another release
+  password [--none]                 set the web UI's password, or let it go without one
 
   parse <release name>              show how a release name is parsed
   get <magnet or .torrent url>      download a single torrent, nothing else
@@ -105,6 +108,8 @@ func dispatch(cmd string, args []string) error {
 		return st.RemoveMedia(id)
 	case "search":
 		return cmdSearch(ctx, cfg, st, args)
+	case "password":
+		return cmdPassword(st, args)
 	case "scan":
 		return cmdScan(cfg, st, args)
 	case "run":
@@ -178,7 +183,7 @@ func cmdAdd(cfg *config.Config, st *store.Store, args []string) error {
 			fmt.Printf("  %d. %s (%d)\n", i+1, r.Title, r.Year)
 		}
 		fmt.Print("which one? [1] ")
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		line, _ := stdin.ReadString('\n')
 		if line = strings.TrimSpace(line); line != "" {
 			n, err := strconv.Atoi(line)
 			if err != nil || n < 1 || n > len(results) {
@@ -366,4 +371,82 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 		return err
 	}
 	return server.Serve(ctx, st, addr, ui)
+}
+
+// cmdPassword sets the web UI's password from the terminal, as when it is
+// forgotten, or with --none lets it go without one. A running unified takes
+// it at once, and the browsers signed in with the old one are signed out.
+func cmdPassword(st *store.Store, args []string) error {
+	var login store.WebLogin
+	switch {
+	case len(args) == 1 && args[0] == "--none":
+		login = store.WebLogin{Mode: store.LoginNone}
+	case len(args) == 0:
+		pw, err := readPassword("New password: ")
+		if err != nil {
+			return err
+		}
+		again, err := readPassword("Again: ")
+		if err != nil {
+			return err
+		}
+		switch {
+		case len([]rune(pw)) < password.MinLength:
+			return fmt.Errorf("the password needs at least %d characters", password.MinLength)
+		case pw != again:
+			return fmt.Errorf("the two passwords are not the same")
+		}
+		hash, err := password.Hash(pw)
+		if err != nil {
+			return err
+		}
+		login = store.WebLogin{Mode: store.LoginPassword, Hash: hash}
+	default:
+		return fmt.Errorf("usage: unified password [--none]")
+	}
+	if err := st.SetWebLogin(login); err != nil {
+		return err
+	}
+	// One still written in the config would replace this at the next start.
+	if conf, err := config.NewLive(config.DefaultPath()); err == nil && conf.File().Password != "" {
+		if err := conf.Update(func(c *config.Config) error { c.Password = ""; return nil }); err != nil {
+			return fmt.Errorf("taking the old password out of the config file: %w", err)
+		}
+	}
+	if login.Mode == store.LoginNone {
+		fmt.Println("the web UI now goes without a password")
+	} else {
+		fmt.Println("the web UI's password is set")
+	}
+	if config.FromEnv("password") {
+		fmt.Println("note: UNIFIED_PASSWORD is set, and replaces this the next time unified starts; take it out of the environment")
+	}
+	return nil
+}
+
+// stdin is read through one buffer, so lines asked for one after another,
+// as a password twice, each get their own, also when piped in.
+var stdin = bufio.NewReader(os.Stdin)
+
+// readPassword asks for a line on the terminal without showing what is
+// typed, where stty can turn that off.
+func readPassword(prompt string) (string, error) {
+	fmt.Print(prompt)
+	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		off := exec.Command("stty", "-echo")
+		off.Stdin = os.Stdin
+		if off.Run() == nil {
+			defer func() {
+				on := exec.Command("stty", "echo")
+				on.Stdin = os.Stdin
+				on.Run()
+				fmt.Println()
+			}()
+		}
+	}
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
 }

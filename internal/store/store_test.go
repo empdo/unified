@@ -288,3 +288,35 @@ func TestBlocklist(t *testing.T) {
 		t.Errorf("after taking them off: %+v", list)
 	}
 }
+
+func TestWebLogin(t *testing.T) {
+	s := open(t)
+	if l, err := s.WebLogin(); err != nil || l.Mode != "" {
+		t.Fatalf("new: %+v, %v", l, err)
+	}
+	// The first to choose wins.
+	if ok, err := s.ChooseWebLogin(WebLogin{Mode: LoginPassword, Hash: "h1"}); !ok || err != nil {
+		t.Fatalf("first choice: %v, %v", ok, err)
+	}
+	if ok, _ := s.ChooseWebLogin(WebLogin{Mode: LoginNone}); ok {
+		t.Error("a second choice won")
+	}
+	if l, _ := s.WebLogin(); l.Mode != LoginPassword || l.Hash != "h1" {
+		t.Errorf("after choosing: %+v", l)
+	}
+	// Changing it signs out the password's sessions, not OIDC's.
+	s.AddWebSession("a", PasswordSession, time.Now().Add(time.Hour))
+	s.AddWebSession("b", "alice@example.com", time.Now().Add(time.Hour))
+	if err := s.SetWebLogin(WebLogin{Mode: LoginPassword, Hash: "h2"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WebSession("a"); err != ErrNoSession {
+		t.Errorf("password session after the change: %v", err)
+	}
+	if name, err := s.WebSession("b"); err != nil || name != "alice@example.com" {
+		t.Errorf("OIDC session after the change: %q, %v", name, err)
+	}
+	if l, _ := s.WebLogin(); l.Hash != "h2" {
+		t.Errorf("after changing: %+v", l)
+	}
+}
