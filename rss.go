@@ -72,7 +72,7 @@ func (r *runner) fetchFeeds(ctx context.Context, indexers []config.Indexer) []fe
 		rels, err := torznab.Recent(ctx, ix)
 		if err != nil {
 			until := r.indexers.fail(ix.Name, err)
-			r.logf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
+			r.warnf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
 			continue
 		}
 		out = append(out, feedPart{ix.Name, rels})
@@ -94,10 +94,10 @@ func (r *runner) readFeeds(parts []feedPart) {
 		return
 	}
 	if err := r.grabFromFeed(f); err != nil {
-		r.logf("rss: %v", err)
+		r.warnf("rss: %v", err)
 	}
 	if err := r.replaceWithPropers(f); err != nil {
-		r.logf("rss: %v", err)
+		r.warnf("rss: %v", err)
 	}
 }
 

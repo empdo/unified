@@ -95,7 +95,7 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 		return err
 	}
 	defer r.Close()
-	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.logf), jelly: newJellyfinSync(conf.Get, r.logf)}
+	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.logf, r.warnf), jelly: newJellyfinSync(conf.Get, r.warnf)}
 	s.exposed = !loopbackOnly(ln.Addr())
 	r.imported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
 	r.changed = s.jelly.Changed
@@ -105,9 +105,9 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 	go s.fillArt(ctx)
 	go s.syncListsEvery(ctx, listInterval)
 	go s.subs.sweepEvery(ctx, subtitleSweep)
-	fmt.Printf("web UI at http://%s\n", ln.Addr())
+	r.logf("web UI at http://%s", ln.Addr())
 	if c := conf.Get(); s.exposed && c.Password == "" && !c.OIDC.Enabled() && !c.AllowNoPassword {
-		r.logf("the web UI is reachable from the network but has no password, so it is not served: %s", setPasswordHint)
+		r.warnf("the web UI is reachable from the network but has no password, so it is not served: %s", setPasswordHint)
 	}
 
 	err = r.loop(true)
@@ -323,6 +323,14 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fmt.Fprintln(w, "ok")
+}
+
+// record adds an event to the history. A failure is only logged: the
+// history is a record of what happened, not what makes it happen.
+func (s *server) record(event string, mediaID int64, title, detail string) {
+	if err := s.st.AddEvent(event, mediaID, title, detail); err != nil {
+		s.run.warnf("could not add to the history: %v", err)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -647,7 +655,7 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m, err := s.st.Media(id); err == nil {
-		s.st.AddEvent(store.EventAdded, id, describe(m, nil), "")
+		s.record(store.EventAdded, id, describe(m, nil), "")
 	}
 	s.run.Wake()
 	writeJSON(w, map[string]int64{"id": id})
@@ -832,10 +840,12 @@ func (s *server) fillArt(ctx context.Context) {
 		}
 		d, err := tmdb.New(key).Details(m.Kind, m.TMDBID)
 		if err != nil {
-			s.run.logf("could not fetch poster for %s: %v", m.Title, err)
+			s.run.warnf("could not fetch poster for %s: %v", m.Title, err)
 			continue
 		}
-		s.st.SetArt(m.ID, d.Poster, d.Overview)
+		if err := s.st.SetArt(m.ID, d.Poster, d.Overview); err != nil {
+			s.run.warnf("could not save the poster of %s: %v", m.Title, err)
+		}
 	}
 }
 

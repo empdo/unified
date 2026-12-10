@@ -33,9 +33,9 @@ const (
 )
 
 type subtitler struct {
-	cfg  func() *config.Config
-	st   *store.Store
-	logf func(format string, args ...any)
+	cfg         func() *config.Config
+	st          *store.Store
+	logf, warnf func(format string, args ...any)
 	// Told the subtitle files saved, for Jellyfin; it must not block.
 	changed func(paths []string)
 
@@ -61,9 +61,9 @@ type embeddedTracks struct {
 	tracks  []subtitles.Track
 }
 
-func newSubtitler(cfg func() *config.Config, st *store.Store, logf func(string, ...any)) *subtitler {
+func newSubtitler(cfg func() *config.Config, st *store.Store, logf, warnf func(string, ...any)) *subtitler {
 	return &subtitler{
-		cfg: cfg, st: st, logf: logf,
+		cfg: cfg, st: st, logf: logf, warnf: warnf,
 		blocked: map[string]time.Time{}, imdb: map[string]string{}, tracks: map[string]embeddedTracks{},
 		jobs: map[int64]*subtitleJob{},
 	}
@@ -118,7 +118,7 @@ func (s *subtitler) block(e *subtitles.QuotaError) {
 	s.mu.Lock()
 	s.blocked[e.Provider] = e.Until
 	s.mu.Unlock()
-	s.logf("subtitles: %v", e)
+	s.warnf("subtitles: %v", e)
 }
 
 // Have lists the subtitles a movie or episode has, in files next to it and
@@ -262,7 +262,9 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 	}
 	title := describe(m, []store.Item{it})
 	s.logf("subtitles: saved %s for %s from %s", file, title, r.Provider)
-	s.st.AddEvent(store.EventSubtitle, m.ID, title, fmt.Sprintf("%s from %s: %s", strings.ToUpper(r.Language), r.Provider, r.Release))
+	if err := s.st.AddEvent(store.EventSubtitle, m.ID, title, fmt.Sprintf("%s from %s: %s", strings.ToUpper(r.Language), r.Provider, r.Release)); err != nil {
+		s.warnf("subtitles: could not add to the history: %v", err)
+	}
 	return file, nil
 }
 
@@ -338,7 +340,11 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 	now := time.Now()
 	for _, l := range missing {
 		if !contains(found, l) {
-			s.st.SetSubtitleSearched(it.ID, l, now)
+			// Unsaved, it is looked for again at the next sweep rather than
+			// a day later: wasteful, not wrong.
+			if err := s.st.SetSubtitleSearched(it.ID, l, now); err != nil {
+				s.warnf("subtitles: could not save when %s was searched: %v", describe(m, []store.Item{it}), err)
+			}
 		}
 	}
 	if len(found) == 0 && lastErr != nil {
@@ -425,7 +431,7 @@ func (s *subtitler) run(ctx context.Context, m store.Media, items []store.Item, 
 		stage("looking")
 		found, err := s.FindMissing(ctx, m, it, stage)
 		if err != nil {
-			s.logf("subtitles for %s: %v", describe(m, []store.Item{it}), err)
+			s.warnf("subtitles for %s: %v", describe(m, []store.Item{it}), err)
 		}
 		s.update(j, func(j *subtitleJob) {
 			j.Done++
@@ -500,7 +506,7 @@ func (s *subtitler) sweep(ctx context.Context) {
 	}
 	items, err := s.st.ImportedItems()
 	if err != nil {
-		s.logf("subtitles: %v", err)
+		s.warnf("subtitles: %v", err)
 		return
 	}
 	done := 0

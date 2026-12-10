@@ -88,12 +88,20 @@ func TestListSeen(t *testing.T) {
 	if _, err := st.AddList(List{Kind: TraktWatchlist, Source: "someone", Want: WantAll}); err == nil {
 		t.Error("the same list was added twice")
 	}
+	seen := func(kind string) bool {
+		t.Helper()
+		ok, err := st.Seen(id, kind, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
 	st.MarkSeen(id, "movie", 7)
-	if !st.Seen(id, "movie", 7) || st.Seen(id, "show", 7) {
+	if !seen("movie") || seen("show") {
 		t.Error("seen is wrong")
 	}
 	st.RemoveList(id)
-	if st.Seen(id, "movie", 7) {
+	if seen("movie") {
 		t.Error("seen entries outlived their list")
 	}
 }

@@ -151,6 +151,16 @@ the one with the same folder name) and has Jellyfin scan just the changed
 folder. When it can't tell where a change is, Jellyfin scans all its
 libraries. Test, next to the key, shows what it found.
 
+### Logs
+
+unified logs what it does to its output, which in the container is the
+container's log (`docker logs unified`), one line each:
+`2026-12-10 14:03:12 WARN  could not send a notification: …`. `log_level` in
+the config (or `UNIFIED_LOG_LEVEL`) picks how much: `debug`, `info` (the
+default), `warn` for only what went wrong, or `error`. `log_format = "json"`
+writes a JSON object a line instead, for log collectors. The Downloads page's
+Activity list shows the latest lines, whatever the level.
+
 ### After import
 
 So other tools can act on a new file, for instance to set its default audio

@@ -120,10 +120,12 @@ func listWant(want string) func(season, episode int) bool {
 
 // syncList adds the movies and shows that are new on a list to the library,
 // and returns their titles. logf reports entries that could not be added.
-func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.List, logf func(string, ...any)) ([]string, error) {
+func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.List, warnf func(string, ...any)) ([]string, error) {
 	_, entries, err := listEntries(ctx, cfg, l)
 	if err != nil {
-		st.ListSynced(l.ID, err.Error())
+		if serr := st.ListSynced(l.ID, err.Error()); serr != nil {
+			warnf("list %s: could not save that it failed: %v", l.Name, serr)
+		}
 		return nil, err
 	}
 	var added []string
@@ -131,25 +133,33 @@ func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.
 		if ctx.Err() != nil {
 			return added, ctx.Err()
 		}
-		if st.Seen(l.ID, e.Kind, e.TMDBID) {
+		seen, err := st.Seen(l.ID, e.Kind, e.TMDBID)
+		if err != nil {
+			// Not knowing, it is left alone: it may have been removed.
+			warnf("list %s: could not tell whether %s was handled before: %v", l.Name, e.Title, err)
+			continue
+		}
+		if seen {
 			continue
 		}
 		if st.MediaByTMDB(e.Kind, e.TMDBID) == 0 {
 			pick, err := tmdb.New(cfg.TMDBKey).Details(e.Kind, e.TMDBID)
 			if err != nil {
-				logf("list %s: could not look up %s: %v", l.Name, e.Title, err)
+				warnf("list %s: could not look up %s: %v", l.Name, e.Title, err)
 				continue // tried again on the next sync
 			}
 			id, _, _, err := addToLibrary(cfg, st, e.Kind, pick, "", listWant(l.Want))
 			if err != nil {
-				logf("list %s: could not add %s: %v", l.Name, pick.Title, err)
+				warnf("list %s: could not add %s: %v", l.Name, pick.Title, err)
 				continue
 			}
 			title := pick.Title
 			if m, err := st.Media(id); err == nil {
 				title = describe(m, nil)
 			}
-			st.AddEvent(store.EventAdded, id, title, "from "+l.Name)
+			if err := st.AddEvent(store.EventAdded, id, title, "from "+l.Name); err != nil {
+				warnf("list %s: could not add to the history: %v", l.Name, err)
+			}
 			added = append(added, title)
 		}
 		if err := st.MarkSeen(l.ID, e.Kind, e.TMDBID); err != nil {
@@ -165,14 +175,14 @@ func (s *server) syncLists(ctx context.Context) {
 	defer s.listsMu.Unlock()
 	lists, err := s.st.Lists()
 	if err != nil {
-		s.run.logf("could not read the lists: %v", err)
+		s.run.warnf("could not read the lists: %v", err)
 		return
 	}
 	total := 0
 	for _, l := range lists {
-		added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.logf)
+		added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.warnf)
 		if err != nil {
-			s.run.logf("could not sync %s: %v", l.Name, err)
+			s.run.warnf("could not sync %s: %v", l.Name, err)
 		}
 		if len(added) > 0 {
 			s.run.logf("added %s from %s", strings.Join(added, ", "), l.Name)

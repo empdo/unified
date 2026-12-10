@@ -227,3 +227,24 @@ func TestAllowNoPasswordFromEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestLogSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	dirs := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
+	for body, ok := range map[string]bool{
+		``: true,
+		`log_level = "WARN"` + "\nlog_format = \"json\"": true,
+		`log_level = "loud"`:                             false,
+		`log_format = "xml"`:                             false,
+	} {
+		os.WriteFile(path, []byte(dirs+body), 0o600)
+		if _, err := Load(path); (err == nil) != ok {
+			t.Errorf("%q: error %v", body, err)
+		}
+	}
+	os.WriteFile(path, []byte(dirs+`log_level = "info"`), 0o600)
+	t.Setenv("UNIFIED_LOG_LEVEL", "debug")
+	if c, err := Load(path); err != nil || c.LogLevel != "debug" {
+		t.Errorf("from the environment: %q, %v", c.LogLevel, err)
+	}
+}

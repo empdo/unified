@@ -58,7 +58,7 @@ func (r *runner) refreshScenes(ctx context.Context) {
 	}
 	media, err := r.st.AllMedia()
 	if err != nil {
-		r.logf("could not list the library: %v", err)
+		r.warnf("could not list the library: %v", err)
 		return
 	}
 	for _, m := range media {
@@ -66,7 +66,7 @@ func (r *runner) refreshScenes(ctx context.Context) {
 			continue
 		}
 		if err := refreshScene(r.cfg(), r.st, m); err != nil {
-			r.logf("could not look up scene numbering for %s: %v", m.Title, err)
+			r.warnf("could not look up scene numbering for %s: %v", m.Title, err)
 		}
 	}
 }
@@ -165,12 +165,12 @@ func (r *runner) planSearch(force bool) error {
 	}
 	wanted = r.settleUpgrades(wanted)
 	if len(wanted) > 0 && len(r.cfg().Indexers) == 0 {
-		r.logf("%d items wanted, but no indexers are configured", len(wanted))
+		r.warnf("%d items wanted, but no indexers are configured", len(wanted))
 		r.setSearch(wanted, "notFound", "No indexers are set up")
 		return nil
 	}
 	if len(wanted) > 0 && !r.checkDisk() {
-		r.logf("%d items wanted, but disk space is low; not searching", len(wanted))
+		r.warnf("%d items wanted, but disk space is low; not searching", len(wanted))
 		r.setSearch(wanted, "notFound", "Low on disk space")
 		return nil
 	}
@@ -225,7 +225,7 @@ func (r *runner) nextSearch() (*searchJob, error) {
 				rest = append(rest, t.group.items...)
 			}
 			r.plan = nil
-			r.logf("no indexer can be searched until %s; %d items wait until then", until.Format("15:04"), len(rest))
+			r.warnf("no indexer can be searched until %s; %d items wait until then", until.Format("15:04"), len(rest))
 			r.setSearch(rest, "notFound", "Indexers unavailable until "+until.Format("15:04"))
 			time.AfterFunc(time.Until(until)+5*time.Second, r.Wake)
 			return nil, nil
@@ -283,7 +283,7 @@ func (r *runner) beginSearch(job *searchJob) {
 // worker runs it.
 func (r *runner) runSearch(ctx context.Context, job searchJob) searchResult {
 	r.logf("searching: %s", job.want.Query())
-	rels, answered := searchAll(ctx, r.cfg(), job.want, r.logf, &r.indexers)
+	rels, answered := searchAll(ctx, r.cfg(), job.want, r.warnf, &r.indexers)
 	// Go easy on the indexers.
 	select {
 	case <-time.After(searchPause):
@@ -314,7 +314,7 @@ func (r *runner) finishSearch(res searchResult) error {
 	if !res.answered {
 		// Not counted as a search: the indexers are down, and the items are
 		// searched as soon as one is back.
-		r.logf("  no indexer could be searched")
+		r.warnf("  no indexer could be searched")
 		r.setSearch(items, "notFound", "No indexer could be searched")
 		return nil
 	}
@@ -416,9 +416,9 @@ func (r *runner) grabWanted() error {
 // an RSS feed, which most items are not among.
 func (r *runner) grabFrom(m store.Media, items []store.Item, w release.Want, rels []torznab.Release, quiet bool) (bool, string) {
 	note := "No acceptable release found"
-	logf := r.logf
+	logf, warnf := r.logf, r.warnf
 	if quiet {
-		logf = func(string, ...any) {}
+		logf, warnf = func(string, ...any) {}, func(string, ...any) {}
 	}
 	cands := release.Rank(r.cfg().QualityFor(m.Profile), w, rels, r.st.Blocked)
 
@@ -439,7 +439,7 @@ func (r *runner) grabFrom(m store.Media, items []store.Item, w release.Want, rel
 		attempts++
 		dl, err := r.start(ids, c.Title, c.Link, c.Size)
 		if err != nil {
-			logf("  skipping %s: %v", c.Title, err)
+			warnf("  skipping %s: %v", c.Title, err)
 			continue
 		}
 		r.logf("  grabbed [%d] %s (%s, %d seeders)", dl.ID, c.Title, engine.Size(c.Size), c.Seeders)

@@ -221,7 +221,7 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	name, ok := allowedUser(c.Users, claims.Email, claims.EmailVerified, claims.Username)
 	if !ok {
 		who := cmpOr(claims.Email, claims.Username, idToken.Subject)
-		s.run.logf("%s signed in with OIDC but is not in [oidc] users", who)
+		s.run.warnf("%s signed in with OIDC but is not in [oidc] users", who)
 		loginPage(w, http.StatusForbidden, who+" may not use unified. Add them to users under [oidc] in the config.")
 		return
 	}
@@ -273,7 +273,9 @@ func cmpOr(vals ...string) string {
 
 func (s *server) oidcLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(webCookie); err == nil {
-		s.st.RemoveWebSession(c.Value)
+		if err := s.st.RemoveWebSession(c.Value); err != nil {
+			s.run.warnf("could not end a web session: %v", err)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: "", Path: "/", MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
@@ -289,7 +291,7 @@ func (s *server) webUser(r *http.Request) string {
 	name, err := s.st.WebSession(c.Value)
 	if err != nil {
 		if !errors.Is(err, store.ErrNoSession) {
-			s.run.logf("checking a web session: %v", err)
+			s.run.warnf("checking a web session: %v", err)
 		}
 		return ""
 	}

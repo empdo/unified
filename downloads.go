@@ -143,7 +143,7 @@ func (r *runner) fail(a *activeDownload, why string, forGood bool) error {
 	if !forGood {
 		until, howLong = time.Now().Add(swarmBlock), " for a week"
 	}
-	r.logf("[%d] failed (%s), blocklisting%s and looking for another release", a.dl.ID, why, howLong)
+	r.warnf("[%d] failed (%s), blocklisting%s and looking for another release", a.dl.ID, why, howLong)
 	r.notify("Download failed", fmt.Sprintf("%s failed (%s). Looking for another release.", a.dl.Name, why))
 	r.recordDownload(store.EventFailed, a.dl.ID, a.dl.Name+": "+why)
 	r.saveDownload(a)
@@ -205,7 +205,7 @@ func (r *runner) stillAwaited(d importDone) []importer.Result {
 			continue
 		}
 		if err := importer.RemoveReplaced(r.cfg(), res.Dest); err != nil {
-			r.logf("[%d] could not delete %s, no longer wanted: %v", d.a.dl.ID, res.Dest, err)
+			r.warnf("[%d] could not delete %s, no longer wanted: %v", d.a.dl.ID, res.Dest, err)
 		} else {
 			r.logf("[%d] deleted %s again: it was cancelled or removed while being copied", d.a.dl.ID, res.Dest)
 		}
@@ -249,7 +249,7 @@ func (r *runner) finishImport(d importDone) error {
 		for _, it := range items {
 			if it.ID == res.ItemID && it.Path != "" && it.Path != res.Dest {
 				if err := importer.RemoveReplaced(r.cfg(), it.Path); err != nil {
-					r.logf("[%d] could not delete the replaced %s: %v", a.dl.ID, it.Path, err)
+					r.warnf("[%d] could not delete the replaced %s: %v", a.dl.ID, it.Path, err)
 				} else {
 					r.logf("[%d] replaced %s", a.dl.ID, it.Path)
 					dests = append(dests, it.Path)
@@ -296,7 +296,7 @@ func (r *runner) done(a *activeDownload) error {
 	// file than from a magnet, whose metadata would come from peers again.
 	if strings.HasPrefix(a.dl.Source, "magnet:") {
 		if path, err := r.eng.SaveMetainfo(a.t); err != nil {
-			r.logf("[%d] could not save its .torrent file: %v", a.dl.ID, err)
+			r.warnf("[%d] could not save its .torrent file: %v", a.dl.ID, err)
 		} else if err := r.st.SetSource(a.dl.ID, path); err != nil {
 			return err
 		} else {

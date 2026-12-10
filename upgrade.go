@@ -168,7 +168,7 @@ func (r *runner) autoUpgrade(m store.Media, it store.Item) {
 		return
 	}
 	if err := r.st.WantUpgrade([]int64{it.ID}); err != nil {
-		r.logf("%v", err)
+		r.warnf("%v", err)
 		return
 	}
 	r.logf("%s is %s; looking for %s to replace it", describe(m, []store.Item{it}), res, until)
@@ -186,7 +186,9 @@ func (r *runner) settleUpgrades(items []store.Item) []store.Item {
 			if err == nil {
 				p := r.cfg().Profile(m.Profile)
 				if h := fileHave(r.st, it); h.Resolution != "" && !betterPossible(p, h) {
-					r.st.SetItemWanted(it.ID, false)
+					if err := r.st.SetItemWanted(it.ID, false); err != nil {
+						r.warnf("could not stop looking for better quality for %s: %v", describe(m, []store.Item{it}), err)
+					}
 					r.logf("%s is in %s already; not looking for better", describe(m, []store.Item{it}), h.Resolution)
 					continue
 				}

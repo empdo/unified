@@ -61,7 +61,7 @@ func (r *runner) checkDisk() bool {
 	if changed && d.Low {
 		msg := fmt.Sprintf("Only %s free for downloads, less than the %s to keep free. Nothing new is downloaded until there is more space.",
 			engine.Size(int64(avail)), engine.Size(int64(d.MinFree)))
-		r.logf("%s", msg)
+		r.warnf("%s", msg)
 		r.notify("Low on disk space", msg)
 	} else if changed {
 		r.logf("enough free space again (%s), downloads resume", engine.Size(int64(avail)))
@@ -83,7 +83,7 @@ func (r *runner) checkVPN() bool {
 	r.vpnErr = msg
 	r.mu.Unlock()
 	if changed && err != nil {
-		r.logf("VPN down, torrents paused: %v", err)
+		r.warnf("VPN down, torrents paused: %v", err)
 		r.notify("VPN down", fmt.Sprintf("Torrents are paused until it is back: %v", err))
 	} else if changed {
 		r.logf("VPN is back up, torrents resumed")

@@ -28,8 +28,8 @@ const jellyfinMapLife = 10 * time.Minute
 type pathMap struct{ from, to string }
 
 type jellyfinSync struct {
-	cfg  func() *config.Config
-	logf func(format string, args ...any)
+	cfg   func() *config.Config
+	warnf func(format string, args ...any)
 
 	mu      sync.Mutex
 	maps    []pathMap
@@ -40,8 +40,8 @@ type jellyfinSync struct {
 	lastErrAt time.Time
 }
 
-func newJellyfinSync(cfg func() *config.Config, logf func(string, ...any)) *jellyfinSync {
-	return &jellyfinSync{cfg: cfg, logf: logf}
+func newJellyfinSync(cfg func() *config.Config, warnf func(string, ...any)) *jellyfinSync {
+	return &jellyfinSync{cfg: cfg, warnf: warnf}
 }
 
 // Changed tells Jellyfin, in the background, that files changed: added,
@@ -69,7 +69,7 @@ func (j *jellyfinSync) logError(err error) {
 		return
 	}
 	j.lastErr, j.lastErrAt = msg, time.Now()
-	j.logf("jellyfin: could not report changed files: %s", msg)
+	j.warnf("jellyfin: could not report changed files: %s", msg)
 }
 
 func (j *jellyfinSync) send(c *config.Config, paths []string) error {

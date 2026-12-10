@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS subtitle_searches (
 // the zero time.
 func (s *Store) SubtitleSearched(itemID int64, lang string) time.Time {
 	var at string
-	s.db.QueryRow(`SELECT searched_at FROM subtitle_searches WHERE item_id = ? AND language = ?`, itemID, lang).Scan(&at)
+	warnRead("reading when subtitles were searched", s.db.QueryRow(`SELECT searched_at FROM subtitle_searches WHERE item_id = ? AND language = ?`, itemID, lang).Scan(&at))
 	t, _ := time.Parse(time.RFC3339, at)
 	return t
 }
@@ -42,6 +42,6 @@ func (s *Store) ImportedItems() ([]Item, error) {
 // DownloadName is the name of the release a download was, or "".
 func (s *Store) DownloadName(id int64) string {
 	var name string
-	s.db.QueryRow(`SELECT name FROM downloads WHERE id = ?`, id).Scan(&name)
+	warnRead("reading a download's name", s.db.QueryRow(`SELECT name FROM downloads WHERE id = ?`, id).Scan(&name))
 	return name
 }

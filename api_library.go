@@ -267,7 +267,7 @@ func (s *server) syncOne(w http.ResponseWriter, r *http.Request, l store.List) {
 	defer s.listsMu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.logf)
+	added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.warnf)
 	if len(added) > 0 {
 		s.run.logf("added %s from %s", strings.Join(added, ", "), l.Name)
 		s.run.Wake()
