@@ -262,6 +262,13 @@ type Quality struct {
 	// when it has no HDR.
 	UpgradeToBluRay bool `toml:"-"`
 	UpgradeToHDR    bool `toml:"-"`
+	// Release groups whose releases are never taken, such as those known
+	// for upscales.
+	BlockedGroups []string `toml:"blocked_groups"`
+	// Take any 2160p release. Otherwise one is taken only with a sign it was
+	// made in 4K: a 4K streaming service or a UHD BluRay as its source, or
+	// another group having it in 2160p too.
+	AllowUnverified4K bool `toml:"allow_unverified_4k"`
 }
 
 type Indexer struct {
@@ -494,6 +501,13 @@ avoid_dubbed   = true
 max_movie_gb   = 15.0
 max_episode_gb = 4.0
 min_seeders    = 2
+# Releases tagged as upscaled or regraded are never taken. Neither are those
+# of these groups: add groups known for upscales.
+blocked_groups = []
+# A 2160p release is taken only with a sign it was made in 4K: a 4K
+# streaming service (AMZN, NF, ATVP, DSNP ...) or a UHD BluRay as its
+# source, or another group having it in 2160p too. true takes any.
+allow_unverified_4k = false
 
 # Quality profiles; each movie or show has one, the first is the default.
 # The codecs and seeders above apply to all.
@@ -725,6 +739,7 @@ func (c *Config) clone() *Config {
 	n.Subtitles.Languages = slices.Clone(c.Subtitles.Languages)
 	n.Quality.Resolutions = slices.Clone(c.Quality.Resolutions)
 	n.Quality.PreferCodecs = slices.Clone(c.Quality.PreferCodecs)
+	n.Quality.BlockedGroups = slices.Clone(c.Quality.BlockedGroups)
 	return &n
 }
 

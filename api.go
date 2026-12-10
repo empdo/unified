@@ -858,6 +858,9 @@ type qualityView struct {
 	// ISO 639-1 codes of languages releases naming them are preferred for.
 	PreferLanguages []string `json:"preferLanguages"`
 	AvoidDubbed     bool     `json:"avoidDubbed"`
+	// Release groups never taken, such as those known for upscales.
+	BlockedGroups     []string `json:"blockedGroups"`
+	AllowUnverified4K bool     `json:"allowUnverified4K"`
 }
 
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
@@ -875,6 +878,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			Resolutions: nonNil(c.Quality.Resolutions), PreferCodecs: nonNil(c.Quality.PreferCodecs),
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
 			PreferLanguages: nonNil(c.Quality.PreferLanguages), AvoidDubbed: c.Quality.AvoidDubbed,
+			BlockedGroups: nonNil(c.Quality.BlockedGroups), AllowUnverified4K: c.Quality.AllowUnverified4K,
 		},
 		"profiles":           profileViews(c.Profiles),
 		"seedRatio":          c.SeedRatio,
@@ -981,7 +985,12 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,
 			MaxMovieGB: req.Quality.MaxMovieGB, MaxEpisodeGB: req.Quality.MaxEpisodeGB, MinSeeders: req.Quality.MinSeeders,
-			AvoidDubbed: req.Quality.AvoidDubbed,
+			AvoidDubbed: req.Quality.AvoidDubbed, AllowUnverified4K: req.Quality.AllowUnverified4K,
+		}
+		for _, g := range req.Quality.BlockedGroups {
+			if g = strings.TrimSpace(g); g != "" && !slices.ContainsFunc(c.Quality.BlockedGroups, func(b string) bool { return strings.EqualFold(b, g) }) {
+				c.Quality.BlockedGroups = append(c.Quality.BlockedGroups, g)
+			}
 		}
 		for _, l := range req.Quality.PreferLanguages {
 			l = strings.ToLower(strings.TrimSpace(l))

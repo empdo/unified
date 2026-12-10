@@ -165,6 +165,15 @@ replaced by a BluRay release (not a remux) and with `upgrade_to_hdr` a file
 without HDR by an HDR one; 4K HDR has the latter on. Both are checkboxes
 under Settings → Quality. Preferred codecs and the minimum seeders apply to every profile.
 
+Upscales are left alone. A release whose name says it is upscaled or regraded
+(`Upscaled`, `AI.Upscale`, `Regraded` …) is never taken, nor a 2160p release
+from a service that streams 1080p at most (Crunchyroll, HIDIVE …), nor any
+release of a group under "Blocked release groups" (`blocked_groups`). A 2160p
+release is taken only with a sign it was made in 4K: a 4K streaming service
+(AMZN, NF, ATVP, DSNP, MAX …) or a UHD BluRay as its source, or a second group
+with it in 2160p too; one that has such a sign ranks above the preferred codec.
+"Take any 2160p release" (`allow_unverified_4k`) turns that check off.
+
 Files already in the library can move to a profile's quality too: next to
 the profile, and per season, "Replace … with 2160p" wants them again. Only a
 release in a more preferred resolution than the file's, or a better one in

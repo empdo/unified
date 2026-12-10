@@ -307,6 +307,30 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                 />
                 Rank dubbed releases last
               </label>
+              <Field
+                label="Blocked release groups"
+                help="Comma-separated. Their releases are never taken: add groups known for upscales. Releases tagged as upscaled or regraded are never taken either."
+              >
+                <input
+                  value={form.quality.blockedGroups.join(', ')}
+                  onChange={(e) =>
+                    updateQuality({
+                      blockedGroups: e.target.value
+                        .split(',')
+                        .map((g) => g.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                />
+              </Field>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={form.quality.allowUnverified4K}
+                  onChange={(e) => updateQuality({ allowUnverified4K: e.target.checked })}
+                />
+                Take any 2160p release, also without a sign it was made in 4K (a 4K streaming service or UHD BluRay, or a second group with it)
+              </label>
               <Field label="Min seeders">
                 <NumberInput
                   value={form.quality.minSeeders}
