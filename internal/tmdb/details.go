@@ -107,14 +107,7 @@ func (c *Client) Season(showID, season int) (SeasonDetails, error) {
 // IMDBID returns the IMDb id ("tt0133093") of a movie (kind "movie") or
 // show (kind "show"), or "" when TMDB does not know it.
 func (c *Client) IMDBID(kind string, id int) (string, error) {
-	path := "/movie/"
-	if kind == "show" {
-		path = "/tv/"
-	}
-	var ids struct {
-		IMDB string `json:"imdb_id"`
-	}
-	err := c.get(path+strconv.Itoa(id)+"/external_ids", nil, &ids)
+	ids, err := c.ExternalIDs(kind, id)
 	return ids.IMDB, err
 }
 

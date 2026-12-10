@@ -191,7 +191,9 @@ func TestSearchDue(t *testing.T) {
 func TestSearchBacksOff(t *testing.T) {
 	var asked atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		asked.Add(1)
+		if req.URL.Query().Get("t") != "caps" {
+			asked.Add(1)
+		}
 		w.Write([]byte(`<?xml version="1.0"?><rss><channel></channel></rss>`))
 	}))
 	t.Cleanup(srv.Close)

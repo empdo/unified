@@ -122,6 +122,10 @@ type Media struct {
 	Profile string
 	// Its folder in the library, where its files go; "" until it has one.
 	Folder string
+	// Its ids on TheTVDB (shows only) and IMDb ("tt0133093"); zero until
+	// looked up, or when TMDB does not know them.
+	TVDBID int
+	IMDBID string
 }
 
 func (m Media) IsShow() bool { return m.Kind == "show" }
@@ -236,6 +240,12 @@ func (s *Store) SetFolder(id int64, folder string) error {
 	return err
 }
 
+// SetExternalIDs records a movie's or show's ids on TheTVDB and IMDb.
+func (s *Store) SetExternalIDs(id int64, tvdb int, imdb string) error {
+	_, err := s.db.Exec(`UPDATE media SET tvdb_id = ?, imdb_id = ? WHERE id = ?`, tvdb, imdb, id)
+	return err
+}
+
 // SetProfile gives a movie or show a quality profile; "" is the default.
 func (s *Store) SetProfile(id int64, profile string) error {
 	_, err := s.db.Exec(`UPDATE media SET profile = ? WHERE id = ?`, profile, id)
@@ -334,12 +344,12 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]i
 	return tx.Commit()
 }
 
-const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile, folder`
+const mediaCols = `id, kind, tmdb_id, title, year, poster, overview, aliases, profile, folder, tvdb_id, imdb_id`
 
 func scanMedia(row interface{ Scan(...any) error }) (Media, error) {
 	var m Media
 	var aliases string
-	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile, &m.Folder)
+	err := row.Scan(&m.ID, &m.Kind, &m.TMDBID, &m.Title, &m.Year, &m.Poster, &m.Overview, &aliases, &m.Profile, &m.Folder, &m.TVDBID, &m.IMDBID)
 	if aliases != "" {
 		m.Aliases = strings.Split(aliases, "\n")
 	}
