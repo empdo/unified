@@ -33,6 +33,10 @@ var migrations = []migration{
 	// 1: the schema as it was before versions, from whatever older version
 	// created the database.
 	baseSchema,
+	// 2 and 3: when a wanted item was last searched for in vain, and how
+	// many times in a row, so it is searched less and less often.
+	statements(`ALTER TABLE items ADD COLUMN searched_at TEXT NOT NULL DEFAULT ''`),
+	statements(`ALTER TABLE items ADD COLUMN search_misses INTEGER NOT NULL DEFAULT 0`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

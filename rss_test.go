@@ -61,7 +61,6 @@ func loopRunner(t *testing.T, indexers ...config.Indexer) *runner {
 	old := searchPause
 	searchPause = 0
 	t.Cleanup(func() { searchPause = old })
-	r.exhausted = map[int64]bool{}
 	r.searches = map[int64]ItemSearch{}
 	return r
 }

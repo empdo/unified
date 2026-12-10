@@ -100,9 +100,10 @@ func TestSearchEpisodesWithoutPack(t *testing.T) {
 		states[got.Episode] = got.State
 	}
 	// The third has no release: it waits, and is not searched again until
-	// the next round.
-	if states[1] != store.Downloading || states[2] != store.Downloading || states[3] != store.Wanted || !r.exhausted[items[2].ID] {
-		t.Errorf("states %v, exhausted %v", states, r.exhausted)
+	// its turn comes.
+	third, _ := r.st.Item(items[2].ID)
+	if states[1] != store.Downloading || states[2] != store.Downloading || states[3] != store.Wanted || third.SearchMisses != 1 {
+		t.Errorf("states %v, third searched in vain %d times", states, third.SearchMisses)
 	}
 	if s := r.Searches()[items[2].ID]; s.State != "notFound" {
 		t.Errorf("search of the third: %+v", s)
