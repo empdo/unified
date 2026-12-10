@@ -528,6 +528,8 @@ func (s *Store) CreateDownload(infohash, name, source string, itemIDs []int64) (
 	return Download{ID: id, InfoHash: infohash, Name: name, Source: source, State: Active}, tx.Commit()
 }
 
+// Downloads returns the downloads, oldest first: all of them, or only those
+// still downloading.
 func (s *Store) Downloads(onlyActive bool) ([]Download, error) {
 	if onlyActive {
 		return s.queryDownloads(`state = 'downloading'`)
@@ -535,17 +537,47 @@ func (s *Store) Downloads(onlyActive bool) ([]Download, error) {
 	return s.queryDownloads(`1`)
 }
 
+// RecentInactive returns the latest n downloads that are not downloading,
+// newest first. It reads only those rows, so it stays quick as the history
+// of downloads grows.
+func (s *Store) RecentInactive(n int) ([]Download, error) {
+	rows, err := s.db.Query(downloadColumns+` WHERE state != 'downloading' ORDER BY id DESC LIMIT ?`, n)
+	if err != nil {
+		return nil, err
+	}
+	return scanDownloads(rows)
+}
+
+// FinishedSince returns the finished downloads that finished at about the
+// given time or later, oldest first. The time is compared as text, which is
+// off by a few hours when the clock's offset changed, so the cut is
+// loosened by a day; callers that need it exact check the time themselves.
+func (s *Store) FinishedSince(since time.Time) ([]Download, error) {
+	rows, err := s.db.Query(downloadColumns+` WHERE state = 'done' AND finished_at >= ? ORDER BY id`,
+		since.Add(-24*time.Hour).Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	return scanDownloads(rows)
+}
+
 // SeedingDownloads returns the finished downloads that should still seed.
 func (s *Store) SeedingDownloads() ([]Download, error) {
 	return s.queryDownloads(`state = 'done' AND seeding = 1`)
 }
 
+const downloadColumns = `SELECT id, infohash, name, source, state, downloaded, uploaded, seeding, finished_at, indexer FROM downloads`
+
 func (s *Store) queryDownloads(where string) ([]Download, error) {
-	rows, err := s.db.Query(`SELECT id, infohash, name, source, state, downloaded, uploaded, seeding, finished_at, indexer
-		FROM downloads WHERE ` + where + ` ORDER BY id`)
+	rows, err := s.db.Query(downloadColumns + ` WHERE ` + where + ` ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
+	return scanDownloads(rows)
+}
+
+// scanDownloads reads the rows of a downloads query and closes them.
+func scanDownloads(rows *sql.Rows) ([]Download, error) {
 	defer rows.Close()
 	var out []Download
 	for rows.Next() {

@@ -7,29 +7,45 @@ export interface Data<T> {
   reload: () => void
 }
 
+export interface DataOptions {
+  /**
+   * When deps change, keep the data of the last load on show until the new
+   * data arrives, with loading set. Only for deps that are a page or a
+   * filter of the same list: with deps that name another thing, the old data
+   * would be shown as that thing's.
+   */
+  keep?: boolean
+}
+
 /**
  * Loads data when deps change, and again every pollMs if given. Results of
- * superseded loads are dropped.
+ * superseded loads are dropped. Polling stops while the tab is hidden and
+ * loads once when it is shown again, and a tick is skipped while the last
+ * load still runs; reload() always loads.
  */
-export function useData<T>(load: () => Promise<T>, deps: unknown[], pollMs?: number): Data<T> {
+export function useData<T>(load: () => Promise<T>, deps: unknown[], pollMs?: number, options: DataOptions = {}): Data<T> {
   const [data, setData] = useState<T>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
   const generation = useRef(0)
+  const inFlight = useRef(false)
   const loadRef = useRef(load)
   loadRef.current = load
 
   const reload = useCallback(() => {
     const gen = ++generation.current
+    inFlight.current = true
     loadRef.current().then(
       (d) => {
         if (gen !== generation.current) return
+        inFlight.current = false
         setData(d)
         setError(undefined)
         setLoading(false)
       },
       (e: Error) => {
         if (gen !== generation.current) return
+        inFlight.current = false
         setError(e.message)
         setLoading(false)
       },
@@ -38,11 +54,28 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[], pollMs?: num
 
   useEffect(() => {
     setLoading(true)
-    setData(undefined)
+    if (!options.keep) setData(undefined)
     reload()
     if (!pollMs) return
-    const timer = setInterval(reload, pollMs)
-    return () => clearInterval(timer)
+    let timer: ReturnType<typeof setInterval> | undefined
+    const start = () => {
+      timer = setInterval(() => {
+        if (!inFlight.current) reload()
+      }, pollMs)
+    }
+    // What changed while the tab was hidden shows at once when it returns.
+    const onVisibility = () => {
+      clearInterval(timer)
+      if (document.hidden) return
+      reload()
+      start()
+    }
+    if (!document.hidden) start()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [...deps, pollMs])
 
   return { data, error, loading, reload }

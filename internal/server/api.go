@@ -277,16 +277,14 @@ type downloadView struct {
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	st := s.run.Snapshot()
 	st.Log = st.Log[:min(len(st.Log), 50)]
-	dls, err := s.st.Downloads(false)
+	dls, err := s.st.RecentInactive(20)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	recent := []downloadView{}
-	for i := len(dls) - 1; i >= 0 && len(recent) < 20; i-- {
-		if dls[i].State != store.Active {
-			recent = append(recent, downloadView{dls[i].ID, dls[i].Name, dls[i].State})
-		}
+	recent := make([]downloadView, 0, len(dls))
+	for _, d := range dls {
+		recent = append(recent, downloadView{d.ID, d.Name, d.State})
 	}
 	if st.Active == nil {
 		st.Active = []runner.Progress{}
