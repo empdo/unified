@@ -528,7 +528,7 @@ func (s *Store) SetImported(itemID int64, path string) error {
 // FinishDownload marks the download done. Items it was meant to provide but
 // that were not imported go back to wanted.
 func (s *Store) FinishDownload(id int64) error {
-	if err := s.closeDownload(id, Done, false); err != nil {
+	if err := s.closeDownload(id, Done, nil); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE downloads SET finished_at = ? WHERE id = ?`, time.Now().Format(time.RFC3339), id)
@@ -537,7 +537,7 @@ func (s *Store) FinishDownload(id int64) error {
 
 // CancelDownload stops a download without blocklisting the release.
 func (s *Store) CancelDownload(id int64) error {
-	return s.closeDownload(id, Failed, false)
+	return s.closeDownload(id, Failed, nil)
 }
 
 // ClearItems forgets the files of a movie or show and stops wanting all of
@@ -627,19 +627,37 @@ func (s *Store) SearchMissed(ids []int64, at time.Time) error {
 	return tx.Commit()
 }
 
-// FailDownload blocklists the release and returns its items to wanted.
-func (s *Store) FailDownload(id int64) error {
-	return s.closeDownload(id, Failed, true)
+// FailDownload blocklists the release, saying why, until a time (the zero
+// time for good), and returns its items to wanted.
+func (s *Store) FailDownload(id int64, reason string, until time.Time) error {
+	return s.closeDownload(id, Failed, &BlockEntry{Reason: reason, Until: until})
 }
 
-func (s *Store) closeDownload(id int64, state string, block bool) error {
+// BlockEntry is a release on the blocklist: never grabbed by itself while
+// it is there.
+type BlockEntry struct {
+	Name   string
+	Reason string    // "" for entries from before reasons were kept
+	At     time.Time // zero for entries from before times were kept
+	Until  time.Time // zero for good
+}
+
+func (s *Store) closeDownload(id int64, state string, block *BlockEntry) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if block {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO blocklist (name) SELECT name FROM downloads WHERE id = ?`, id); err != nil {
+	if block != nil {
+		// A release failing again is blocked anew, for the new reason.
+		until := ""
+		if !block.Until.IsZero() {
+			until = block.Until.UTC().Format(time.RFC3339)
+		}
+		if _, err := tx.Exec(`INSERT INTO blocklist (name, blocked_at, reason, expires_at)
+			SELECT name, ?, ?, ? FROM downloads WHERE id = ?
+			ON CONFLICT (name) DO UPDATE SET blocked_at = excluded.blocked_at, reason = excluded.reason, expires_at = excluded.expires_at`,
+			time.Now().UTC().Format(time.RFC3339), block.Reason, until, id); err != nil {
 			return err
 		}
 	}
@@ -655,8 +673,52 @@ func (s *Store) closeDownload(id int64, state string, block bool) error {
 	return tx.Commit()
 }
 
+// Blocked reports whether a release is on the blocklist and has not expired.
 func (s *Store) Blocked(name string) bool {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM blocklist WHERE name = ?`, name).Scan(&n)
+	s.db.QueryRow(`SELECT COUNT(*) FROM blocklist WHERE name = ? AND (expires_at = '' OR expires_at > ?)`,
+		name, time.Now().UTC().Format(time.RFC3339)).Scan(&n)
 	return n > 0
+}
+
+// Blocklist lists the releases blocked, newest first, and forgets those
+// whose time is up.
+func (s *Store) Blocklist() ([]BlockEntry, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.Exec(`DELETE FROM blocklist WHERE expires_at != '' AND expires_at <= ?`, now); err != nil {
+		return nil, err
+	}
+	// Entries without a time, from before times were kept, come last.
+	rows, err := s.db.Query(`SELECT name, reason, blocked_at, expires_at FROM blocklist ORDER BY blocked_at DESC, rowid DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BlockEntry
+	for rows.Next() {
+		var e BlockEntry
+		var at, until string
+		if err := rows.Scan(&e.Name, &e.Reason, &at, &until); err != nil {
+			return nil, err
+		}
+		e.At, _ = time.Parse(time.RFC3339, at)
+		e.Until, _ = time.Parse(time.RFC3339, until)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// Unblock takes releases off the blocklist, so they may be grabbed again.
+func (s *Store) Unblock(names []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, n := range names {
+		if _, err := tx.Exec(`DELETE FROM blocklist WHERE name = ?`, n); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

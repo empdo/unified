@@ -402,14 +402,14 @@ func (r *runner) loop(keepRunning bool) error {
 		case id := <-r.fails:
 			if a, ok := r.active[id]; ok {
 				delete(r.active, id)
-				if err := r.fail(a, "marked as failed"); err != nil {
+				if err := r.fail(a, "marked as failed", true); err != nil {
 					return err
 				}
 			} else {
 				for _, q := range r.unqueue(func(q queuedDownload) bool { return q.dl.ID == id }) {
 					r.recordDownload(store.EventFailed, q.dl.ID, q.dl.Name+": marked as failed")
 				}
-				if err := r.st.FailDownload(id); err != nil {
+				if err := r.st.FailDownload(id, "marked as failed", time.Time{}); err != nil {
 					return err
 				}
 			}

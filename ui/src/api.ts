@@ -38,6 +38,17 @@ export interface Progress {
   paused?: boolean
 }
 
+/** A release never grabbed by itself while it is on the blocklist. */
+export interface BlockEntry {
+  name: string
+  /** Why it failed; empty for entries from before reasons were kept. */
+  reason: string
+  /** When it was blocked, if known. */
+  at?: string
+  /** When it is let go, as peers may have it by then; absent when blocked for good. */
+  until?: string
+}
+
 export interface Volume {
   /** The directories on this filesystem: Downloads, Movies, TV. */
   labels: string[]
@@ -601,6 +612,8 @@ export const api = {
     request<void>('POST', 'api/releases/grab', { media, season, episode, title: c.title, link: c.link }),
   searchNow: () => request<void>('POST', 'api/search'),
   failDownload: (id: number) => request<void>('POST', `api/downloads/${id}/fail`),
+  blocklist: () => request<BlockEntry[]>('GET', 'api/blocklist'),
+  unblock: (names: string[]) => request<void>('POST', 'api/blocklist/remove', { names }),
   settings: () => request<Settings>('GET', 'api/settings'),
   saveSettings: (s: SettingsUpdate) => request<void>('PUT', 'api/settings', s),
   users: () => request<RequestUser[]>('GET', 'api/users'),

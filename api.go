@@ -145,6 +145,8 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/releases/grab", s.grabRelease)
 	api.HandleFunc("POST /api/search", s.searchNow)
 	api.HandleFunc("POST /api/downloads/{id}/fail", s.failDownload)
+	api.HandleFunc("GET /api/blocklist", s.blocklist)
+	api.HandleFunc("POST /api/blocklist/remove", s.unblock)
 	api.HandleFunc("GET /api/settings", s.settings)
 	api.HandleFunc("PUT /api/settings", s.saveSettings)
 	api.HandleFunc("GET /api/users", s.users)
@@ -422,6 +424,46 @@ func (s *server) failDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.run.Fail(id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type blockView struct {
+	Name   string    `json:"name"`
+	Reason string    `json:"reason"`         // "" for entries from before reasons were kept
+	At     time.Time `json:"at,omitzero"`    // when it was blocked, if known
+	Until  time.Time `json:"until,omitzero"` // when it is let go; absent for good
+}
+
+// blocklist lists the releases that are never grabbed by themselves.
+func (s *server) blocklist(w http.ResponseWriter, r *http.Request) {
+	entries, err := s.st.Blocklist()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := []blockView{}
+	for _, e := range entries {
+		out = append(out, blockView{e.Name, e.Reason, e.At, e.Until})
+	}
+	writeJSON(w, out)
+}
+
+// unblock takes releases off the blocklist. The items they were for are
+// looked for again when their turn comes, or at once with Search now.
+func (s *server) unblock(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Names []string `json:"names"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.st.Unblock(req.Names); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	for _, n := range req.Names {
+		s.run.logf("took %s off the blocklist", n)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

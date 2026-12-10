@@ -647,3 +647,24 @@ func TestNamingSettings(t *testing.T) {
 		t.Errorf("a pattern leaving the library: %d", w.Code)
 	}
 }
+
+func TestBlocklistAPI(t *testing.T) {
+	s, h := newTestServer(t, "pw")
+	id, _ := s.st.AddMedia(store.Media{Kind: "movie", TMDBID: 1, Title: "Film"})
+	s.st.UpsertItem(id, 0, 0, "", "", true)
+	items, _ := s.st.Items(id)
+	dl, _ := s.st.CreateDownload("hash", "Film.2020.1080p-FAKE", "magnet:", []int64{items[0].ID})
+	s.st.FailDownload(dl.ID, "not downloaded: a program", time.Time{})
+
+	w := do(h, "GET", "/api/blocklist", "", "pw")
+	var list []blockView
+	json.Unmarshal(w.Body.Bytes(), &list)
+	if w.Code != 200 || len(list) != 1 || list[0].Name != "Film.2020.1080p-FAKE" || list[0].Reason != "not downloaded: a program" ||
+		strings.Contains(w.Body.String(), `"until"`) {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	w = do(h, "POST", "/api/blocklist/remove", `{"names":["Film.2020.1080p-FAKE"]}`, "pw")
+	if w.Code != 204 || s.st.Blocked("Film.2020.1080p-FAKE") {
+		t.Errorf("remove: %d %s", w.Code, w.Body)
+	}
+}
