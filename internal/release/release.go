@@ -151,6 +151,9 @@ type Want struct {
 	Season  int
 	Episode int
 	Count   int
+	// For one episode, its absolute number in the show, as fansubs of anime
+	// number releases ("Show - 28"); 0 when unknown.
+	Absolute int
 	// Its ids, which indexers that know them can be searched by: TMDB's,
 	// TheTVDB's (shows only) and IMDb's ("tt0133093"). Zero when unknown.
 	TMDBID int
@@ -248,10 +251,43 @@ func (w Want) Queries() []string {
 	return out
 }
 
+// AbsoluteQueries are the searches for an episode by its absolute number,
+// as fansubs of anime are named ("[Group] Show - 05"): one per title, none
+// for a movie, a season or an episode without one.
+func (w Want) AbsoluteQueries() []string {
+	if !w.Show || w.Episode == 0 || w.Absolute == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, title := range append([]string{w.Title}, w.Aliases...) {
+		q := fmt.Sprintf("%s %02d", cleanTitle(title), w.Absolute)
+		if !seen[normalize(q)] {
+			seen[normalize(q)] = true
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// cleanTitle leaves out apostrophes: release names do ("Journeys" for
+// "Journey's"), and indexers match words literally, so keeping them finds
+// nothing.
+func cleanTitle(title string) string {
+	return strings.NewReplacer("'", "", "’", "").Replace(title)
+}
+
+// sameEpisode tells whether a release is of the season or episode wanted:
+// by its season and episode, or with no season, by its absolute number.
+func (w Want) sameEpisode(in Info) bool {
+	if in.Season == w.Season && in.Episode == w.Episode {
+		return true
+	}
+	return w.Episode > 0 && w.Absolute > 0 && in.Season == 0 && in.Episode == w.Absolute
+}
+
 func (w Want) query(title string) string {
-	// Release names leave out apostrophes ("Journeys" for "Journey's"), and
-	// indexers match words literally, so keeping them finds nothing.
-	title = strings.NewReplacer("'", "", "’", "").Replace(title)
+	title = cleanTitle(title)
 	switch {
 	case !w.Show:
 		return fmt.Sprintf("%s %d", title, w.Year)
@@ -282,7 +318,7 @@ func Rank(q config.Quality, w Want, rels []torznab.Release, blocked func(name st
 	for _, r := range rels {
 		in := Parse(r.Title)
 		if strings.EqualFold(in.Resolution, "2160p") && !in.Upscaled && !upscaledFromHD(in) && in.Group != "" &&
-			!blockedGroup(q, in.Group) && sameTitle(w, in) && in.Season == w.Season && in.Episode == w.Episode {
+			!blockedGroup(q, in.Group) && sameTitle(w, in) && w.sameEpisode(in) {
 			groups4K[strings.ToLower(in.Group)] = true
 		}
 	}
@@ -321,7 +357,7 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool, gro
 		return fmt.Sprintf("title %q does not match", in.Title), 0
 	}
 	if w.Show {
-		if in.Season != w.Season || in.Episode != w.Episode {
+		if !w.sameEpisode(in) {
 			return "wrong season/episode", 0
 		}
 	} else {

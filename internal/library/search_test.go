@@ -61,3 +61,30 @@ func TestSearchByIDThenTitle(t *testing.T) {
 func releaseWant(tvdb int) release.Want {
 	return release.Want{Title: "Show", Show: true, Season: 1, Episode: 2, Count: 1, TVDBID: tvdb}
 }
+
+// When neither the id nor the season and episode find anything, the
+// absolute number is searched for, as fansubs of anime are named.
+func TestSearchByAbsoluteNumber(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("t") == "caps" {
+			w.Write([]byte(`<caps/>`))
+			return
+		}
+		asked = append(asked, q.Get("q"))
+		body := ""
+		if q.Get("q") == "Show 28" {
+			body = `<item><title>[SubsPlease] Show - 28 (1080p)</title><link>magnet:?xt=urn:btih:` + strings.Repeat("a", 40) + `</link></item>`
+		}
+		w.Write([]byte(`<rss><channel>` + body + `</channel></rss>`))
+	}))
+	defer srv.Close()
+	cfg := &config.Config{Indexers: []config.Indexer{{Name: "nyaa", URL: srv.URL}}}
+	w := releaseWant(0)
+	w.Absolute = 28
+	rels, _ := Search(context.Background(), cfg, w, t.Errorf, nil)
+	if len(rels) != 1 || strings.Join(asked, "|") != "Show S01E02|Show 28" {
+		t.Errorf("asked %q, found %d", asked, len(rels))
+	}
+}

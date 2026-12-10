@@ -486,7 +486,7 @@ func TestSeasonsAsTVDB(t *testing.T) {
 			tvdb[[2]int{1, e}] = [2]int{2, e - 28}
 		}
 	}
-	s.st.SetScene(id, nil, nil, tvdb)
+	s.st.SetScene(id, nil, nil, tvdb, nil)
 
 	var media struct {
 		Seasons []struct {

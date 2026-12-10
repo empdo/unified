@@ -59,6 +59,9 @@ var migrations = []migration{
 	// can be searched by; 0 and '' until looked up, or when TMDB has none.
 	statements(`ALTER TABLE media ADD COLUMN tvdb_id INTEGER NOT NULL DEFAULT 0`),
 	statements(`ALTER TABLE media ADD COLUMN imdb_id TEXT NOT NULL DEFAULT ''`),
+	// 11: the absolute number releases give an episode, as fansubs of anime
+	// do ("Show - 28"), when TheXEM knows it; 0 counts it in order.
+	statements(`ALTER TABLE items ADD COLUMN scene_absolute INTEGER NOT NULL DEFAULT 0`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

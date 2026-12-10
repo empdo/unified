@@ -28,6 +28,12 @@ releases however they spell the title. Only when that finds nothing is it
 searched by the title and its other names. What an indexer can be searched
 by is asked once every 12 hours, and anew when it is tested in the settings.
 
+Fansubs of anime number episodes from the start of the show, with no season
+("[SubsPlease] Frieren - 28"). An episode is matched by that absolute
+number too: TheXEM's where it has one, else its place in the show. When
+neither id nor season and episode find anything, an indexer is also searched
+for the title and that number ("Frieren 28").
+
 The UI has the library with posters, a page per movie or show, search, the
 releases found for anything (Grab downloads one of them yourself, even one
 the ranking rejected), downloads with progress, and settings.

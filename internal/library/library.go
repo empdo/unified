@@ -114,17 +114,18 @@ func RefreshScene(cfg *config.Config, st *store.Store, m store.Media) error {
 	if err != nil {
 		return err
 	}
-	scene, tvdbNumbers := SceneNumbers(items, maps)
-	return st.SetScene(m.ID, names, scene, tvdbNumbers)
+	scene, tvdbNumbers, absolute := SceneNumbers(items, maps)
+	return st.SetScene(m.ID, names, scene, tvdbNumbers, absolute)
 }
 
 // SceneNumbers matches a show's TMDB episodes to TheXEM's mapping, and
 // returns for those numbered otherwise the numbering releases use (scene)
-// and TheTVDB's, keyed by TMDB season and episode. The mapping's episodes
+// and TheTVDB's, and for those it has one the scene's absolute number,
+// keyed by TMDB season and episode. The mapping's episodes
 // are matched by TVDB numbering when TMDB has the same, else by their order
 // in the whole show (absolute numbering), as TMDB often keeps anime in one
 // long season that TVDB splits.
-func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]int][2]int) {
+func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]int][2]int, absolute map[[2]int]int) {
 	tmdbHas := map[[2]int]bool{}
 	for _, it := range items {
 		tmdbHas[[2]int{it.Season, it.Episode}] = true
@@ -144,17 +145,17 @@ func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]in
 		sameNumbering = sameNumbering && tmdbHas[k]
 	}
 
-	scene, tvdb = map[[2]int][2]int{}, map[[2]int][2]int{}
-	absolute := 0
+	scene, tvdb, absolute = map[[2]int][2]int{}, map[[2]int][2]int{}, map[[2]int]int{}
+	place := 0
 	for _, it := range items { // ordered by season and episode
 		if it.Season == 0 {
 			continue
 		}
-		absolute++
+		place++
 		k := [2]int{it.Season, it.Episode}
 		mp, ok := byTVDB[k]
 		if !sameNumbering {
-			mp, ok = byAbsolute[absolute]
+			mp, ok = byAbsolute[place]
 		}
 		if !ok {
 			continue
@@ -165,8 +166,33 @@ func SceneNumbers(items []store.Item, maps []xem.Mapping) (scene, tvdb map[[2]in
 		if t := mp.TVDB; t.Episode > 0 && (t.Season != it.Season || t.Episode != it.Episode) {
 			tvdb[k] = [2]int{t.Season, t.Episode}
 		}
+		if mp.Scene.Absolute > 0 {
+			absolute[k] = mp.Scene.Absolute
+		}
 	}
-	return scene, tvdb
+	return scene, tvdb, absolute
+}
+
+// Absolute is the absolute number releases give an episode, by its scene
+// season and episode, as fansubs of anime number them ("Show - 28"); 0 for
+// a special or an episode not among items. It is TheXEM's where it has one,
+// else the episode's place in the show, counted on from the last one TheXEM
+// numbered.
+func Absolute(items []store.Item, season, episode int) int {
+	place, base := 0, 0        // base: the last TheXEM number less its place
+	for _, it := range items { // ordered by season and episode
+		if it.Season == 0 {
+			continue
+		}
+		place++
+		if it.SceneAbsolute > 0 {
+			base = it.SceneAbsolute - place
+		}
+		if s, e := it.Scene(); s == season && e == episode {
+			return place + base
+		}
+	}
+	return 0
 }
 
 // WantFor describes what to search for: a movie, one episode, or with
@@ -203,6 +229,9 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 		Season: season, Episode: episode, Count: 1,
 		TMDBID: m.TMDBID, TVDBID: m.TVDBID, IMDBID: m.IMDBID,
 	}
+	if m.IsShow() && episode > 0 {
+		w.Absolute = Absolute(items, season, episode)
+	}
 	if m.IsShow() && episode == 0 {
 		w.Count = 0
 		for _, it := range items {
@@ -217,7 +246,8 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 // Search searches every indexer for w, and reports whether any of them
 // answered. An indexer that can be searched by w's ids is, and by its
 // titles only when that finds nothing, as when the indexer doesn't know the
-// ids. Indexers that health says are down are skipped, and those that fail
+// ids; and by its titles and the episode's absolute number only when that
+// finds nothing either. Indexers that health says are down are skipped, and those that fail
 // are recorded there.
 func Search(ctx context.Context, cfg *config.Config, w release.Want, warnf func(string, ...any), health *IndexerHealth) (all []torznab.Release, answered bool) {
 	category := torznab.Movies
@@ -250,14 +280,22 @@ indexers:
 				continue
 			}
 		}
-		for _, q := range w.Queries() {
-			rels, err := torznab.Search(ctx, ix, q, category)
-			if err != nil {
-				fail(ix, err)
-				continue indexers
+		// By absolute number last, as fansubs of anime are named.
+		for i, queries := range [][]string{w.Queries(), w.AbsoluteQueries()} {
+			found := 0
+			for _, q := range queries {
+				rels, err := torznab.Search(ctx, ix, q, category)
+				if err != nil {
+					fail(ix, err)
+					continue indexers
+				}
+				answered = true
+				found += len(rels)
+				all = append(all, rels...)
 			}
-			answered = true
-			all = append(all, rels...)
+			if found > 0 || i > 0 {
+				break
+			}
 		}
 	}
 	return all, answered

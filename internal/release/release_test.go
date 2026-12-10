@@ -431,3 +431,36 @@ func TestUpscales(t *testing.T) {
 		t.Errorf("allowed unverified: %v", got)
 	}
 }
+
+// Fansubs of anime number episodes from the start of the show, with no
+// season: "[SubsPlease] Show - 28" is the 28th episode, whatever its season.
+func TestAbsoluteNumbering(t *testing.T) {
+	q := config.Quality{Resolutions: []string{"1080p"}}
+	w := Want{Title: "Sousou no Frieren", Show: true, Season: 2, Episode: 1, Count: 1, Absolute: 29}
+	rels := []torznab.Release{
+		{Title: "[SubsPlease] Sousou no Frieren - 29 (1080p) [ABCD1234].mkv", Seeders: 10},
+		{Title: "[SubsPlease] Sousou no Frieren - 01 (1080p) [ABCD1234].mkv", Seeders: 10},
+		{Title: "Sousou.no.Frieren.S02E01.1080p.WEB-DL-GRP", Seeders: 10},
+		{Title: "Sousou.no.Frieren.S01E29.1080p.WEB-DL-GRP", Seeders: 10},
+	}
+	ok := map[string]bool{}
+	for _, c := range Rank(q, w, rels, nil) {
+		ok[c.Title] = c.Reject == ""
+	}
+	if !ok[rels[0].Title] || ok[rels[1].Title] || !ok[rels[2].Title] || ok[rels[3].Title] {
+		t.Errorf("accepted %v", ok)
+	}
+	// Not for a season, nor without an absolute number.
+	pack := w
+	pack.Episode, pack.Count = 0, 10
+	if c := Rank(q, pack, rels[:1], nil); c[0].Reject == "" {
+		t.Error("an episode taken for a season pack")
+	}
+	if got := w.AbsoluteQueries(); len(got) != 1 || got[0] != "Sousou no Frieren 29" {
+		t.Errorf("queries %q", got)
+	}
+	w.Absolute = 0
+	if c := Rank(q, w, rels[:1], nil); c[0].Reject == "" || w.AbsoluteQueries() != nil {
+		t.Error("matched by absolute number without one")
+	}
+}
