@@ -298,7 +298,9 @@ func (s *server) jellyfinError(w http.ResponseWriter, err error) {
 
 func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(seerrCookie); err == nil {
-		s.st.RemoveSession(c.Value)
+		if err := s.st.RemoveSession(c.Value); err != nil {
+			s.run.warnf("could not end a session: %v", err)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
 	writeJSON(w, map[string]string{"status": "ok"})
@@ -1055,12 +1057,12 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	if len(upgradeIDs) > 0 {
-		s.st.AddEvent(store.EventAdded, id, describe(m, nil),
+		s.record(store.EventAdded, id, describe(m, nil),
 			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, len(upgradeIDs)))
 		s.run.logf("%s requested %s in %s", u.Name, m.Title, cfg.Profile(profile).Name)
 	}
 	if len(added) > 0 {
-		s.st.AddEvent(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
+		s.record(store.EventAdded, id, describe(m, added), "requested by "+u.Name)
 		s.run.logf("%s requested %s", u.Name, describe(m, added))
 	}
 	// For quotas: a movie counts 1, a show the seasons added or upgraded.

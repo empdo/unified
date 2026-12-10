@@ -262,7 +262,9 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 	}
 	title := describe(m, []store.Item{it})
 	s.logf("subtitles: saved %s for %s from %s", file, title, r.Provider)
-	s.st.AddEvent(store.EventSubtitle, m.ID, title, fmt.Sprintf("%s from %s: %s", strings.ToUpper(r.Language), r.Provider, r.Release))
+	if err := s.st.AddEvent(store.EventSubtitle, m.ID, title, fmt.Sprintf("%s from %s: %s", strings.ToUpper(r.Language), r.Provider, r.Release)); err != nil {
+		s.warnf("subtitles: could not add to the history: %v", err)
+	}
 	return file, nil
 }
 
@@ -338,7 +340,11 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 	now := time.Now()
 	for _, l := range missing {
 		if !contains(found, l) {
-			s.st.SetSubtitleSearched(it.ID, l, now)
+			// Unsaved, it is looked for again at the next sweep rather than
+			// a day later: wasteful, not wrong.
+			if err := s.st.SetSubtitleSearched(it.ID, l, now); err != nil {
+				s.warnf("subtitles: could not save when %s was searched: %v", describe(m, []store.Item{it}), err)
+			}
 		}
 	}
 	if len(found) == 0 && lastErr != nil {

@@ -273,7 +273,9 @@ func cmpOr(vals ...string) string {
 
 func (s *server) oidcLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(webCookie); err == nil {
-		s.st.RemoveWebSession(c.Value)
+		if err := s.st.RemoveWebSession(c.Value); err != nil {
+			s.run.warnf("could not end a web session: %v", err)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: "", Path: "/", MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)

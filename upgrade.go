@@ -186,7 +186,9 @@ func (r *runner) settleUpgrades(items []store.Item) []store.Item {
 			if err == nil {
 				p := r.cfg().Profile(m.Profile)
 				if h := fileHave(r.st, it); h.Resolution != "" && !betterPossible(p, h) {
-					r.st.SetItemWanted(it.ID, false)
+					if err := r.st.SetItemWanted(it.ID, false); err != nil {
+						r.warnf("could not stop looking for better quality for %s: %v", describe(m, []store.Item{it}), err)
+					}
 					r.logf("%s is in %s already; not looking for better", describe(m, []store.Item{it}), h.Resolution)
 					continue
 				}

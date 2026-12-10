@@ -123,7 +123,9 @@ func listWant(want string) func(season, episode int) bool {
 func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.List, warnf func(string, ...any)) ([]string, error) {
 	_, entries, err := listEntries(ctx, cfg, l)
 	if err != nil {
-		st.ListSynced(l.ID, err.Error())
+		if serr := st.ListSynced(l.ID, err.Error()); serr != nil {
+			warnf("list %s: could not save that it failed: %v", l.Name, serr)
+		}
 		return nil, err
 	}
 	var added []string
@@ -131,7 +133,13 @@ func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.
 		if ctx.Err() != nil {
 			return added, ctx.Err()
 		}
-		if st.Seen(l.ID, e.Kind, e.TMDBID) {
+		seen, err := st.Seen(l.ID, e.Kind, e.TMDBID)
+		if err != nil {
+			// Not knowing, it is left alone: it may have been removed.
+			warnf("list %s: could not tell whether %s was handled before: %v", l.Name, e.Title, err)
+			continue
+		}
+		if seen {
 			continue
 		}
 		if st.MediaByTMDB(e.Kind, e.TMDBID) == 0 {
@@ -149,7 +157,9 @@ func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.
 			if m, err := st.Media(id); err == nil {
 				title = describe(m, nil)
 			}
-			st.AddEvent(store.EventAdded, id, title, "from "+l.Name)
+			if err := st.AddEvent(store.EventAdded, id, title, "from "+l.Name); err != nil {
+				warnf("list %s: could not add to the history: %v", l.Name, err)
+			}
 			added = append(added, title)
 		}
 		if err := st.MarkSeen(l.ID, e.Kind, e.TMDBID); err != nil {

@@ -4,6 +4,9 @@ package store
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,6 +203,15 @@ func Open(dataDir string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// warnRead logs a read that failed for another reason than finding
+// nothing, where the caller can only go on with a zero answer: an empty
+// count, a zero time, an id of 0.
+func warnRead(what string, err error) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Warn(fmt.Sprintf("database: %s: %v", what, err))
+	}
+}
 
 // AddMedia inserts the media if it is new, or refreshes its details, and
 // returns its id either way.
@@ -502,7 +514,7 @@ func (s *Store) AddCounters(add map[string]int64) error {
 // Counter returns a running total, 0 when nothing was added to it.
 func (s *Store) Counter(name string) int64 {
 	var n int64
-	s.db.QueryRow(`SELECT value FROM counters WHERE name = ?`, name).Scan(&n)
+	warnRead("reading the counter "+name, s.db.QueryRow(`SELECT value FROM counters WHERE name = ?`, name).Scan(&n))
 	return n
 }
 
@@ -510,13 +522,13 @@ func (s *Store) Counter(name string) int64 {
 // when none of its items are left.
 func (s *Store) DownloadMedia(downloadID int64) int64 {
 	var id int64
-	s.db.QueryRow(`SELECT media_id FROM items WHERE download_id = ? LIMIT 1`, downloadID).Scan(&id)
+	warnRead("finding a download's movie or show", s.db.QueryRow(`SELECT media_id FROM items WHERE download_id = ? LIMIT 1`, downloadID).Scan(&id))
 	return id
 }
 
 func (s *Store) HasInfoHash(infohash string) bool {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM downloads WHERE infohash = ?`, strings.ToLower(infohash)).Scan(&n)
+	warnRead("looking up a torrent", s.db.QueryRow(`SELECT COUNT(*) FROM downloads WHERE infohash = ?`, strings.ToLower(infohash)).Scan(&n))
 	return n > 0
 }
 
@@ -676,8 +688,8 @@ func (s *Store) closeDownload(id int64, state string, block *BlockEntry) error {
 // Blocked reports whether a release is on the blocklist and has not expired.
 func (s *Store) Blocked(name string) bool {
 	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM blocklist WHERE name = ? AND (expires_at = '' OR expires_at > ?)`,
-		name, time.Now().UTC().Format(time.RFC3339)).Scan(&n)
+	warnRead("checking the blocklist", s.db.QueryRow(`SELECT COUNT(*) FROM blocklist WHERE name = ? AND (expires_at = '' OR expires_at > ?)`,
+		name, time.Now().UTC().Format(time.RFC3339)).Scan(&n))
 	return n > 0
 }
 
