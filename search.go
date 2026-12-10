@@ -3,9 +3,11 @@ package main
 // Searching the indexers for wanted items and grabbing the best release.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"unified/internal/engine"
@@ -27,23 +29,8 @@ func (r *runner) grabByHand(g grabRequest, up bool) {
 	g.reply <- err
 }
 
-// serveRequests handles grabs and removals asked for from the web UI, so
-// they need not wait for a whole search round. It does not block.
-func (r *runner) serveRequests() {
-	for {
-		select {
-		case g := <-r.grabs:
-			r.grabByHand(g, true) // a search round only runs while the VPN is up
-		case req := <-r.removes:
-			req.reply <- r.remove(req)
-		default:
-			return
-		}
-	}
-}
-
-// stillWanted returns the items that are still wanted, which a request
-// served during a search round may have changed.
+// stillWanted returns the items that are still wanted, which a request or
+// an RSS grab during a search round may have changed.
 func (r *runner) stillWanted(items []store.Item) ([]store.Item, error) {
 	var out []store.Item
 	for _, it := range items {
@@ -64,8 +51,9 @@ func (r *runner) stillWanted(items []store.Item) ([]store.Item, error) {
 }
 
 // refreshScenes updates the scene numbering of every show, which changes as
-// new seasons air and TheXEM's mappings are filled in.
-func (r *runner) refreshScenes() {
+// new seasons air and TheXEM's mappings are filled in. It stops early when
+// ctx ends.
+func (r *runner) refreshScenes(ctx context.Context) {
 	if r.cfg().TMDBKey == "" {
 		return
 	}
@@ -75,7 +63,7 @@ func (r *runner) refreshScenes() {
 		return
 	}
 	for _, m := range media {
-		if !m.IsShow() || r.ctx.Err() != nil {
+		if !m.IsShow() || ctx.Err() != nil {
 			continue
 		}
 		if err := refreshScene(r.cfg(), r.st, m); err != nil {
@@ -113,9 +101,40 @@ func bySeason(items []store.Item) []itemGroup {
 	return out
 }
 
-// grabWanted searches for every wanted item. A scene season that is wanted
-// in full is tried as a season pack first, then episode by episode.
-func (r *runner) grabWanted() error {
+// A search round looks for every wanted item that was not searched in vain
+// since the last retry. The loop plans it and hands the searches, one at a
+// time, to a worker goroutine, since asking the indexers can take minutes
+// over a round; meanwhile the loop keeps downloads, imports and seeds going.
+// What a search found is judged and grabbed back on the loop.
+
+// searchTask is a step of a round: the wanted items of a movie, or of a
+// season of a show as releases number it, tried as a season pack when all
+// of it is wanted; or, with single set, one episode.
+type searchTask struct {
+	group  itemGroup
+	single bool
+}
+
+// searchJob is one search the worker runs.
+type searchJob struct {
+	task  searchTask
+	m     store.Media
+	items []store.Item
+	want  release.Want
+	// A season pack: should none do, its episodes are searched one by one.
+	pack bool
+}
+
+// searchResult is what the worker found for a job.
+type searchResult struct {
+	job      searchJob
+	rels     []torznab.Release
+	answered bool // whether any indexer could be searched
+}
+
+// planSearch starts a round, in place of any still under way.
+func (r *runner) planSearch() error {
+	r.plan = nil
 	wanted, err := r.st.WantedItems()
 	if err != nil {
 		return err
@@ -133,120 +152,235 @@ func (r *runner) grabWanted() error {
 	}
 	var searchable []store.Item
 	for _, it := range wanted {
-		if !r.exhausted[it.ID] {
+		if !r.exhausted[it.ID] && !r.searchingFor(it.ID) {
 			searchable = append(searchable, it)
 			r.setSearch([]store.Item{it}, "queued", "")
 		}
 	}
-	groups := bySeason(searchable)
-	// Whatever was not reached, as when unified stops, is not waiting.
-	defer func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		for id, s := range r.searches {
-			if s.State == "queued" || s.State == "searching" {
-				delete(r.searches, id)
-			}
-		}
-	}()
+	for _, g := range bySeason(searchable) {
+		r.plan = append(r.plan, searchTask{group: g})
+	}
+	return nil
+}
 
+// searchingFor reports whether the search under way is for an item.
+func (r *runner) searchingFor(id int64) bool {
+	if r.inFlight == nil {
+		return false
+	}
+	for _, it := range r.inFlight.items {
+		if it.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// nextSearch takes the round's next search, or returns nil when the round
+// is over.
+func (r *runner) nextSearch() (*searchJob, error) {
 	var names []string
 	for _, ix := range r.cfg().Indexers {
 		names = append(names, ix.Name)
 	}
-	for i, g := range groups {
-		r.serveRequests()
-		items, err := r.stillWanted(g.items)
+	for len(r.plan) > 0 {
+		t := r.plan[0]
+		r.plan = r.plan[1:]
+		items, err := r.stillWanted(t.group.items)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		items = slices.DeleteFunc(items, func(it store.Item) bool { return r.exhausted[it.ID] })
 		if len(items) == 0 {
 			continue
 		}
 		// With every indexer failing, the rest wait until one is back.
 		if until, down := r.indexers.allDown(names); down {
-			var rest []store.Item
-			for _, g := range groups[i:] {
-				rest = append(rest, g.items...)
+			rest := items
+			for _, t := range r.plan {
+				rest = append(rest, t.group.items...)
 			}
+			r.plan = nil
 			r.logf("no indexer can be searched until %s; %d items wait until then", until.Format("15:04"), len(rest))
 			r.setSearch(rest, "notFound", "Indexers unavailable until "+until.Format("15:04"))
 			time.AfterFunc(time.Until(until)+5*time.Second, r.Wake)
-			return nil
+			return nil, nil
 		}
-		m, err := r.st.Media(g.media)
+		m, err := r.st.Media(t.group.media)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		job := &searchJob{task: t, m: m, items: items}
 		if !m.IsShow() {
-			w := sceneWant(m, nil, 0, 0)
-			w.Have = haveOf(r.st, items)
-			if !r.grab(m, items, w) {
-				r.exhausted[items[0].ID] = true
-			}
-			continue
+			job.want = sceneWant(m, nil, 0, 0)
+			job.want.Have = haveOf(r.st, items)
+			return job, nil
 		}
 		all, err := r.st.Items(m.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		pack := sceneWant(m, all, g.season, 0)
-		pack.Have = haveOf(r.st, items)
+		if t.single {
+			season, episode := items[0].Scene()
+			job.want = sceneWant(m, all, season, episode)
+			job.want.Have = haveOf(r.st, items)
+			return job, nil
+		}
+		pack := sceneWant(m, all, t.group.season, 0)
 		if len(items) > 1 && len(items) == pack.Count {
-			if r.grab(m, items, pack) {
-				continue
-			}
-			// No season pack; the episodes are searched one by one.
-			r.setSearch(items, "queued", "")
+			pack.Have = haveOf(r.st, items)
+			job.want, job.pack = pack, true
+			return job, nil
 		}
-		for _, it := range items {
-			r.serveRequests()
-			if still, err := r.stillWanted([]store.Item{it}); err != nil {
-				return err
-			} else if len(still) == 0 {
-				continue
-			}
-			season, episode := it.Scene()
-			w := sceneWant(m, all, season, episode)
-			w.Have = haveOf(r.st, []store.Item{it})
-			if !r.grab(m, []store.Item{it}, w) {
-				r.exhausted[it.ID] = true
-			}
-		}
+		r.searchEpisodes(t.group.media, items)
+	}
+	return nil, nil
+}
+
+// searchEpisodes puts searches for each of some episodes first in the round.
+func (r *runner) searchEpisodes(media int64, items []store.Item) {
+	var tasks []searchTask
+	for _, it := range items {
+		season, _ := it.Scene()
+		tasks = append(tasks, searchTask{group: itemGroup{media: media, season: season, items: []store.Item{it}}, single: true})
+	}
+	r.plan = append(tasks, r.plan...)
+}
+
+// beginSearch shows a search as under way.
+func (r *runner) beginSearch(job *searchJob) {
+	r.setSearch(job.items, "searching", "")
+	r.mu.Lock()
+	r.searching = &SearchView{MediaID: job.m.ID, Label: describe(job.m, job.items)}
+	r.mu.Unlock()
+}
+
+// runSearch asks the indexers. It touches nothing of the loop's, so the
+// worker runs it.
+func (r *runner) runSearch(ctx context.Context, job searchJob) searchResult {
+	r.logf("searching: %s", job.want.Query())
+	rels, answered := searchAll(ctx, r.cfg(), job.want, r.logf, &r.indexers)
+	// Go easy on the indexers.
+	select {
+	case <-time.After(searchPause):
+	case <-ctx.Done():
+	}
+	return searchResult{job: job, rels: rels, answered: answered}
+}
+
+// finishSearch grabs the best of what a search found, or notes why there was
+// nothing, and plans what follows from it.
+func (r *runner) finishSearch(res searchResult) error {
+	job := res.job
+	r.mu.Lock()
+	r.searching = nil
+	r.mu.Unlock()
+	// The items may have been grabbed by hand, or removed, meanwhile.
+	items, err := r.stillWanted(job.items)
+	if err != nil || len(items) == 0 {
+		return err
+	}
+	// A pack is only for the whole season; with part of it gone meanwhile,
+	// the rest are searched one by one.
+	if job.pack && len(items) < len(job.items) {
+		r.setSearch(items, "queued", "")
+		r.searchEpisodes(job.m.ID, items)
+		return nil
+	}
+	ok, note := false, "No indexer could be searched"
+	if res.answered {
+		ok, note = r.grabFrom(job.m, items, job.want, res.rels, false)
+	} else {
+		r.logf("  no indexer could be searched")
+	}
+	if ok {
+		r.setSearch(items, "", "")
+		return nil
+	}
+	if job.pack {
+		// No season pack; the episodes are searched one by one. A round
+		// planned meanwhile left them out, as they were being searched.
+		r.setSearch(items, "queued", "")
+		r.searchEpisodes(job.m.ID, items)
+		return nil
+	}
+	r.setSearch(items, "notFound", note)
+	for _, it := range items {
+		r.exhausted[it.ID] = true
 	}
 	return nil
 }
 
-// grab searches for w and starts the best release that can be added.
-func (r *runner) grab(m store.Media, items []store.Item, w release.Want) (ok bool) {
-	if r.ctx.Err() != nil {
-		return false
-	}
-	r.setSearch(items, "searching", "")
+// endRound forgets the searches shown as waiting once a round is over, as
+// when unified stops before reaching them.
+func (r *runner) endRound() {
 	r.mu.Lock()
-	r.searching = &SearchView{MediaID: m.ID, Label: describe(m, items)}
-	r.mu.Unlock()
-	note := "No acceptable release found"
-	defer func() {
-		r.mu.Lock()
-		r.searching = nil
-		r.mu.Unlock()
-		if ok {
-			r.setSearch(items, "", "")
-		} else {
-			r.setSearch(items, "notFound", note)
+	defer r.mu.Unlock()
+	for id, s := range r.searches {
+		if s.State == "queued" || s.State == "searching" {
+			delete(r.searches, id)
 		}
-	}()
-	r.logf("searching: %s", w.Query())
-	rels, answered := searchAll(r.ctx, r.cfg(), w, r.logf, &r.indexers)
-	time.Sleep(searchPause) // go easy on the indexers
-	if !answered {
-		note = "No indexer could be searched"
-		r.logf("  no indexer could be searched")
-		return false
 	}
-	ok, note = r.grabFrom(m, items, w, rels, false)
-	return ok
+}
+
+// dispatchSearch hands the round's next search to the worker, when it is
+// free.
+func (r *runner) dispatchSearch() error {
+	if r.inFlight != nil {
+		return nil
+	}
+	job, err := r.nextSearch()
+	if err != nil {
+		return err
+	}
+	if job == nil {
+		if r.roundOpen {
+			r.roundOpen = false
+			r.endRound()
+		}
+		return nil
+	}
+	r.roundOpen = true
+	r.beginSearch(job)
+	r.inFlight = job
+	r.searchJobs <- *job // the worker is idle, and the channel holds one
+	return nil
+}
+
+// searchWorker runs the searches the loop hands it, one at a time, until
+// ctx ends.
+func (r *runner) searchWorker(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-r.searchJobs:
+			res := r.runSearch(ctx, job)
+			select {
+			case r.searchDone <- res:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+// grabWanted runs a whole round at once, in the calling goroutine.
+func (r *runner) grabWanted() error {
+	if err := r.planSearch(); err != nil {
+		return err
+	}
+	defer r.endRound()
+	for {
+		job, err := r.nextSearch()
+		if err != nil || job == nil {
+			return err
+		}
+		r.beginSearch(job)
+		if err := r.finishSearch(r.runSearch(r.ctx, *job)); err != nil {
+			return err
+		}
+	}
 }
 
 // grabFrom starts the best release among rels for items, and says why when

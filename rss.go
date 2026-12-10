@@ -7,9 +7,11 @@ package main
 // release fixed, replaces it.
 
 import (
+	"context"
 	"strings"
 	"time"
 
+	"unified/internal/config"
 	"unified/internal/release"
 	"unified/internal/store"
 	"unified/internal/torznab"
@@ -42,25 +44,48 @@ func (f feed) matching(w release.Want) []torznab.Release {
 }
 
 // checkRSS reads the indexers' newest releases and grabs from them what is
-// wanted, and PROPERs of what was downloaded lately.
+// wanted, and PROPERs of what was downloaded lately, all at once in the
+// calling goroutine. The loop instead fetches the feeds in the background
+// and reads them when they arrive (see readFeeds).
 func (r *runner) checkRSS() {
 	c := r.cfg()
 	if len(c.Indexers) == 0 || !r.checkDisk() {
 		return
 	}
-	var f feed
-	for _, ix := range c.Indexers {
+	r.readFeeds(r.fetchFeeds(r.ctx, c.Indexers))
+}
+
+// feedPart is one indexer's feed, as fetched.
+type feedPart struct {
+	indexer string
+	rels    []torznab.Release
+}
+
+// fetchFeeds asks each indexer that is not failing for its newest releases.
+// It touches nothing of the loop's, so it can run in another goroutine.
+func (r *runner) fetchFeeds(ctx context.Context, indexers []config.Indexer) []feedPart {
+	var out []feedPart
+	for _, ix := range indexers {
 		if _, down := r.indexers.down(ix.Name); down {
 			continue
 		}
-		rels, err := torznab.Recent(r.ctx, ix)
+		rels, err := torznab.Recent(ctx, ix)
 		if err != nil {
 			until := r.indexers.fail(ix.Name, err)
 			r.logf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
 			continue
 		}
-		r.noteFeedGap(ix.Name, rels)
-		f.rels = append(f.rels, rels...)
+		out = append(out, feedPart{ix.Name, rels})
+	}
+	return out
+}
+
+// readFeeds grabs what is wanted from feeds fetched; only the loop runs it.
+func (r *runner) readFeeds(parts []feedPart) {
+	var f feed
+	for _, p := range parts {
+		r.noteFeedGap(p.indexer, p.rels)
+		f.rels = append(f.rels, p.rels...)
 	}
 	for _, rel := range f.rels {
 		f.parsed = append(f.parsed, release.Parse(rel.Title))
