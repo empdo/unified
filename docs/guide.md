@@ -249,6 +249,14 @@ with each release's reason and how long it stays, and removes releases from
 it. On the command line, `unified fail <download-id>` blocklists a download
 and looks for another release.
 
+A torrent that was downloaded before, whatever became of it, is not grabbed
+again by itself, also when it turns up under another name: one that failed,
+or was a fake, would otherwise come back. Grab on the releases page still
+takes it, as after its files were deleted: it downloads again under its old
+entry, which keeps what it uploaded before. One still seeding stops seeding
+to download again, and is done at once when its files are all still there.
+One that is downloading, or waiting to, can't be grabbed twice.
+
 Downloads queue: only `max_active_downloads` download at once, the rest wait
 as queued (see [Sharing the network](#sharing-the-network)). Interrupted
 downloads go back in line on the next start.
@@ -287,6 +295,30 @@ It works for as long as the download is in the torrent client, also while it
 seeds; once it is done and no longer seeds, play the file in the library
 instead. Browsers play few of the files releases come as (no MKV), so the
 links are meant for players rather than for opening in a browser.
+
+**In Jellyfin.** With `strm_url` set (Settings → Jellyfin, "Play while
+downloading"), a movie or episode shows in Jellyfin as soon as its download
+starts, and can be played there, in every Jellyfin app, before it is done.
+unified puts a `.strm` file in the library where the video will go, named as
+it will be (`Show - S01E02.strm`), holding the link to play it; Jellyfin
+plays such a file from its link. Once the download is imported the real file
+takes its place. If the download fails or is cancelled, the `.strm` file is
+removed, along with a folder made only for it. This happens also after a
+restart. With a Jellyfin API key set, Jellyfin is told of each change at once.
+Only what has no file in the library yet gets one: an upgrade plays the file
+there until the better one is in.
+
+`strm_url` is unified's address as seen from Jellyfin and from the devices
+people watch on, such as `http://192.168.1.10:8080`. Jellyfin's apps
+usually open the link in a `.strm` themselves and only go through Jellyfin
+when it transcodes, so an address that works only inside Docker's network
+(`http://unified:8080`) won't do. Anyone who can see the file's path in
+Jellyfin (admins, under media info) or plays it can read the link. A
+change applies to downloads that start from then on, and to those running
+when unified next starts.
+
+To Jellyfin the real file is a new item in place of the `.strm` one, so
+where someone stopped watching the `.strm` may not carry over to it.
 
 ## Seeding
 
@@ -769,13 +801,15 @@ exceptions are noted. Negative numbers are refused for the limits.
 | `seerr_origins` | `[]` | Web apps on other sites allowed to call the Seerr API from a browser. |
 | `jellyfin_api_key` | `""` | Jellyfin API key, so unified can tell it about new and deleted files. Empty leaves it to Jellyfin's scans. |
 | `episode_numbering` | `"tmdb"` | `tmdb` or `tvdb`: how episode files are numbered. |
+| `strm_url` | `""` | unified's address as Jellyfin and its apps reach it; when set, what is downloading shows in Jellyfin as a `.strm` file to play while it downloads. Empty: off. |
 
 Notes. `jellyfin_url` is `http://jellyfin:8096` also when the key is left out
 of the file (the address of a container named `jellyfin`); only an empty value
 turns the Seerr API off. `seed_ratio`, `seed_days`, `min_seed_hours`,
 `min_free_gb`, `backup_keep`, `max_download_gb` and the other limits refuse
 negative values; `history_days` must be 0 or at least 30; `alt_schedule` must
-parse; `episode_numbering` must be `tmdb` or `tvdb`; `log_level` and
+parse; `episode_numbering` must be `tmdb` or `tvdb`; `strm_url` must start
+with `http://` or `https://`; `log_level` and
 `log_format` must be one of their values.
 
 ### [naming]

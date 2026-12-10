@@ -515,6 +515,8 @@ export interface Settings {
   seerrOrigins: string[]
   /** How episode files are numbered: as TMDB (Jellyfin's default) or TheTVDB. */
   episodeNumbering: 'tmdb' | 'tvdb'
+  /** unified's address as Jellyfin and its apps reach it, for .strm files of what is downloading; empty: none. */
+  strmUrl: string
   naming: Naming
   subtitles: SubtitleSettings
   /** Limits for people without their own. */
@@ -561,6 +563,8 @@ export interface SettingsUpdate {
   /** Omitted: unchanged. */
   seerrOrigins?: string[]
   episodeNumbering: 'tmdb' | 'tvdb'
+  /** unified's address as Jellyfin and its apps reach it, for .strm files of what is downloading; empty: none. */
+  strmUrl: string
   naming: Naming
   subtitles: SubtitleSettings
   requests: RequestLimits

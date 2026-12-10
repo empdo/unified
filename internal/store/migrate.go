@@ -81,6 +81,10 @@ var migrations = []migration{
 	// 17: the secret in a download's stream links, which players open
 	// without signing in; '' until a link is first asked for.
 	statements(`ALTER TABLE downloads ADD COLUMN stream_token TEXT NOT NULL DEFAULT ''`),
+	// 18: the .strm files a download put in the library for Jellyfin to
+	// play it from while it downloads, one path a line, so they are
+	// removed once it is done, also after a restart; '' for none.
+	statements(`ALTER TABLE downloads ADD COLUMN strm_files TEXT NOT NULL DEFAULT ''`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

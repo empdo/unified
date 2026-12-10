@@ -36,6 +36,23 @@ export default function JellyfinTab(props: {
       </Section>
 
       <Section
+        title="Play while downloading"
+        hint="What starts downloading shows in Jellyfin at once and can be played there before the download is done, as a .strm file in the library that the real file replaces once it is imported."
+      >
+        <Field
+          label="unified's address for Jellyfin"
+          help="As Jellyfin and the apps people watch in reach unified, such as http://192.168.1.10:8080: apps often open it themselves, so it must work from them too, not only from Jellyfin's container. Empty turns it off. Changes apply to downloads that start from then on."
+        >
+          <input
+            type="url"
+            placeholder="http://192.168.1.10:8080"
+            value={form.strmUrl}
+            onChange={(e) => update({ strmUrl: e.target.value })}
+          />
+        </Field>
+      </Section>
+
+      <Section
         title="Folders and file names"
         hint="Much anime is one long season on TMDB and split into seasons on TheTVDB: Frieren's 29th episode is S01E29 on one and S02E01 on the other. Files must be numbered as your Jellyfin numbers episodes, or it matches them to the wrong ones. Unified shows seasons the TheTVDB way either way."
       >

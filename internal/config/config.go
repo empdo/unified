@@ -118,6 +118,12 @@ type Config struct {
 	// or "tvdb", as with Jellyfin's TheTVDB plugin. They differ for much
 	// anime, which TMDB keeps in one long season and TVDB splits.
 	EpisodeNumbering string `toml:"episode_numbering"`
+	// unified's address as Jellyfin and its apps reach it, such as
+	// "http://192.168.1.10:8080". When set, a movie or episode that is
+	// downloading shows in Jellyfin at once, as a .strm file with a link to
+	// play it while it downloads, until the real file takes its place.
+	// Empty: no .strm files.
+	StrmURL string `toml:"strm_url"`
 	// How folders and files in the library are named; see Naming.
 	Naming Naming `toml:"naming"`
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
@@ -561,6 +567,12 @@ jellyfin_api_key = ""
 # episodes by default, or "tvdb" (Show - S02E01), as with Jellyfin's TheTVDB
 # plugin. They differ for much anime, which TMDB keeps in one long season.
 episode_numbering = "tmdb"
+# unified's address as Jellyfin and its apps reach it, such as
+# "http://192.168.1.10:8080". When set, what is downloading shows in Jellyfin
+# at once and can be played there while it downloads (as a .strm file, until
+# the real file takes its place). Apps often open the address themselves, so
+# it must work from them too, not only from Jellyfin. Empty turns it off.
+strm_url = ""
 
 # How library folders and files are named, of {Title}, {Year}, {Season},
 # {Episode}, {Season:00}, {Episode:00}, {EpisodeTitle}, {Quality},
@@ -785,6 +797,10 @@ func (c *Config) normalize() error {
 	}
 	if c.Requests.SeasonDays == 0 {
 		c.Requests.SeasonDays = DefaultQuotaDays
+	}
+	c.StrmURL = strings.TrimRight(strings.TrimSpace(c.StrmURL), "/")
+	if c.StrmURL != "" && !strings.HasPrefix(c.StrmURL, "http://") && !strings.HasPrefix(c.StrmURL, "https://") {
+		return fmt.Errorf("strm_url must start with http:// or https://")
 	}
 	switch c.EpisodeNumbering {
 	case "":

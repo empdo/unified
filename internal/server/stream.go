@@ -13,7 +13,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -76,8 +75,8 @@ func (s *server) streamFiles(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		v.Files = append(v.Files, streamFile{
-			Index: i, Name: fileName(f), Size: f.Length(), Done: f.BytesCompleted(),
-			URL: "stream/" + token + "/" + strconv.Itoa(i) + "/" + url.PathEscape(fileName(f)),
+			Index: i, Name: engine.FileName(f), Size: f.Length(), Done: f.BytesCompleted(),
+			URL: engine.StreamLink(token, i, engine.FileName(f)),
 		})
 	}
 	writeJSON(w, v)
@@ -96,8 +95,6 @@ func playable(t *torrent.Torrent) []*torrent.File {
 	}
 	return out
 }
-
-func fileName(f *torrent.File) string { return path.Base(f.DisplayPath()) }
 
 // streamTorrent finds the torrent a stream link is for. It answers the
 // request itself, and returns nil, when there is none.
@@ -142,7 +139,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// The name in the link is for the player to show; the file is the one
 	// at its place in the torrent, whatever the name says.
-	http.ServeContent(w, r, fileName(f), time.Time{}, sized{reader, f.Length()})
+	http.ServeContent(w, r, engine.FileName(f), time.Time{}, sized{reader, f.Length()})
 }
 
 // streamPlaylist lists a download's playable files as an .m3u playlist,
@@ -158,7 +155,7 @@ func (s *server) streamPlaylist(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("#EXTM3U\n")
 	for i, f := range playable(t) {
 		if f != nil {
-			fmt.Fprintf(&b, "#EXTINF:-1,%s\n%d/%s\n", strings.ReplaceAll(fileName(f), "\n", " "), i, url.PathEscape(fileName(f)))
+			fmt.Fprintf(&b, "#EXTINF:-1,%s\n%d/%s\n", strings.ReplaceAll(engine.FileName(f), "\n", " "), i, url.PathEscape(engine.FileName(f)))
 		}
 	}
 	w.Header().Set("Content-Type", "audio/x-mpegurl")

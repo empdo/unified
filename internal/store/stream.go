@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"strings"
 )
 
 // StreamToken returns the secret in a download's stream links, making one
@@ -50,4 +51,31 @@ func (s *Store) oneDownload(where string, arg any) (Download, error) {
 		return Download{}, sql.ErrNoRows
 	}
 	return ds[0], nil
+}
+
+// SetStrmFiles records the .strm files a download put in the library; nil
+// when it has none (left).
+func (s *Store) SetStrmFiles(downloadID int64, paths []string) error {
+	_, err := s.db.Exec(`UPDATE downloads SET strm_files = ? WHERE id = ?`, strings.Join(paths, "\n"), downloadID)
+	return err
+}
+
+// StrmFiles returns, by download, the .strm files downloads put in the
+// library that are still there.
+func (s *Store) StrmFiles() (map[int64][]string, error) {
+	rows, err := s.db.Query(`SELECT id, strm_files FROM downloads WHERE strm_files != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var id int64
+		var paths string
+		if err := rows.Scan(&id, &paths); err != nil {
+			return nil, err
+		}
+		out[id] = strings.Split(paths, "\n")
+	}
+	return out, rows.Err()
 }

@@ -156,42 +156,67 @@ func IsVideo(path string) bool {
 	return videoExts[filepath.Ext(base)] && !strings.Contains(base, "sample")
 }
 
+// Placement is where Import puts a download's video for an item.
+type Placement struct {
+	Result
+	// The video's place in the download's files.
+	File int
+}
+
+// Plan tells which of a download's videos Import would place for each of
+// the given items, and where, without placing anything: for each item that
+// one of them matches, in the order of items.
+func Plan(cfg *config.Config, m store.Media, items []store.Item, torrentName string, files []File) []Placement {
+	videos := 0
+	for _, f := range files {
+		if IsVideo(f.Path) {
+			videos++
+		}
+	}
+	// The largest matching file for each item.
+	chosen := map[int64]int{}
+	for i, v := range files {
+		if !IsVideo(v.Path) {
+			continue
+		}
+		for _, it := range items {
+			if j, ok := chosen[it.ID]; matches(m, it, v, torrentName, videos) && (!ok || v.Size >= files[j].Size) {
+				chosen[it.ID] = i
+			}
+		}
+	}
+	var out []Placement
+	for _, it := range items {
+		i, ok := chosen[it.ID]
+		if !ok {
+			continue
+		}
+		dest, root := destination(cfg, m, it, filepath.Ext(files[i].Path), torrentName)
+		out = append(out, Placement{Result: Result{ItemID: it.ID, Dest: dest, Root: root}, File: i})
+	}
+	return out
+}
+
 // Import links the video files that match the given items into the library,
 // along with the subtitle files that come with them, and reports which items
 // were satisfied.
 func Import(cfg *config.Config, m store.Media, items []store.Item, torrentName string, files []File) ([]Result, error) {
-	var videos []File
-	for _, f := range files {
-		if IsVideo(f.Path) {
-			videos = append(videos, f)
-		}
-	}
-
-	// Pick the largest matching file for each item.
+	plan := Plan(cfg, m, items, torrentName, files)
 	chosen := map[int64]File{}
-	for _, v := range videos {
-		for _, it := range items {
-			if matches(m, it, v, torrentName, len(videos)) && v.Size >= chosen[it.ID].Size {
-				chosen[it.ID] = v
-			}
-		}
+	for _, p := range plan {
+		chosen[p.ItemID] = files[p.File]
 	}
-
 	subs := subtitlesFor(m, items, chosen, files)
 
 	var out []Result
-	for _, it := range items {
-		v, ok := chosen[it.ID]
-		if !ok {
-			continue
-		}
-		dest, root := destination(cfg, m, it, filepath.Ext(v.Path), torrentName)
+	for _, p := range plan {
+		it, v, dest, root := p.ItemID, files[p.File], p.Dest, p.Root
 		if err := link(filepath.Join(cfg.DownloadDir, v.Path), dest); err != nil {
 			return out, fmt.Errorf("importing %s: %w", v.Path, err)
 		}
 		stem := strings.TrimSuffix(dest, filepath.Ext(dest))
 		taken := map[string]bool{}
-		for _, sub := range subs[it.ID] {
+		for _, sub := range subs[it] {
 			name := subtitleName(stem, v.Path, sub.Path, taken)
 			if err := link(filepath.Join(cfg.DownloadDir, sub.Path), name); err != nil {
 				return out, fmt.Errorf("importing %s: %w", sub.Path, err)
@@ -205,7 +230,7 @@ func Import(cfg *config.Config, m store.Media, items []store.Item, torrentName s
 				os.Remove(old)
 			}
 		}
-		out = append(out, Result{ItemID: it.ID, Dest: dest, Root: root})
+		out = append(out, Result{ItemID: it, Dest: dest, Root: root})
 	}
 	return out, nil
 }
