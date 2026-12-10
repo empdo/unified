@@ -5,9 +5,9 @@ import type { DownloadFolder, Indexer, Naming, Profile, Quality, RequestLimits, 
 export interface Form {
   tmdbKey: string
   traktClientId: string
-  indexers: Indexer[]
+  indexers: Keyed<Indexer>[]
   quality: Quality
-  profiles: Profile[]
+  profiles: Keyed<Profile>[]
   seedRatio: number
   seedWhileInLibrary: boolean
   seedDays: number
@@ -26,6 +26,21 @@ export interface Form {
   newPassword: string
   removePassword: boolean
 }
+
+/** A row of a list in the form, with a key of its own in the page: React
+ * keys and the state of a row follow the row, not its place in the list.
+ * Never sent to the server. */
+export type Keyed<T> = T & { rowId: string }
+
+/** The keys of rows as they were loaded, by place. */
+export const keyRows = <T,>(rows: T[]): Keyed<T>[] => rows.map((row, i) => ({ ...row, rowId: `saved-${i}` }))
+
+let added = 0
+/** A key for a row added in the form. */
+export const newRowId = () => `new-${++added}`
+
+/** The rows without their keys, as the server takes them. */
+export const unkeyRows = <T,>(rows: Keyed<T>[]): T[] => rows.map(({ rowId, ...row }) => row as T)
 
 /** Changes some fields of a part of the form, leaving the rest as it was. */
 export type Update<T> = (change: Partial<T>) => void

@@ -4,7 +4,7 @@ import { Notice, Spinner } from '../components'
 import { useAction, useData } from '../hooks'
 import { StatusContext } from '../status'
 import { href } from '../router'
-import type { Form } from './settings/form'
+import { keyRows, unkeyRows, type Form } from './settings/form'
 import SourcesTab from './settings/SourcesTab'
 import QualityTab from './settings/QualityTab'
 import DownloadsTab from './settings/DownloadsTab'
@@ -17,9 +17,9 @@ import SystemTab from './settings/SystemTab'
 const toForm = (s: Settings): Form => ({
   tmdbKey: s.tmdbKey,
   traktClientId: s.traktClientId,
-  indexers: s.indexers,
+  indexers: keyRows(s.indexers),
   quality: s.quality,
-  profiles: s.profiles,
+  profiles: keyRows(s.profiles),
   seedRatio: s.seedRatio,
   seedWhileInLibrary: s.seedWhileInLibrary,
   seedDays: s.seedDays,
@@ -109,14 +109,14 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
       api.saveSettings({
         tmdbKey: form.tmdbKey.trim(),
         traktClientId: form.traktClientId.trim(),
-        indexers: form.indexers.map((ix) => ({ ...ix, name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
+        indexers: unkeyRows(form.indexers).map((ix) => ({ ...ix, name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
         quality: {
           ...form.quality,
           resolutions: form.profiles[0]?.resolutions ?? [],
           maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0,
           maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0,
         },
-        profiles: form.profiles.map((p) => ({ ...p, name: p.name.trim() })),
+        profiles: unkeyRows(form.profiles).map((p) => ({ ...p, name: p.name.trim() })),
         seedRatio: form.seedRatio,
         seedWhileInLibrary: form.seedWhileInLibrary,
         seedDays: form.seedDays,
