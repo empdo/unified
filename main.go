@@ -4,7 +4,9 @@ package main
 import (
 	"bufio"
 	"context"
+	"embed"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 	"unified/internal/library"
 	"unified/internal/release"
 	"unified/internal/runner"
+	"unified/internal/server"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 )
@@ -341,4 +344,26 @@ func cmdRun(ctx context.Context, cfg *config.Config, st *store.Store, seed bool)
 		r.Logf("running until Ctrl-C; finished downloads keep seeding")
 	}
 	return r.Run(seed)
+}
+
+// The React app in ui/, built with `pnpm build`. Everything is served under
+// relative paths, so it also works behind a path prefix, as Home Assistant
+// ingress uses.
+//
+//go:embed all:ui/dist
+var uiFiles embed.FS
+
+func cmdServe(ctx context.Context, st *store.Store, args []string) error {
+	addr := "127.0.0.1:8080"
+	switch {
+	case len(args) == 2 && args[0] == "--addr":
+		addr = args[1]
+	case len(args) != 0:
+		return fmt.Errorf("usage: unified serve [--addr host:port]")
+	}
+	ui, err := fs.Sub(uiFiles, "ui/dist")
+	if err != nil {
+		return err
+	}
+	return server.Serve(ctx, st, addr, ui)
 }

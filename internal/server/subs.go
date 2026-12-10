@@ -1,4 +1,4 @@
-package main
+package server
 
 // Subtitles for what is in the library, as Bazarr does: right after an
 // import, and again now and then while a wanted language is missing, unified

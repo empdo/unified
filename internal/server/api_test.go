@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"encoding/json"
@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"unified/internal/config"
@@ -48,11 +49,16 @@ listen_port = 0
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	s := &server{conf: conf, st: st, run: r}
+	s := &server{conf: conf, st: st, run: r, ui: testUI}
 	s.subs = newSubtitler(conf.Get, st, s.run.Logf, s.run.Warnf)
 	s.jelly = newJellyfinSync(conf.Get, s.run.Warnf)
 	s.subs.changed = s.jelly.Changed
 	return s, s.routes()
+}
+
+// testUI stands in for the built web UI, which main embeds.
+var testUI = fstest.MapFS{
+	"index.html": {Data: []byte(`<!doctype html><title>unified</title><div id="root"></div>`)},
 }
 
 // do sends a request as the web UI does, opened at localhost: without a

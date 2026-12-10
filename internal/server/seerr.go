@@ -1,4 +1,4 @@
-package main
+package server
 
 // A part of Seerr's API (https://github.com/seerr-team/seerr), so apps made
 // for Seerr, such as mako and Streamyfin, can search for movies and shows

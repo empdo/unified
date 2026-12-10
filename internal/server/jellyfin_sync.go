@@ -1,4 +1,4 @@
-package main
+package server
 
 // Telling Jellyfin about files unified adds, changes and deletes (imports,
 // subtitles, deletions), as Radarr and Sonarr do, so they show up at once

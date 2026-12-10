@@ -1,4 +1,4 @@
-package main
+package server
 
 // Signing in to the web UI with an OpenID Connect provider: the
 // authorization code flow with PKCE, a state bound to the browser by a

@@ -1,11 +1,14 @@
-package main
+// Package server is unified's web side: the API the web UI uses, the part
+// of Seerr's API that request apps use, signing in, and what runs beside
+// the download loop (list syncs, subtitles, Jellyfin updates). Serve runs it
+// all.
+package server
 
 import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,17 +42,12 @@ import (
 	"unified/internal/torznab"
 )
 
-// The React app in ui/, built with `pnpm build`. Everything is served under
-// relative paths, so it also works behind a path prefix, as Home Assistant
-// ingress uses.
-//
-//go:embed all:ui/dist
-var uiFiles embed.FS
-
 type server struct {
 	conf *config.Live
 	st   *store.Store
 	run  *runner.Runner
+	// The web UI's files: index.html and its assets.
+	ui fs.FS
 
 	// One list sync, and one scan of the library folders, at a time.
 	listsMu sync.Mutex
@@ -75,14 +73,9 @@ type server struct {
 	guesses guessLimiter
 }
 
-func cmdServe(ctx context.Context, st *store.Store, args []string) error {
-	addr := "127.0.0.1:8080"
-	switch {
-	case len(args) == 2 && args[0] == "--addr":
-		addr = args[1]
-	case len(args) != 0:
-		return fmt.Errorf("usage: unified serve [--addr host:port]")
-	}
+// Serve runs unified as a service until ctx ends: the download loop, the
+// web UI (its files in ui) and API at addr, and what runs beside them.
+func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	conf, err := config.NewLive(config.DefaultPath())
 	if err != nil {
 		return err
@@ -97,7 +90,7 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 		return err
 	}
 	defer r.Close()
-	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.Logf, r.Warnf), jelly: newJellyfinSync(conf.Get, r.Warnf)}
+	s := &server{conf: conf, st: st, run: r, ui: ui, subs: newSubtitler(conf.Get, st, r.Logf, r.Warnf), jelly: newJellyfinSync(conf.Get, r.Warnf)}
 	s.exposed = !loopbackOnly(ln.Addr())
 	r.OnImported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
 	r.OnChanged = s.jelly.Changed
@@ -171,8 +164,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("no such API endpoint"))
 	})
-	dist, _ := fs.Sub(uiFiles, "ui/dist")
-	api.Handle("/", http.FileServerFS(dist))
+	api.Handle("/", http.FileServerFS(s.ui))
 
 	// Browsers send the web UI's password, or its sign-in cookie, along with
 	// requests made by pages on any site, so a page elsewhere could change

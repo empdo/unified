@@ -1,4 +1,4 @@
-package main
+package server
 
 // A limit on wrong passwords, so nobody can try password after password:
 // the web UI's, and Jellyfin's through the Seerr API. Each address may get
