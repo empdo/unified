@@ -1,4 +1,4 @@
-package main
+package runner
 
 // Checks before downloading: free space, the VPN, and whether a release
 // fits.
@@ -13,7 +13,7 @@ import (
 
 // available is the free space for downloads, less what the active and
 // queued downloads still need.
-func (r *runner) available() (uint64, error) {
+func (r *Runner) available() (uint64, error) {
 	free, err := disk.Free(r.cfg().DownloadDir)
 	if err != nil {
 		return 0, err
@@ -30,11 +30,11 @@ func (r *runner) available() (uint64, error) {
 }
 
 // minFree is the space to keep free for downloads, 0 when not checked.
-func (r *runner) minFree() uint64 { return uint64(r.cfg().MinFreeGB * (1 << 30)) }
+func (r *Runner) minFree() uint64 { return uint64(r.cfg().MinFreeGB * (1 << 30)) }
 
 // checkDisk updates the disk status, logging and notifying when space runs
 // low or recovers, and reports whether new downloads may start.
-func (r *runner) checkDisk() bool {
+func (r *Runner) checkDisk() bool {
 	c := r.cfg()
 	d := DiskStatus{
 		Volumes: disk.Volumes([]disk.Dir{
@@ -61,10 +61,10 @@ func (r *runner) checkDisk() bool {
 	if changed && d.Low {
 		msg := fmt.Sprintf("Only %s free for downloads, less than the %s to keep free. Nothing new is downloaded until there is more space.",
 			engine.Size(int64(avail)), engine.Size(int64(d.MinFree)))
-		r.warnf("%s", msg)
+		r.Warnf("%s", msg)
 		r.notify("Low on disk space", msg)
 	} else if changed {
-		r.logf("enough free space again (%s), downloads resume", engine.Size(int64(avail)))
+		r.Logf("enough free space again (%s), downloads resume", engine.Size(int64(avail)))
 	}
 	return !d.Low
 }
@@ -72,7 +72,7 @@ func (r *runner) checkDisk() bool {
 // checkVPN updates the VPN status, logging changes, and reports whether
 // torrents can run. While the VPN is down they are paused: nothing new is
 // grabbed and the dead/stalled timers are held.
-func (r *runner) checkVPN() bool {
+func (r *Runner) checkVPN() bool {
 	_, err := r.eng.VPN()
 	msg := ""
 	if err != nil {
@@ -83,10 +83,10 @@ func (r *runner) checkVPN() bool {
 	r.vpnErr = msg
 	r.mu.Unlock()
 	if changed && err != nil {
-		r.warnf("VPN down, torrents paused: %v", err)
+		r.Warnf("VPN down, torrents paused: %v", err)
 		r.notify("VPN down", fmt.Sprintf("Torrents are paused until it is back: %v", err))
 	} else if changed {
-		r.logf("VPN is back up, torrents resumed")
+		r.Logf("VPN is back up, torrents resumed")
 		r.notify("VPN back up", "Torrents resumed.")
 	}
 	if err != nil {
@@ -102,7 +102,7 @@ func (r *runner) checkVPN() bool {
 // free, and fits within the download folder's limit, making room there
 // when it can; if not, it says why. Unknown sizes and space are given the
 // benefit of the doubt.
-func (r *runner) fits(size int64) (bool, string) {
+func (r *Runner) fits(size int64) (bool, string) {
 	if size <= 0 {
 		return true, ""
 	}

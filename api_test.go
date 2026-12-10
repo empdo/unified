@@ -1,8 +1,8 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"unified/internal/config"
+	"unified/internal/runner"
 	"unified/internal/store"
 )
 
@@ -26,6 +27,7 @@ download_dir = "` + dir + `/downloads"
 movies_dir = "` + dir + `/movies"
 tv_dir = "` + dir + `/tv"
 password = "` + password + `"
+listen_port = 0
 `
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -39,9 +41,16 @@ password = "` + password + `"
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	s := &server{conf: conf, st: st, run: &runner{wake: make(chan struct{}, 1)}}
-	s.subs = newSubtitler(conf.Get, st, s.run.logf, s.run.warnf)
-	s.jelly = newJellyfinSync(conf.Get, s.run.warnf)
+	// A real runner, whose loop runs only where a test starts it (see
+	// newSeerrServer); its context ends before the cleanups close it.
+	r, err := runner.New(t.Context(), conf.Get, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	s := &server{conf: conf, st: st, run: r}
+	s.subs = newSubtitler(conf.Get, st, s.run.Logf, s.run.Warnf)
+	s.jelly = newJellyfinSync(conf.Get, s.run.Warnf)
 	s.subs.changed = s.jelly.Changed
 	return s, s.routes()
 }
@@ -62,7 +71,7 @@ func do(h http.Handler, method, path, body, password string) *httptest.ResponseR
 }
 
 func TestLoginAndHealth(t *testing.T) {
-	s, h := newTestServer(t, "hunter2")
+	_, h := newTestServer(t, "hunter2")
 	for _, c := range []struct {
 		path, password string
 		want           int
@@ -77,9 +86,8 @@ func TestLoginAndHealth(t *testing.T) {
 			t.Errorf("GET %s with %q: %d, want %d", c.path, c.password, got, c.want)
 		}
 	}
-	s.run.vpnErr = `VPN interface "wg0" not found`
-	if got := do(h, "GET", "/health", "", "").Code; got != 503 {
-		t.Errorf("health with VPN down: %d, want 503", got)
+	if code, msg := healthOf(runner.Status{VPNErr: `VPN interface "wg0" not found`}); code != 503 || msg != `VPN interface "wg0" not found` {
+		t.Errorf("health with VPN down: %d %q, want 503", code, msg)
 	}
 }
 
@@ -197,52 +205,59 @@ func TestSeerrOriginsSetting(t *testing.T) {
 	}
 }
 
+// startLoop runs the server's runner loop, as serve does, until the test's
+// context ends, which is before the cleanups close the runner.
+func startLoop(t *testing.T, s *server) {
+	done := make(chan error, 1)
+	go func() { done <- s.run.Run(true) }()
+	t.Cleanup(func() {
+		if err := <-done; err != nil {
+			t.Errorf("loop: %v", err)
+		}
+	})
+}
+
 func TestGrabRelease(t *testing.T) {
 	s, h := newTestServer(t, "")
-	// Stand in for the runner loop: accept every grab and remember its items.
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	s.run.ctx, s.run.grabs = ctx, make(chan grabRequest)
-	got := make(chan []int64, 1)
-	go func() {
-		for g := range s.run.grabs {
-			got <- g.items
-			g.reply <- nil
-		}
-	}()
+	startLoop(t, s)
 
 	id, _ := s.st.AddMedia(store.Media{Kind: "show", TMDBID: 95396, Title: "Severance", Year: 2022})
 	s.st.UpsertItem(id, 1, 1, "", "2022-02-18", false)
 	s.st.UpsertItem(id, 1, 2, "", "2022-02-25", true)
 	s.st.UpsertItem(id, 1, 3, "", "2999-01-01", true) // not aired
 	s.st.UpsertItem(id, 2, 1, "", "2025-01-17", true)
-	items, _ := s.st.Items(id)
-	ids := map[[2]int]int64{}
-	for _, it := range items {
-		ids[[2]int{it.Season, it.Episode}] = it.ID
-	}
-
+	hash := 0
 	grab := func(season, episode int) *httptest.ResponseRecorder {
-		body, _ := json.Marshal(map[string]any{"media": id, "season": season, "episode": episode, "title": "Severance.S01.1080p-GRP", "link": "magnet:?xt=urn:btih:x"})
+		hash++
+		link := fmt.Sprintf("magnet:?xt=urn:btih:%040x", hash)
+		body, _ := json.Marshal(map[string]any{"media": id, "season": season, "episode": episode, "title": "Severance.S01.1080p-GRP", "link": link})
 		return do(h, "POST", "/api/releases/grab", string(body), "")
+	}
+	// The episodes a grab covered are downloading, from the same download.
+	covered := func() map[[2]int]int64 {
+		out := map[[2]int]int64{}
+		items, _ := s.st.Items(id)
+		for _, it := range items {
+			if it.State == store.Downloading {
+				out[[2]int{it.Season, it.Episode}] = it.Download.Int64
+			}
+		}
+		return out
 	}
 	if w := grab(1, 0); w.Code != 204 {
 		t.Fatalf("season grab: %d %s", w.Code, w.Body.String())
 	}
-	if g := <-got; len(g) != 2 || g[0] != ids[[2]int{1, 1}] || g[1] != ids[[2]int{1, 2}] {
+	if g := covered(); len(g) != 2 || g[[2]int{1, 1}] == 0 || g[[2]int{1, 1}] != g[[2]int{1, 2}] {
 		t.Errorf("season grab covered %v, want the two aired episodes of season 1", g)
 	}
 	if w := grab(2, 1); w.Code != 204 {
 		t.Fatalf("episode grab: %d %s", w.Code, w.Body.String())
 	}
-	if g := <-got; len(g) != 1 || g[0] != ids[[2]int{2, 1}] {
-		t.Errorf("episode grab covered %v, want S02E01", g)
+	if g := covered(); len(g) != 3 || g[[2]int{2, 1}] == 0 || g[[2]int{2, 1}] == g[[2]int{1, 1}] {
+		t.Errorf("episode grab covered %v, want S02E01 as well", g)
 	}
 
 	// An episode that is already downloading is left out.
-	if _, err := s.st.CreateDownload("abc", "x", "magnet:", []int64{ids[[2]int{2, 1}]}); err != nil {
-		t.Fatal(err)
-	}
 	if w := grab(2, 1); w.Code != 409 {
 		t.Errorf("grab of a downloading episode: %d, want 409", w.Code)
 	}

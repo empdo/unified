@@ -138,7 +138,7 @@ func (s *server) seasonSplit(tmdbID int) *seasonSplit {
 
 	sp, err := fetchSeasonSplit(tmdb.New(s.conf.Get().TMDBKey), tmdbID)
 	if err != nil {
-		s.run.warnf("could not look up how TMDB groups the seasons of show %d: %v", tmdbID, err)
+		s.run.Warnf("could not look up how TMDB groups the seasons of show %d: %v", tmdbID, err)
 		return nil
 	}
 	c.mu.Lock()

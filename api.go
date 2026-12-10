@@ -33,6 +33,7 @@ import (
 	"unified/internal/library"
 	"unified/internal/notify"
 	"unified/internal/release"
+	"unified/internal/runner"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 	"unified/internal/torznab"
@@ -48,7 +49,7 @@ var uiFiles embed.FS
 type server struct {
 	conf *config.Live
 	st   *store.Store
-	run  *runner
+	run  *runner.Runner
 
 	// One list sync, and one scan of the library folders, at a time.
 	listsMu sync.Mutex
@@ -90,28 +91,28 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	r, err := newRunner(ctx, conf.Get, st)
+	r, err := runner.New(ctx, conf.Get, st)
 	if err != nil {
 		ln.Close()
 		return err
 	}
 	defer r.Close()
-	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.logf, r.warnf), jelly: newJellyfinSync(conf.Get, r.warnf)}
+	s := &server{conf: conf, st: st, run: r, subs: newSubtitler(conf.Get, st, r.Logf, r.Warnf), jelly: newJellyfinSync(conf.Get, r.Warnf)}
 	s.exposed = !loopbackOnly(ln.Addr())
-	r.imported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
-	r.changed = s.jelly.Changed
+	r.OnImported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
+	r.OnChanged = s.jelly.Changed
 	s.subs.changed = s.jelly.Changed
 	srv := &http.Server{Handler: s.routes()}
 	go srv.Serve(ln)
 	go s.fillArt(ctx)
 	go s.syncListsEvery(ctx, listInterval)
 	go s.subs.sweepEvery(ctx, subtitleSweep)
-	r.logf("web UI at http://%s", ln.Addr())
+	r.Logf("web UI at http://%s", ln.Addr())
 	if c := conf.Get(); s.exposed && c.Password == "" && !c.OIDC.Enabled() && !c.AllowNoPassword {
-		r.warnf("the web UI is reachable from the network but has no password, so it is not served: %s", setPasswordHint)
+		r.Warnf("the web UI is reachable from the network but has no password, so it is not served: %s", setPasswordHint)
 	}
 
-	err = r.loop(true)
+	err = r.Run(true)
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdown)
@@ -319,18 +320,27 @@ func localHost(host string) bool {
 // health is for container health checks: 200 while torrents can run, 503
 // while the VPN is down.
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
-	if st := s.run.Snapshot(); st.VPNErr != "" {
-		http.Error(w, st.VPNErr, http.StatusServiceUnavailable)
+	code, msg := healthOf(s.run.Snapshot())
+	if code != http.StatusOK {
+		http.Error(w, msg, code)
 		return
 	}
-	fmt.Fprintln(w, "ok")
+	fmt.Fprintln(w, msg)
+}
+
+// healthOf is the answer to a health check, given where the runner stands.
+func healthOf(st runner.Status) (code int, msg string) {
+	if st.VPNErr != "" {
+		return http.StatusServiceUnavailable, st.VPNErr
+	}
+	return http.StatusOK, "ok"
 }
 
 // record adds an event to the history. A failure is only logged: the
 // history is a record of what happened, not what makes it happen.
 func (s *server) record(event string, mediaID int64, title, detail string) {
 	if err := s.st.AddEvent(event, mediaID, title, detail); err != nil {
-		s.run.warnf("could not add to the history: %v", err)
+		s.run.Warnf("could not add to the history: %v", err)
 	}
 }
 
@@ -393,13 +403,13 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if st.Active == nil {
-		st.Active = []Progress{}
+		st.Active = []runner.Progress{}
 	}
 	if st.Seeding == nil {
-		st.Seeding = []Progress{}
+		st.Seeding = []runner.Progress{}
 	}
 	if st.Queued == nil {
-		st.Queued = []Progress{}
+		st.Queued = []runner.Progress{}
 	}
 	if st.Log == nil {
 		st.Log = []string{}
@@ -471,7 +481,7 @@ func (s *server) unblock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, n := range req.Names {
-		s.run.logf("took %s off the blocklist", n)
+		s.run.Logf("took %s off the blocklist", n)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -546,7 +556,7 @@ type itemView struct {
 	// The download bringing it, while it is downloading.
 	DownloadID int64 `json:"downloadId,omitempty"`
 	// Where the search for it stands, while it is wanted.
-	Search *ItemSearch `json:"search,omitempty"`
+	Search *runner.ItemSearch `json:"search,omitempty"`
 	// Its subtitles, once in the library.
 	Subtitles *subtitleView `json:"subtitles,omitempty"`
 }
@@ -841,11 +851,11 @@ func (s *server) fillArt(ctx context.Context) {
 		}
 		d, err := tmdb.New(key).Details(m.Kind, m.TMDBID)
 		if err != nil {
-			s.run.warnf("could not fetch poster for %s: %v", m.Title, err)
+			s.run.Warnf("could not fetch poster for %s: %v", m.Title, err)
 			continue
 		}
 		if err := s.st.SetArt(m.ID, d.Poster, d.Overview); err != nil {
-			s.run.warnf("could not save the poster of %s: %v", m.Title, err)
+			s.run.Warnf("could not save the poster of %s: %v", m.Title, err)
 		}
 	}
 }
@@ -1282,7 +1292,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	s.run.logf("settings saved")
+	s.run.Logf("settings saved")
 	s.run.Wake()
 	go s.fillArt(context.Background())
 	w.WriteHeader(http.StatusNoContent)
@@ -1398,7 +1408,7 @@ func (s *server) debugPeers(w http.ResponseWriter, r *http.Request) {
 "last helpful" is when they last sent us useful data.
 
 `)
-	s.run.eng.WriteStatus(w)
+	s.run.Engine().WriteStatus(w)
 }
 
 // oidcIssuer is the provider the web UI signs in with, "" without OIDC.
@@ -1570,7 +1580,7 @@ func (s *server) setProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.run.logf("%s now uses the %s quality profile", m.Title, s.conf.Get().Profile(req.Profile).Name)
+	s.run.Logf("%s now uses the %s quality profile", m.Title, s.conf.Get().Profile(req.Profile).Name)
 	s.run.Wake()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1605,7 +1615,7 @@ func (s *server) upgradeMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(ids) > 0 {
-		s.run.logf("%s: looking for better quality for %d files", m.Title, len(ids))
+		s.run.Logf("%s: looking for better quality for %d files", m.Title, len(ids))
 		s.run.Wake()
 	}
 	writeJSON(w, map[string]int{"items": len(ids)})

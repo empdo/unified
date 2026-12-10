@@ -1,4 +1,4 @@
-package main
+package runner
 
 // What the web UI shows of the runner: downloads in progress, seeds, the
 // queue, searches, disk and transfer totals.
@@ -108,7 +108,7 @@ type DiskStatus struct {
 	Error         string `json:"error,omitempty"`
 }
 
-func (r *runner) Snapshot() Status {
+func (r *Runner) Snapshot() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	queued := 0
@@ -130,7 +130,7 @@ func (r *runner) Snapshot() Status {
 }
 
 // Searches returns where the searches for wanted items stand, by item.
-func (r *runner) Searches() map[int64]ItemSearch {
+func (r *Runner) Searches() map[int64]ItemSearch {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return maps.Clone(r.searches)
@@ -138,7 +138,7 @@ func (r *runner) Searches() map[int64]ItemSearch {
 
 // setSearch records where the search for some items stands; an empty state
 // forgets them.
-func (r *runner) setSearch(items []store.Item, state, note string) {
+func (r *Runner) setSearch(items []store.Item, state, note string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, it := range items {
@@ -152,7 +152,7 @@ func (r *runner) setSearch(items []store.Item, state, note string) {
 
 // measureTransfer updates the totals and rates of data moved, and saves
 // them every saveInterval.
-func (r *runner) measureTransfer() {
+func (r *Runner) measureTransfer() {
 	if r.eng == nil {
 		return
 	}
@@ -178,7 +178,7 @@ func (r *runner) measureTransfer() {
 
 // saveTransfers saves the totals of data moved, and what each download in
 // the client has moved.
-func (r *runner) saveTransfers() {
+func (r *Runner) saveTransfers() {
 	if r.eng == nil {
 		return
 	}
@@ -187,7 +187,7 @@ func (r *runner) saveTransfers() {
 		store.TotalDownloaded: down - r.saved[0],
 		store.TotalUploaded:   up - r.saved[1],
 	}); err != nil {
-		r.warnf("could not save transfer totals: %v", err)
+		r.Warnf("could not save transfer totals: %v", err)
 		return
 	}
 	r.saved, r.savedAt = [2]int64{down, up}, time.Now()
@@ -199,14 +199,14 @@ func (r *runner) saveTransfers() {
 	}
 }
 
-func (r *runner) saveDownload(a *activeDownload) {
+func (r *Runner) saveDownload(a *activeDownload) {
 	down, up := a.transferred()
 	if err := r.st.SetTransferred(a.dl.ID, down, up); err != nil {
-		r.warnf("[%d] could not save what it transferred: %v", a.dl.ID, err)
+		r.Warnf("[%d] could not save what it transferred: %v", a.dl.ID, err)
 	}
 }
 
-func (r *runner) publish() {
+func (r *Runner) publish() {
 	var ps []Progress
 	now := time.Now()
 	for _, a := range r.active {

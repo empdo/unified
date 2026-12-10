@@ -1,4 +1,4 @@
-package main
+package runner
 
 // The download folder on its own disk, such as an SSD with the library on an
 // HDD: finished downloads are copied to the library, seed from the download
@@ -29,13 +29,13 @@ const folderUsedLife = 30 * time.Second
 
 // downloadLimit is the most the download folder may hold, in bytes; 0 is
 // no limit.
-func (r *runner) downloadLimit() uint64 {
+func (r *Runner) downloadLimit() uint64 {
 	return uint64(r.cfg().MaxDownloadGB * (1 << 30))
 }
 
 // downloadFolderUsed is the space the download folder takes, measured now
 // and then.
-func (r *runner) downloadFolderUsed() uint64 {
+func (r *Runner) downloadFolderUsed() uint64 {
 	if time.Since(r.folderUsedAt) > folderUsedLife {
 		ctx := r.ctx
 		if ctx == nil {
@@ -51,7 +51,7 @@ func (r *runner) downloadFolderUsed() uint64 {
 }
 
 // stillToCome is what the running and queued downloads have yet to write.
-func (r *runner) stillToCome() uint64 {
+func (r *Runner) stillToCome() uint64 {
 	var n uint64
 	for _, a := range r.active {
 		if engine.HasInfo(a.t) {
@@ -67,7 +67,7 @@ func (r *runner) stillToCome() uint64 {
 // fitsDownloadFolder reports whether a download of size bytes fits within
 // the download folder's limit, making room when it would not and that is
 // allowed and enough.
-func (r *runner) fitsDownloadFolder(size uint64) bool {
+func (r *Runner) fitsDownloadFolder(size uint64) bool {
 	limit := r.downloadLimit()
 	if limit == 0 {
 		return true
@@ -97,7 +97,7 @@ type copyToFree struct {
 // makeRoom frees bytes in the download folder: first the copies of
 // downloads that no longer seed, oldest first, then those still seeding,
 // the most uploaded first. It frees nothing unless that is enough.
-func (r *runner) makeRoom(bytes uint64) bool {
+func (r *Runner) makeRoom(bytes uint64) bool {
 	var leftovers, seeds []copyToFree
 	if dls, err := r.st.Downloads(false); err == nil {
 		for _, dl := range dls {
@@ -136,7 +136,7 @@ func (r *runner) makeRoom(bytes uint64) bool {
 			break
 		}
 		if c.seed != nil {
-			r.logf("[%d] stopped seeding early at ratio %.2f, to make room in the download folder", c.dl.ID, c.ratio)
+			r.Logf("[%d] stopped seeding early at ratio %.2f, to make room in the download folder", c.dl.ID, c.ratio)
 			r.record(store.EventSeeded, c.seed.mediaID, r.mediaTitle(c.seed.mediaID, c.dl.Name),
 				fmt.Sprintf("%s: stopped early at ratio %.2f to make room for a new download", c.dl.Name, c.ratio))
 			r.stopSeed(c.seed)
@@ -149,7 +149,7 @@ func (r *runner) makeRoom(bytes uint64) bool {
 // separateCopy reports whether a download's files are only a copy of what
 // is in the library on another disk: every item it brought has its file
 // there. On the same disk they are hardlinks, which cost nothing, and stay.
-func (r *runner) separateCopy(downloadID int64) bool {
+func (r *Runner) separateCopy(downloadID int64) bool {
 	items, err := r.st.ItemsOfDownload(downloadID)
 	if err != nil || len(items) == 0 {
 		return false
@@ -170,22 +170,22 @@ func (r *runner) separateCopy(downloadID int64) bool {
 
 // dropCopy deletes a download's files from the download folder when they
 // are a separate copy of what the library has, and says how much it freed.
-func (r *runner) dropCopy(dl store.Download, files []string) uint64 {
+func (r *Runner) dropCopy(dl store.Download, files []string) uint64 {
 	if len(files) == 0 || !r.separateCopy(dl.ID) {
 		return 0
 	}
 	size := sizeOf(files)
 	if err := importer.Delete(r.cfg(), nil, files); err != nil {
-		r.warnf("[%d] deleting its copy in the download folder: %v", dl.ID, err)
+		r.Warnf("[%d] deleting its copy in the download folder: %v", dl.ID, err)
 	} else {
-		r.logf("[%d] deleted its copy in the download folder (%s); the library has it", dl.ID, engine.Size(int64(size)))
+		r.Logf("[%d] deleted its copy in the download folder (%s); the library has it", dl.ID, engine.Size(int64(size)))
 	}
 	r.folderUsedAt = time.Time{} // measure again
 	return size
 }
 
 // torrentFiles are a torrent's files in the download folder.
-func (r *runner) torrentFiles(a *activeDownload) []string {
+func (r *Runner) torrentFiles(a *activeDownload) []string {
 	if !engine.HasInfo(a.t) {
 		return nil
 	}
@@ -198,7 +198,7 @@ func (r *runner) torrentFiles(a *activeDownload) []string {
 
 // leftoverFiles are the files left in the download folder by a download
 // that no longer runs: under its name, a folder or a single file.
-func (r *runner) leftoverFiles(dl store.Download) []string {
+func (r *Runner) leftoverFiles(dl store.Download) []string {
 	root := filepath.Join(r.cfg().DownloadDir, dl.Name)
 	if dl.Name == "" || filepath.Dir(root) != filepath.Clean(r.cfg().DownloadDir) {
 		return nil

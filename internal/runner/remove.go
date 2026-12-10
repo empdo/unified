@@ -1,4 +1,4 @@
-package main
+package runner
 
 // Removing movies and shows, deleting their files, and cancelling
 // downloads, which the loop does on request from the web UI.
@@ -29,14 +29,14 @@ type removeRequest struct {
 // Remove stops the downloads of a movie or show. With deleteFiles it also
 // deletes its files, from the library and the download directory, and stops
 // wanting it; with fromLibrary it is removed from the library.
-func (r *runner) Remove(ctx context.Context, media int64, deleteFiles, fromLibrary bool) error {
+func (r *Runner) Remove(ctx context.Context, media int64, deleteFiles, fromLibrary bool) error {
 	return r.request(ctx, removeRequest{media: media, deleteFiles: deleteFiles, fromLibrary: fromLibrary})
 }
 
 // DeleteItems deletes the files of some episodes of a show and stops wanting
 // them. Their downloads are stopped, unless a download still running also
 // brings other episodes; then only those are imported when it finishes.
-func (r *runner) DeleteItems(ctx context.Context, media int64, items []int64) error {
+func (r *Runner) DeleteItems(ctx context.Context, media int64, items []int64) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -46,14 +46,14 @@ func (r *runner) DeleteItems(ctx context.Context, media int64, items []int64) er
 // CancelItems stops the downloads of some items and stops wanting them,
 // deleting what was downloaded. Files in the library stay. A download that
 // also brings other items keeps running for those.
-func (r *runner) CancelItems(ctx context.Context, media int64, items []int64) error {
+func (r *Runner) CancelItems(ctx context.Context, media int64, items []int64) error {
 	if len(items) == 0 {
 		return nil
 	}
 	return r.request(ctx, removeRequest{media: media, items: items, cancel: true})
 }
 
-func (r *runner) request(ctx context.Context, req removeRequest) error {
+func (r *Runner) request(ctx context.Context, req removeRequest) error {
 	req.reply = make(chan error, 1)
 	select {
 	case r.removes <- req:
@@ -70,7 +70,7 @@ func (r *runner) request(ctx context.Context, req removeRequest) error {
 	}
 }
 
-func (r *runner) remove(req removeRequest) error {
+func (r *Runner) remove(req removeRequest) error {
 	if req.items != nil {
 		return r.removeItems(req)
 	}
@@ -130,14 +130,14 @@ func (r *runner) remove(req removeRequest) error {
 			return err
 		}
 		if deleteErr != nil {
-			r.warnf("deleting the files of %s: %v", m.Title, deleteErr)
+			r.Warnf("deleting the files of %s: %v", m.Title, deleteErr)
 			return deleteErr
 		}
-		r.logf("deleted the files of %s", m.Title)
+		r.Logf("deleted the files of %s", m.Title)
 		r.record(store.EventDeleted, m.ID, library.Describe(m, nil), fmt.Sprintf("%d files", len(files)))
 	}
 	if req.fromLibrary {
-		r.logf("removed %s from the library", m.Title)
+		r.Logf("removed %s from the library", m.Title)
 		r.record(store.EventRemoved, m.ID, library.Describe(m, nil), "")
 		return r.st.RemoveMedia(m.ID)
 	}
@@ -145,7 +145,7 @@ func (r *runner) remove(req removeRequest) error {
 }
 
 // removeItems deletes the files of some items of a movie or show.
-func (r *runner) removeItems(req removeRequest) error {
+func (r *Runner) removeItems(req removeRequest) error {
 	removing := map[int64]bool{}
 	for _, id := range req.items {
 		removing[id] = true
@@ -251,10 +251,10 @@ func (r *runner) removeItems(req removeRequest) error {
 			return err
 		}
 		if deleteErr != nil {
-			r.warnf("cancelling the downloads of %s: %v", library.Describe(m, items), deleteErr)
+			r.Warnf("cancelling the downloads of %s: %v", library.Describe(m, items), deleteErr)
 			return deleteErr
 		}
-		r.logf("cancelled the downloads of %s", library.Describe(m, items))
+		r.Logf("cancelled the downloads of %s", library.Describe(m, items))
 		r.record(store.EventCancelled, m.ID, library.Describe(m, items), "")
 		return nil
 	}
@@ -265,10 +265,10 @@ func (r *runner) removeItems(req removeRequest) error {
 		return err
 	}
 	if deleteErr != nil {
-		r.warnf("deleting the files of %s: %v", library.Describe(m, items), deleteErr)
+		r.Warnf("deleting the files of %s: %v", library.Describe(m, items), deleteErr)
 		return deleteErr
 	}
-	r.logf("deleted the files of %s", library.Describe(m, items))
+	r.Logf("deleted the files of %s", library.Describe(m, items))
 	r.record(store.EventDeleted, m.ID, library.Describe(m, items), fmt.Sprintf("%d files", len(paths)))
 	return nil
 }

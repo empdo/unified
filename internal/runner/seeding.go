@@ -1,4 +1,4 @@
-package main
+package runner
 
 // Seeding finished downloads, after a restart too, until they reach the
 // seed ratio.
@@ -20,13 +20,13 @@ import (
 // the client. Their files stay where they are.
 // Seeds whose files are gone, as when they were deleted while unified was
 // not running, are stopped too.
-func (r *runner) stopSeeding() {
+func (r *Runner) stopSeeding() {
 	cfg := r.cfg()
 	for id, a := range r.seeding {
 		if a.resumed && engine.HasInfo(a.t) {
 			a.resumed = false
 			if missing := r.missingFile(a.t); missing != "" {
-				r.logf("[%d] %s is gone, stopped seeding %s", id, missing, a.dl.Name)
+				r.Logf("[%d] %s is gone, stopped seeding %s", id, missing, a.dl.Name)
 				r.stopSeed(a)
 				continue
 			}
@@ -46,7 +46,7 @@ func (r *runner) stopSeeding() {
 			reason = fmt.Sprintf("seeded for %.1f days", seeded.Hours()/24)
 		}
 		if reason != "" {
-			r.logf("[%d] %s, stopped seeding", id, reason)
+			r.Logf("[%d] %s, stopped seeding", id, reason)
 			_, up := a.transferred()
 			r.record(store.EventSeeded, a.mediaID, r.mediaTitle(a.mediaID, a.dl.Name),
 				fmt.Sprintf("%s: uploaded %s, ratio %.2f (%s)", a.dl.Name, engine.Size(up), ratio, reason))
@@ -60,7 +60,7 @@ func (r *runner) stopSeeding() {
 // inLibrary tells whether any file the seed serves is the same file as a
 // library file the download brought, a hardlink that costs no extra space.
 // Seeds are checked every few seconds, so the answer is kept for a minute.
-func (r *runner) inLibrary(a *activeDownload) bool {
+func (r *Runner) inLibrary(a *activeDownload) bool {
 	if !a.inLibraryChecked.IsZero() && time.Since(a.inLibraryChecked) < time.Minute {
 		return a.inLibrary
 	}
@@ -68,7 +68,7 @@ func (r *runner) inLibrary(a *activeDownload) bool {
 	a.inLibrary = false
 	items, err := r.st.ItemsOfDownload(a.dl.ID)
 	if err != nil {
-		r.warnf("[%d] %v", a.dl.ID, err)
+		r.Warnf("[%d] %v", a.dl.ID, err)
 		return false
 	}
 	files := r.torrentFiles(a)
@@ -89,18 +89,18 @@ func (r *runner) inLibrary(a *activeDownload) bool {
 
 // stopSeed removes a seed from the client for good: it is not seeded again
 // after a restart. Its files stay.
-func (r *runner) stopSeed(a *activeDownload) {
+func (r *Runner) stopSeed(a *activeDownload) {
 	r.saveDownload(a)
 	a.t.Drop()
 	delete(r.seeding, a.dl.ID)
 	if err := r.st.SetSeeding(a.dl.ID, false); err != nil {
-		r.warnf("[%d] %v", a.dl.ID, err)
+		r.Warnf("[%d] %v", a.dl.ID, err)
 	}
 }
 
 // missingFile returns the first of a torrent's files that is not in the
 // download directory at its full size, or "" when all are.
-func (r *runner) missingFile(t *torrent.Torrent) string {
+func (r *Runner) missingFile(t *torrent.Torrent) string {
 	for _, f := range t.Files() {
 		fi, err := os.Stat(filepath.Join(r.cfg().DownloadDir, f.Path()))
 		if err != nil || fi.Size() < f.Length() {
@@ -113,7 +113,7 @@ func (r *runner) missingFile(t *torrent.Torrent) string {
 // resumeSeeds adds the downloads that were seeding when unified last
 // stopped back to the client. They keep their place in line for a seeding
 // slot and their seed ratio.
-func (r *runner) resumeSeeds() error {
+func (r *Runner) resumeSeeds() error {
 	dls, err := r.st.SeedingDownloads()
 	if err != nil {
 		return err
@@ -121,7 +121,7 @@ func (r *runner) resumeSeeds() error {
 	for _, dl := range dls {
 		t, err := r.eng.Add(dl.Source)
 		if err != nil {
-			r.warnf("[%d] cannot seed %s again: %v", dl.ID, dl.Name, err)
+			r.Warnf("[%d] cannot seed %s again: %v", dl.ID, dl.Name, err)
 			if err := r.st.SetSeeding(dl.ID, false); err != nil {
 				return err
 			}
@@ -133,7 +133,7 @@ func (r *runner) resumeSeeds() error {
 		}
 	}
 	if len(dls) > 0 {
-		r.logf("seeding %d finished downloads again", len(r.seeding))
+		r.Logf("seeding %d finished downloads again", len(r.seeding))
 	}
 	r.limitSeeds()
 	r.balanceConns()

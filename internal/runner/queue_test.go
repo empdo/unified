@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"fmt"
@@ -54,7 +54,7 @@ func TestRateLimits(t *testing.T) {
 
 // queueRunner has a show with three episodes, each grabbed and waiting in
 // line, as when the download slots are full.
-func queueRunner(t *testing.T) (*runner, *store.Store, int64, []store.Item) {
+func queueRunner(t *testing.T) (*Runner, *store.Store, int64, []store.Item) {
 	dir := t.TempDir()
 	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
 	st, err := store.Open(filepath.Join(dir, "data"))
@@ -62,7 +62,7 @@ func queueRunner(t *testing.T) (*runner, *store.Store, int64, []store.Item) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	r := &runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
+	r := &Runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
 
 	id, _ := st.AddMedia(store.Media{Kind: "show", TMDBID: 4, Title: "Show", Year: 2020})
 	for e := 1; e <= 3; e++ {

@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"fmt"
@@ -33,7 +33,7 @@ func TestBySeason(t *testing.T) {
 }
 
 // wantedShow adds a show with a season of episodes, all wanted and aired.
-func wantedShow(t *testing.T, r *runner, title string, episodes int) []store.Item {
+func wantedShow(t *testing.T, r *Runner, title string, episodes int) []store.Item {
 	id, _ := r.st.AddMedia(store.Media{Kind: "show", TMDBID: 7, Title: title, Year: 2020})
 	for e := 1; e <= episodes; e++ {
 		r.st.UpsertItem(id, 1, e, "", "2020-01-01", true)

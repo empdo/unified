@@ -1,4 +1,4 @@
-package main
+package runner
 
 // Indexers' RSS feeds: every few minutes unified reads each indexer's newest
 // releases, one request each, and grabs from them what is wanted, rather
@@ -48,7 +48,7 @@ func (f feed) matching(w release.Want) []torznab.Release {
 // wanted, and PROPERs of what was downloaded lately, all at once in the
 // calling goroutine. The loop instead fetches the feeds in the background
 // and reads them when they arrive (see readFeeds).
-func (r *runner) checkRSS() {
+func (r *Runner) checkRSS() {
 	c := r.cfg()
 	if len(c.Indexers) == 0 || !r.checkDisk() {
 		return
@@ -64,7 +64,7 @@ type feedPart struct {
 
 // fetchFeeds asks each indexer that is not failing for its newest releases.
 // It touches nothing of the loop's, so it can run in another goroutine.
-func (r *runner) fetchFeeds(ctx context.Context, indexers []config.Indexer) []feedPart {
+func (r *Runner) fetchFeeds(ctx context.Context, indexers []config.Indexer) []feedPart {
 	var out []feedPart
 	for _, ix := range indexers {
 		if _, down := r.indexers.Down(ix.Name); down {
@@ -73,7 +73,7 @@ func (r *runner) fetchFeeds(ctx context.Context, indexers []config.Indexer) []fe
 		rels, err := torznab.Recent(ctx, ix)
 		if err != nil {
 			until := r.indexers.Fail(ix.Name, err)
-			r.warnf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
+			r.Warnf("rss: %v (not asking it again until %s)", err, until.Format("15:04"))
 			continue
 		}
 		out = append(out, feedPart{ix.Name, rels})
@@ -82,7 +82,7 @@ func (r *runner) fetchFeeds(ctx context.Context, indexers []config.Indexer) []fe
 }
 
 // readFeeds grabs what is wanted from feeds fetched; only the loop runs it.
-func (r *runner) readFeeds(parts []feedPart) {
+func (r *Runner) readFeeds(parts []feedPart) {
 	var f feed
 	for _, p := range parts {
 		r.noteFeedGap(p.indexer, p.rels)
@@ -95,16 +95,16 @@ func (r *runner) readFeeds(parts []feedPart) {
 		return
 	}
 	if err := r.grabFromFeed(f); err != nil {
-		r.warnf("rss: %v", err)
+		r.Warnf("rss: %v", err)
 	}
 	if err := r.replaceWithPropers(f); err != nil {
-		r.warnf("rss: %v", err)
+		r.Warnf("rss: %v", err)
 	}
 }
 
 // grabFromFeed grabs what is wanted from a feed: a movie, a whole season
 // when all of it is wanted, else episodes.
-func (r *runner) grabFromFeed(f feed) error {
+func (r *Runner) grabFromFeed(f feed) error {
 	wanted, err := r.st.WantedItems()
 	if err != nil {
 		return err
@@ -126,7 +126,7 @@ func (r *runner) grabFromFeed(f feed) error {
 			}
 			ok, _ := r.grabFrom(m, items, w, rels, true)
 			if ok {
-				r.logf("  (from the RSS feeds)")
+				r.Logf("  (from the RSS feeds)")
 				r.setSearch(items, "", "")
 			}
 			return ok
@@ -157,7 +157,7 @@ func (r *runner) grabFromFeed(f feed) error {
 // replaceWithPropers grabs a PROPER or REPACK, from the same group in the
 // same resolution and source, of a download finished lately whose items are
 // all in the library. Importing it replaces their files.
-func (r *runner) replaceWithPropers(f feed) error {
+func (r *Runner) replaceWithPropers(f feed) error {
 	dls, err := r.st.Downloads(false)
 	if err != nil {
 		return err
@@ -208,7 +208,7 @@ func (r *runner) replaceWithPropers(f feed) error {
 			w = library.SceneWant(m, all, season, episode)
 		}
 		if ok, _ := r.grabFrom(m, items, w, fixes, true); ok {
-			r.logf("  (a fixed release of %s, which it replaces)", dl.Name)
+			r.Logf("  (a fixed release of %s, which it replaces)", dl.Name)
 		}
 	}
 	return nil
@@ -218,7 +218,7 @@ func (r *runner) replaceWithPropers(f feed) error {
 // it is left in the next: more was published in between than the feed
 // holds, and some of it was not seen. The regular search finds what is
 // wanted of that later. Said at most once an hour per indexer.
-func (r *runner) noteFeedGap(indexer string, rels []torznab.Release) {
+func (r *Runner) noteFeedGap(indexer string, rels []torznab.Release) {
 	if r.feedSeen == nil {
 		r.feedSeen, r.feedGapSaid = map[string]map[string]bool{}, map[string]time.Time{}
 	}
@@ -230,7 +230,7 @@ func (r *runner) noteFeedGap(indexer string, rels []torznab.Release) {
 	}
 	if len(prev) > 0 && len(rels) > 0 && !overlap && time.Since(r.feedGapSaid[indexer]) > time.Hour {
 		r.feedGapSaid[indexer] = time.Now()
-		r.logf("rss: %s published more than its feed holds (%d) since the last look; the regular search finds what was missed",
+		r.Logf("rss: %s published more than its feed holds (%d) since the last look; the regular search finds what was missed",
 			indexer, len(rels))
 	}
 	r.feedSeen[indexer] = now

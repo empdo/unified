@@ -1,4 +1,4 @@
-package main
+package runner
 
 // Searching the indexers for wanted items and grabbing the best release.
 
@@ -16,14 +16,14 @@ import (
 	"unified/internal/torznab"
 )
 
-func (r *runner) grabByHand(g grabRequest, up bool) {
+func (r *Runner) grabByHand(g grabRequest, up bool) {
 	if !up {
 		g.reply <- errors.New("the VPN is down, torrents are paused")
 		return
 	}
 	dl, err := r.start(g.items, g.title, g.link, 0)
 	if err == nil {
-		r.logf("grabbed [%d] %s (chosen by hand)", dl.ID, dl.Name)
+		r.Logf("grabbed [%d] %s (chosen by hand)", dl.ID, dl.Name)
 		r.recordDownload(store.EventGrabbed, dl.ID, dl.Name+" (chosen by hand)")
 	}
 	g.reply <- err
@@ -31,7 +31,7 @@ func (r *runner) grabByHand(g grabRequest, up bool) {
 
 // stillWanted returns the items that are still wanted, which a request or
 // an RSS grab during a search round may have changed.
-func (r *runner) stillWanted(items []store.Item) ([]store.Item, error) {
+func (r *Runner) stillWanted(items []store.Item) ([]store.Item, error) {
 	var out []store.Item
 	for _, it := range items {
 		cur, err := r.st.Item(it.ID)
@@ -53,13 +53,13 @@ func (r *runner) stillWanted(items []store.Item) ([]store.Item, error) {
 // refreshScenes updates the scene numbering of every show, which changes as
 // new seasons air and TheXEM's mappings are filled in. It stops early when
 // ctx ends.
-func (r *runner) refreshScenes(ctx context.Context) {
+func (r *Runner) refreshScenes(ctx context.Context) {
 	if r.cfg().TMDBKey == "" {
 		return
 	}
 	media, err := r.st.AllMedia()
 	if err != nil {
-		r.warnf("could not list the library: %v", err)
+		r.Warnf("could not list the library: %v", err)
 		return
 	}
 	for _, m := range media {
@@ -67,7 +67,7 @@ func (r *runner) refreshScenes(ctx context.Context) {
 			continue
 		}
 		if err := library.RefreshScene(r.cfg(), r.st, m); err != nil {
-			r.warnf("could not look up scene numbering for %s: %v", m.Title, err)
+			r.Warnf("could not look up scene numbering for %s: %v", m.Title, err)
 		}
 	}
 }
@@ -158,7 +158,7 @@ func searchDue(it store.Item, now time.Time) bool {
 
 // planSearch starts a round, in place of any still under way, of the wanted
 // items whose turn has come, or with force, all of them.
-func (r *runner) planSearch(force bool) error {
+func (r *Runner) planSearch(force bool) error {
 	r.plan = nil
 	wanted, err := r.st.WantedItems()
 	if err != nil {
@@ -166,12 +166,12 @@ func (r *runner) planSearch(force bool) error {
 	}
 	wanted = r.settleUpgrades(wanted)
 	if len(wanted) > 0 && len(r.cfg().Indexers) == 0 {
-		r.warnf("%d items wanted, but no indexers are configured", len(wanted))
+		r.Warnf("%d items wanted, but no indexers are configured", len(wanted))
 		r.setSearch(wanted, "notFound", "No indexers are set up")
 		return nil
 	}
 	if len(wanted) > 0 && !r.checkDisk() {
-		r.warnf("%d items wanted, but disk space is low; not searching", len(wanted))
+		r.Warnf("%d items wanted, but disk space is low; not searching", len(wanted))
 		r.setSearch(wanted, "notFound", "Low on disk space")
 		return nil
 	}
@@ -190,7 +190,7 @@ func (r *runner) planSearch(force bool) error {
 }
 
 // searchingFor reports whether the search under way is for an item.
-func (r *runner) searchingFor(id int64) bool {
+func (r *Runner) searchingFor(id int64) bool {
 	if r.inFlight == nil {
 		return false
 	}
@@ -204,7 +204,7 @@ func (r *runner) searchingFor(id int64) bool {
 
 // nextSearch takes the round's next search, or returns nil when the round
 // is over.
-func (r *runner) nextSearch() (*searchJob, error) {
+func (r *Runner) nextSearch() (*searchJob, error) {
 	var names []string
 	for _, ix := range r.cfg().Indexers {
 		names = append(names, ix.Name)
@@ -226,7 +226,7 @@ func (r *runner) nextSearch() (*searchJob, error) {
 				rest = append(rest, t.group.items...)
 			}
 			r.plan = nil
-			r.warnf("no indexer can be searched until %s; %d items wait until then", until.Format("15:04"), len(rest))
+			r.Warnf("no indexer can be searched until %s; %d items wait until then", until.Format("15:04"), len(rest))
 			r.setSearch(rest, "notFound", "Indexers unavailable until "+until.Format("15:04"))
 			time.AfterFunc(time.Until(until)+5*time.Second, r.Wake)
 			return nil, nil
@@ -263,7 +263,7 @@ func (r *runner) nextSearch() (*searchJob, error) {
 }
 
 // searchEpisodes puts searches for each of some episodes first in the round.
-func (r *runner) searchEpisodes(media int64, items []store.Item) {
+func (r *Runner) searchEpisodes(media int64, items []store.Item) {
 	var tasks []searchTask
 	for _, it := range items {
 		season, _ := it.Scene()
@@ -273,7 +273,7 @@ func (r *runner) searchEpisodes(media int64, items []store.Item) {
 }
 
 // beginSearch shows a search as under way.
-func (r *runner) beginSearch(job *searchJob) {
+func (r *Runner) beginSearch(job *searchJob) {
 	r.setSearch(job.items, "searching", "")
 	r.mu.Lock()
 	r.searching = &SearchView{MediaID: job.m.ID, Label: library.Describe(job.m, job.items)}
@@ -282,9 +282,9 @@ func (r *runner) beginSearch(job *searchJob) {
 
 // runSearch asks the indexers. It touches nothing of the loop's, so the
 // worker runs it.
-func (r *runner) runSearch(ctx context.Context, job searchJob) searchResult {
-	r.logf("searching: %s", job.want.Query())
-	rels, answered := library.Search(ctx, r.cfg(), job.want, r.warnf, &r.indexers)
+func (r *Runner) runSearch(ctx context.Context, job searchJob) searchResult {
+	r.Logf("searching: %s", job.want.Query())
+	rels, answered := library.Search(ctx, r.cfg(), job.want, r.Warnf, &r.indexers)
 	// Go easy on the indexers.
 	select {
 	case <-time.After(searchPause):
@@ -295,7 +295,7 @@ func (r *runner) runSearch(ctx context.Context, job searchJob) searchResult {
 
 // finishSearch grabs the best of what a search found, or notes why there was
 // nothing, and plans what follows from it.
-func (r *runner) finishSearch(res searchResult) error {
+func (r *Runner) finishSearch(res searchResult) error {
 	job := res.job
 	r.mu.Lock()
 	r.searching = nil
@@ -315,7 +315,7 @@ func (r *runner) finishSearch(res searchResult) error {
 	if !res.answered {
 		// Not counted as a search: the indexers are down, and the items are
 		// searched as soon as one is back.
-		r.warnf("  no indexer could be searched")
+		r.Warnf("  no indexer could be searched")
 		r.setSearch(items, "notFound", "No indexer could be searched")
 		return nil
 	}
@@ -341,7 +341,7 @@ func (r *runner) finishSearch(res searchResult) error {
 
 // endRound forgets the searches shown as waiting once a round is over, as
 // when unified stops before reaching them.
-func (r *runner) endRound() {
+func (r *Runner) endRound() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for id, s := range r.searches {
@@ -353,7 +353,7 @@ func (r *runner) endRound() {
 
 // dispatchSearch hands the round's next search to the worker, when it is
 // free.
-func (r *runner) dispatchSearch() error {
+func (r *Runner) dispatchSearch() error {
 	if r.inFlight != nil {
 		return nil
 	}
@@ -377,7 +377,7 @@ func (r *runner) dispatchSearch() error {
 
 // searchWorker runs the searches the loop hands it, one at a time, until
 // ctx ends.
-func (r *runner) searchWorker(ctx context.Context) {
+func (r *Runner) searchWorker(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -395,7 +395,7 @@ func (r *runner) searchWorker(ctx context.Context) {
 
 // grabWanted runs a whole round at once, in the calling goroutine, of the
 // items whose turn has come.
-func (r *runner) grabWanted() error {
+func (r *Runner) grabWanted() error {
 	if err := r.planSearch(false); err != nil {
 		return err
 	}
@@ -415,9 +415,9 @@ func (r *runner) grabWanted() error {
 // grabFrom starts the best release among rels for items, and says why when
 // none would do. Quiet, it logs only what it grabs, as for the releases of
 // an RSS feed, which most items are not among.
-func (r *runner) grabFrom(m store.Media, items []store.Item, w release.Want, rels []torznab.Release, quiet bool) (bool, string) {
+func (r *Runner) grabFrom(m store.Media, items []store.Item, w release.Want, rels []torznab.Release, quiet bool) (bool, string) {
 	note := "No acceptable release found"
-	logf, warnf := r.logf, r.warnf
+	logf, warnf := r.Logf, r.Warnf
 	if quiet {
 		logf, warnf = func(string, ...any) {}, func(string, ...any) {}
 	}
@@ -443,7 +443,7 @@ func (r *runner) grabFrom(m store.Media, items []store.Item, w release.Want, rel
 			warnf("  skipping %s: %v", c.Title, err)
 			continue
 		}
-		r.logf("  grabbed [%d] %s (%s, %d seeders)", dl.ID, c.Title, engine.Size(c.Size), c.Seeders)
+		r.Logf("  grabbed [%d] %s (%s, %d seeders)", dl.ID, c.Title, engine.Size(c.Size), c.Seeders)
 		r.record(store.EventGrabbed, m.ID, library.Describe(m, items),
 			fmt.Sprintf("%s (%s, %d seeders, from %s)", c.Title, engine.Size(c.Size), c.Seeders, c.Indexer))
 		return true, ""

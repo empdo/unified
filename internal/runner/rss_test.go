@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"fmt"
@@ -43,7 +43,7 @@ func fakeIndexer(t *testing.T, names ...string) config.Indexer {
 
 // loopRunner is a runner with a torrent engine and a fresh library, as the
 // loop has it.
-func loopRunner(t *testing.T, indexers ...config.Indexer) *runner {
+func loopRunner(t *testing.T, indexers ...config.Indexer) *Runner {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		DataDir: filepath.Join(dir, "data"), DownloadDir: filepath.Join(dir, "dl"),
@@ -67,7 +67,7 @@ func loopRunner(t *testing.T, indexers ...config.Indexer) *runner {
 }
 
 // wantedMovie adds a movie to the library, wanted.
-func wantedMovie(t *testing.T, r *runner, title string, year int) store.Item {
+func wantedMovie(t *testing.T, r *Runner, title string, year int) store.Item {
 	id, _ := r.st.AddMedia(store.Media{Kind: "movie", TMDBID: year, Title: title, Year: year})
 	r.st.UpsertItem(id, 0, 0, title, "", true)
 	items, _ := r.st.Items(id)

@@ -1,4 +1,4 @@
-package main
+package runner
 
 // Wanting movies and episodes in the library again in another quality
 // profile's quality: unified looks for a release of a more preferred
@@ -15,7 +15,7 @@ import (
 // autoUpgrade wants an item just imported again when its profile upgrades
 // until a resolution its file is below, or its file reached that but lacks
 // the BluRay source or HDR the profile upgrades to.
-func (r *runner) autoUpgrade(m store.Media, it store.Item) {
+func (r *Runner) autoUpgrade(m store.Media, it store.Item) {
 	p := r.cfg().Profile(m.Profile)
 	if p.UpgradeUntil == "" {
 		return
@@ -30,17 +30,17 @@ func (r *runner) autoUpgrade(m store.Media, it store.Item) {
 		return
 	}
 	if err := r.st.WantUpgrade([]int64{it.ID}); err != nil {
-		r.warnf("%v", err)
+		r.Warnf("%v", err)
 		return
 	}
-	r.logf("%s is %s; looking for %s to replace it", library.Describe(m, []store.Item{it}), res, until)
+	r.Logf("%s is %s; looking for %s to replace it", library.Describe(m, []store.Item{it}), res, until)
 }
 
 // settleUpgrades stops wanting items being upgraded whose file is in the
 // resolution their profile prefers most already, and has the BluRay source
 // and HDR it upgrades to, as nothing would be better, and returns the
 // others.
-func (r *runner) settleUpgrades(items []store.Item) []store.Item {
+func (r *Runner) settleUpgrades(items []store.Item) []store.Item {
 	var out []store.Item
 	for _, it := range items {
 		if it.Upgrade && it.Path != "" {
@@ -49,9 +49,9 @@ func (r *runner) settleUpgrades(items []store.Item) []store.Item {
 				p := r.cfg().Profile(m.Profile)
 				if h := library.FileHave(r.st, it); h.Resolution != "" && !library.BetterPossible(p, h) {
 					if err := r.st.SetItemWanted(it.ID, false); err != nil {
-						r.warnf("could not stop looking for better quality for %s: %v", library.Describe(m, []store.Item{it}), err)
+						r.Warnf("could not stop looking for better quality for %s: %v", library.Describe(m, []store.Item{it}), err)
 					}
-					r.logf("%s is in %s already; not looking for better", library.Describe(m, []store.Item{it}), h.Resolution)
+					r.Logf("%s is in %s already; not looking for better", library.Describe(m, []store.Item{it}), h.Resolution)
 					continue
 				}
 			}
@@ -64,7 +64,7 @@ func (r *runner) settleUpgrades(items []store.Item) []store.Item {
 // backfillFolders gives movies and shows in the library without a folder
 // on record the folder their files are in, as for those added before
 // unified kept it, so new files join them rather than a new folder.
-func (r *runner) backfillFolders() {
+func (r *Runner) backfillFolders() {
 	media, err := r.st.AllMedia()
 	if err != nil {
 		return
@@ -85,7 +85,7 @@ func (r *runner) backfillFolders() {
 		for _, it := range items {
 			if folder := topFolder(base, it.Path); folder != "" {
 				if err := r.st.SetFolder(m.ID, folder); err == nil {
-					r.logf("%s is in %s", m.Title, folder)
+					r.Logf("%s is in %s", m.Title, folder)
 				}
 				break
 			}

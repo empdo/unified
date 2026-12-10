@@ -17,6 +17,7 @@ import (
 	"unified/internal/engine"
 	"unified/internal/library"
 	"unified/internal/release"
+	"unified/internal/runner"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 )
@@ -328,4 +329,16 @@ func cmdGet(ctx context.Context, cfg *config.Config, link string) error {
 		case <-tick.C:
 		}
 	}
+}
+func cmdRun(ctx context.Context, cfg *config.Config, st *store.Store, seed bool) error {
+	r, err := runner.New(ctx, func() *config.Config { return cfg }, st)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	r.PrintProgress = true
+	if seed {
+		r.Logf("running until Ctrl-C; finished downloads keep seeding")
+	}
+	return r.Run(seed)
 }

@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"context"
@@ -63,13 +63,13 @@ func seedRunner(t *testing.T) (*config.Config, *store.Store, store.Download, str
 	return cfg, st, dl, file
 }
 
-func newSeedRunner(t *testing.T, cfg *config.Config, st *store.Store) *runner {
+func newSeedRunner(t *testing.T, cfg *config.Config, st *store.Store) *Runner {
 	eng, err := engine.New(cfg.DownloadDir, filepath.Join(cfg.DataDir, "torrents"), 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(eng.Close)
-	return &runner{
+	return &Runner{
 		ctx: context.Background(), cfg: func() *config.Config { return cfg }, st: st, eng: eng,
 		active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{},
 	}
@@ -130,7 +130,7 @@ func TestResumeSeedsWithoutFiles(t *testing.T) {
 // seedingInLibrary resumes the seed of seedRunner at half its ratio, with the
 // seed ratio at 0.4 so that it is due to stop, and links the library file to
 // the download's file when link is set.
-func seedingInLibrary(t *testing.T, link bool) (*runner, store.Download) {
+func seedingInLibrary(t *testing.T, link bool) (*Runner, store.Download) {
 	cfg, st, dl, file := seedRunner(t)
 	cfg.SeedRatio = 0.4
 	if link {

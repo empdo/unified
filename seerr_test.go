@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -146,22 +145,8 @@ func newSeerrServer(t *testing.T) (*server, http.Handler) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	r := s.run
-	r.ctx, r.cfg, r.st = ctx, s.conf.Get, s.st
-	r.active, r.seeding = map[int64]*activeDownload{}, map[int64]*activeDownload{}
-	r.removes = make(chan removeRequest)
-	go func() {
-		for {
-			select {
-			case req := <-r.removes:
-				req.reply <- r.remove(req)
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
+	// The loop runs, as in serve, for requests and withdrawals.
+	startLoop(t, s)
 	return s, h
 }
 
@@ -382,9 +367,14 @@ func TestSeerrRequestMovie(t *testing.T) {
 		t.Errorf("request: %+v", req)
 	}
 	bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603}`, 409, nil)
-	select {
-	case <-s.run.wake:
-	default:
+	// Woken, the loop searches for the movie at once, which without
+	// indexers it notes; otherwise it would wait a quarter of an hour.
+	items, _ := s.st.Items(req.Media.ID)
+	searched := false
+	for deadline := time.Now().Add(5 * time.Second); !searched && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		searched = s.run.Searches()[items[0].ID].Note == "No indexers are set up"
+	}
+	if !searched {
 		t.Error("the runner was not woken to search")
 	}
 
@@ -405,7 +395,7 @@ func TestSeerrRequestMovie(t *testing.T) {
 	}
 
 	// Once in the library it is available, and no longer unavailable.
-	items, _ := s.st.Items(movie.MediaInfo.ID)
+	items, _ = s.st.Items(movie.MediaInfo.ID)
 	s.st.SetImported(items[0].ID, "/movies/m.mkv")
 	bob.json("GET", "/api/v1/movie/603", "", 200, &movie)
 	if movie.MediaInfo.Status != statusAvailable {

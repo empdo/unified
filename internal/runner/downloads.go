@@ -1,4 +1,4 @@
-package main
+package runner
 
 // Starting downloads, following them, giving up on them, and importing
 // them into the library when they finish.
@@ -21,13 +21,13 @@ import (
 // resume puts the downloads that were unfinished when unified last stopped
 // back in line, oldest first, and starts as many as there are slots for.
 // With seed set, finished downloads that were still seeding seed again.
-func (r *runner) resume(seed bool) error {
+func (r *Runner) resume(seed bool) error {
 	dls, err := r.st.Downloads(true)
 	if err != nil {
 		return err
 	}
 	for _, dl := range dls {
-		r.logf("resuming %s", dl.Name)
+		r.Logf("resuming %s", dl.Name)
 		r.enqueue(dl, 0)
 	}
 	if seed {
@@ -41,7 +41,7 @@ func (r *runner) resume(seed bool) error {
 	return r.fillSlots()
 }
 
-func (r *runner) track(dl store.Download, mediaID int64, t *torrent.Torrent) {
+func (r *Runner) track(dl store.Download, mediaID int64, t *torrent.Torrent) {
 	now := time.Now()
 	r.active[dl.ID] = &activeDownload{
 		dl: dl, mediaID: mediaID, t: t, added: now, progress: now, seedSeen: now, maxConns: -1,
@@ -54,7 +54,7 @@ func (r *runner) track(dl store.Download, mediaID int64, t *torrent.Torrent) {
 // start records a release as the download for the given items, and starts
 // it, or queues it when all download slots are taken. size is the release's
 // size as the indexer gave it, 0 when unknown.
-func (r *runner) start(ids []int64, title, link string, size int64) (store.Download, error) {
+func (r *Runner) start(ids []int64, title, link string, size int64) (store.Download, error) {
 	source, err := r.eng.Resolve(r.ctx, link)
 	if err != nil {
 		return store.Download{}, err
@@ -76,15 +76,15 @@ func (r *runner) start(ids []int64, title, link string, size int64) (store.Downl
 		return store.Download{}, err
 	}
 	if _, running := r.active[dl.ID]; !running {
-		r.logf("[%d] queued; %d downloads are running", dl.ID, len(r.active))
+		r.Logf("[%d] queued; %d downloads are running", dl.ID, len(r.active))
 	}
 	r.publish()
 	return dl, nil
 }
 
 // step advances one download and reports whether it left the active set.
-func (r *runner) step(a *activeDownload) (finished bool, err error) {
-	if r.printProgress {
+func (r *Runner) step(a *activeDownload) (finished bool, err error) {
+	if r.PrintProgress {
 		fmt.Printf("[%d] %-50s %s\n", a.dl.ID, library.Clip(a.dl.Name, 50), engine.Status(a.t))
 	}
 	if a.importing {
@@ -139,12 +139,12 @@ func giveUpAt(progress, seedSeen time.Time, done int64) (time.Time, string) {
 // fail gives up on a download and blocklists its release: for good when the
 // release itself is to blame or someone marked it as failed, else for
 // swarmBlock, as peers may have it later.
-func (r *runner) fail(a *activeDownload, why string, forGood bool) error {
+func (r *Runner) fail(a *activeDownload, why string, forGood bool) error {
 	until, howLong := time.Time{}, ""
 	if !forGood {
 		until, howLong = time.Now().Add(swarmBlock), " for a week"
 	}
-	r.warnf("[%d] failed (%s), blocklisting%s and looking for another release", a.dl.ID, why, howLong)
+	r.Warnf("[%d] failed (%s), blocklisting%s and looking for another release", a.dl.ID, why, howLong)
 	r.notify("Download failed", fmt.Sprintf("%s failed (%s). Looking for another release.", a.dl.Name, why))
 	r.recordDownload(store.EventFailed, a.dl.ID, a.dl.Name+": "+why)
 	r.saveDownload(a)
@@ -162,7 +162,7 @@ const swarmBlock = 7 * 24 * time.Hour
 // in the background, as copying to another disk can take minutes. The
 // download keeps its slot, shown as importing, until finishImport. It
 // reports whether the download is done already, having nothing to import.
-func (r *runner) startImport(a *activeDownload) (bool, error) {
+func (r *Runner) startImport(a *activeDownload) (bool, error) {
 	items, err := r.st.DownloadItems(a.dl.ID)
 	if err != nil {
 		return true, err
@@ -194,7 +194,7 @@ func (r *runner) startImport(a *activeDownload) (bool, error) {
 // download: not removed, cancelled or given another download while it was
 // copied. The files placed for the others are deleted again, unless one is
 // an item's file now, as when an upgrade was called off under the same name.
-func (r *runner) stillAwaited(d importDone) []importer.Result {
+func (r *Runner) stillAwaited(d importDone) []importer.Result {
 	var keep []importer.Result
 	for _, res := range d.results {
 		cur, err := r.st.Item(res.ItemID)
@@ -206,9 +206,9 @@ func (r *runner) stillAwaited(d importDone) []importer.Result {
 			continue
 		}
 		if err := importer.RemoveReplaced(r.cfg(), res.Dest); err != nil {
-			r.warnf("[%d] could not delete %s, no longer wanted: %v", d.a.dl.ID, res.Dest, err)
+			r.Warnf("[%d] could not delete %s, no longer wanted: %v", d.a.dl.ID, res.Dest, err)
 		} else {
-			r.logf("[%d] deleted %s again: it was cancelled or removed while being copied", d.a.dl.ID, res.Dest)
+			r.Logf("[%d] deleted %s again: it was cancelled or removed while being copied", d.a.dl.ID, res.Dest)
 		}
 	}
 	return keep
@@ -226,11 +226,11 @@ type importDone struct {
 // finishImport records an import: the items in the library, the files they
 // replaced gone, and the download seeding, or failed when none of its files
 // was wanted.
-func (r *runner) finishImport(d importDone) error {
+func (r *Runner) finishImport(d importDone) error {
 	a, m, items, results, err := d.a, d.m, d.items, r.stillAwaited(d), d.err
 	if len(d.results) > 0 && len(results) == 0 && err == nil {
 		// All it brought was cancelled meanwhile: it is not a failure.
-		r.logf("[%d] imported, but nothing of it is wanted any more", a.dl.ID)
+		r.Logf("[%d] imported, but nothing of it is wanted any more", a.dl.ID)
 		return r.done(a)
 	}
 	var imported []store.Item
@@ -250,14 +250,14 @@ func (r *runner) finishImport(d importDone) error {
 		for _, it := range items {
 			if it.ID == res.ItemID && it.Path != "" && it.Path != res.Dest {
 				if err := importer.RemoveReplaced(r.cfg(), it.Path); err != nil {
-					r.warnf("[%d] could not delete the replaced %s: %v", a.dl.ID, it.Path, err)
+					r.Warnf("[%d] could not delete the replaced %s: %v", a.dl.ID, it.Path, err)
 				} else {
-					r.logf("[%d] replaced %s", a.dl.ID, it.Path)
+					r.Logf("[%d] replaced %s", a.dl.ID, it.Path)
 					dests = append(dests, it.Path)
 				}
 			}
 		}
-		r.logf("[%d] imported %s", a.dl.ID, res.Dest)
+		r.Logf("[%d] imported %s", a.dl.ID, res.Dest)
 		for _, it := range items {
 			if it.ID == res.ItemID {
 				imported = append(imported, it)
@@ -272,12 +272,12 @@ func (r *runner) finishImport(d importDone) error {
 	r.reportChanged(dests)
 	if len(imported) > 0 {
 		r.notify("Imported", library.Describe(m, imported)+" is in your library.")
-		if r.imported != nil {
+		if r.OnImported != nil {
 			var ids []int64
 			for _, it := range imported {
 				ids = append(ids, it.ID)
 			}
-			r.imported(ids)
+			r.OnImported(ids)
 		}
 	}
 	if err != nil {
@@ -289,7 +289,7 @@ func (r *runner) finishImport(d importDone) error {
 	return r.done(a)
 }
 
-func (r *runner) done(a *activeDownload) error {
+func (r *Runner) done(a *activeDownload) error {
 	if err := r.st.FinishDownload(a.dl.ID); err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func (r *runner) done(a *activeDownload) error {
 	// file than from a magnet, whose metadata would come from peers again.
 	if strings.HasPrefix(a.dl.Source, "magnet:") {
 		if path, err := r.eng.SaveMetainfo(a.t); err != nil {
-			r.warnf("[%d] could not save its .torrent file: %v", a.dl.ID, err)
+			r.Warnf("[%d] could not save its .torrent file: %v", a.dl.ID, err)
 		} else if err := r.st.SetSource(a.dl.ID, path); err != nil {
 			return err
 		} else {

@@ -142,7 +142,7 @@ func (s *server) deleteSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.jelly.Changed([]string{file})
-	s.run.logf("subtitles: deleted %s", name)
+	s.run.Logf("subtitles: deleted %s", name)
 	s.record(store.EventDeleted, m.ID, library.Describe(m, []store.Item{it}), name)
 	w.WriteHeader(http.StatusNoContent)
 }

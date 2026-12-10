@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"os"
@@ -19,7 +19,7 @@ func onSeparateDisks(t *testing.T, separate bool) {
 
 // seedingWithLibraryCopy is seedRunner's movie seeding, with its library
 // file in place, and the runner seeding it.
-func seedingWithLibraryCopy(t *testing.T) (*runner, store.Download, string, string) {
+func seedingWithLibraryCopy(t *testing.T) (*Runner, store.Download, string, string) {
 	cfg, st, dl, file := seedRunner(t)
 	items, _ := st.ItemsOfDownload(dl.ID)
 	lib := items[0].Path
@@ -124,7 +124,7 @@ func TestMakeRoomInDownloadFolder(t *testing.T) {
 
 // importing has seedRunner's movie downloaded, not yet imported, and its
 // import started in the background.
-func importing(t *testing.T) (*runner, *activeDownload, store.Item) {
+func importing(t *testing.T) (*Runner, *activeDownload, store.Item) {
 	cfg, st, dl, _ := seedRunner(t)
 	// Not finished yet: its item is still downloading.
 	items, _ := st.ItemsOfDownload(dl.ID)
@@ -150,7 +150,7 @@ func importing(t *testing.T) (*runner, *activeDownload, store.Item) {
 	return r, a, items[0]
 }
 
-func (r *runner) awaitImport(t *testing.T) importDone {
+func (r *Runner) awaitImport(t *testing.T) importDone {
 	t.Helper()
 	select {
 	case d := <-r.imports:

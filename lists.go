@@ -176,17 +176,17 @@ func (s *server) syncLists(ctx context.Context) {
 	defer s.listsMu.Unlock()
 	lists, err := s.st.Lists()
 	if err != nil {
-		s.run.warnf("could not read the lists: %v", err)
+		s.run.Warnf("could not read the lists: %v", err)
 		return
 	}
 	total := 0
 	for _, l := range lists {
-		added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.warnf)
+		added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.Warnf)
 		if err != nil {
-			s.run.warnf("could not sync %s: %v", l.Name, err)
+			s.run.Warnf("could not sync %s: %v", l.Name, err)
 		}
 		if len(added) > 0 {
-			s.run.logf("added %s from %s", strings.Join(added, ", "), l.Name)
+			s.run.Logf("added %s from %s", strings.Join(added, ", "), l.Name)
 		}
 		total += len(added)
 	}

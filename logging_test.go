@@ -41,21 +41,3 @@ func TestLogLevelAndJSON(t *testing.T) {
 		t.Errorf("record %v", rec)
 	}
 }
-
-// What goes wrong is logged as a warning and still shows in the Activity
-// list.
-func TestRunnerWarnf(t *testing.T) {
-	var buf bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(logHandler(&buf, "info", "plain")))
-	t.Cleanup(func() { slog.SetDefault(old) })
-	r := &runner{}
-	r.logf("  grabbed [1] Film")
-	r.warnf("could not send a notification: %v", "timeout")
-	if out := buf.String(); !strings.Contains(out, "INFO  grabbed [1] Film\n") || !strings.Contains(out, "WARN  could not send a notification: timeout\n") {
-		t.Errorf("log %q", out)
-	}
-	if st := r.Snapshot(); len(st.Log) != 2 || !strings.HasSuffix(st.Log[0], "could not send a notification: timeout") {
-		t.Errorf("activity %q", st.Log)
-	}
-}

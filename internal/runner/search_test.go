@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 
 // runLoop starts the loop on a runner made by loopRunner, as serve runs
 // it, and stops it when the test ends.
-func runLoop(t *testing.T, r *runner) {
+func runLoop(t *testing.T, r *Runner) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.ctx = ctx
 	r.wake = make(chan struct{}, 1)
@@ -27,7 +27,7 @@ func runLoop(t *testing.T, r *runner) {
 	r.searchDone = make(chan searchResult)
 	r.feeds = make(chan []feedPart)
 	done := make(chan error, 1)
-	go func() { done <- r.loop(true) }()
+	go func() { done <- r.Run(true) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

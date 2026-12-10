@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"fmt"
@@ -18,7 +18,7 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	r := &runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
+	r := &Runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
 
 	id, _ := st.AddMedia(store.Media{Kind: "movie", TMDBID: 1, Title: "Film", Year: 2020})
 	st.UpsertItem(id, 0, 0, "Film", "", true)
@@ -56,7 +56,7 @@ func TestRemoveSeason(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	r := &runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
+	r := &Runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
 
 	id, _ := st.AddMedia(store.Media{Kind: "show", TMDBID: 2, Title: "Show", Year: 2020})
 	for _, se := range [][2]int{{1, 1}, {1, 2}, {2, 1}} {
@@ -113,7 +113,7 @@ func TestSearchStateWithoutIndexers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	r := &runner{cfg: func() *config.Config { return cfg }, st: st, searches: map[int64]ItemSearch{}}
+	r := &Runner{cfg: func() *config.Config { return cfg }, st: st, searches: map[int64]ItemSearch{}}
 
 	id, _ := st.AddMedia(store.Media{Kind: "movie", TMDBID: 1, Title: "Film", Year: 2020})
 	st.UpsertItem(id, 0, 0, "Film", "", true)
@@ -137,7 +137,7 @@ func TestCancelItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	r := &runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
+	r := &Runner{cfg: func() *config.Config { return cfg }, st: st, active: map[int64]*activeDownload{}, seeding: map[int64]*activeDownload{}}
 
 	id, _ := st.AddMedia(store.Media{Kind: "show", TMDBID: 3, Title: "Show", Year: 2020})
 	st.UpsertItem(id, 1, 1, "", "2020-01-01", true)

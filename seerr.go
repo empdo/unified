@@ -23,6 +23,7 @@ import (
 	"unified/internal/config"
 	"unified/internal/jellyfin"
 	"unified/internal/library"
+	"unified/internal/runner"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 )
@@ -285,7 +286,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		cookie.SameSite = http.SameSiteNoneMode
 	}
 	http.SetCookie(w, cookie)
-	s.run.logf("%s signed in to make requests", u.Name)
+	s.run.Logf("%s signed in to make requests", u.Name)
 	writeJSON(w, newSeerrUser(u))
 }
 
@@ -293,14 +294,14 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 // address set in jellyfin_url, which is the usual culprit.
 func (s *server) jellyfinError(w http.ResponseWriter, err error) {
 	msg := fmt.Sprintf("unified could not reach Jellyfin at %s (jellyfin_url): %v", s.conf.Get().JellyfinURL, err)
-	s.run.warnf("%s", msg)
+	s.run.Warnf("%s", msg)
 	seerrError(w, http.StatusBadGateway, msg)
 }
 
 func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(seerrCookie); err == nil {
 		if err := s.st.RemoveSession(c.Value); err != nil {
-			s.run.warnf("could not end a session: %v", err)
+			s.run.Warnf("could not end a session: %v", err)
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
@@ -521,16 +522,16 @@ func request(m store.Media, items []store.Item, sp *seasonSplit) (seerrRequestOu
 
 // downloads lists the running and queued downloads of each title, by its
 // library id.
-func (s *server) downloads() map[int64][]Progress {
+func (s *server) downloads() map[int64][]runner.Progress {
 	st := s.run.Snapshot()
-	out := map[int64][]Progress{}
+	out := map[int64][]runner.Progress{}
 	for _, p := range slices.Concat(st.Active, st.Queued) {
 		out[p.MediaID] = append(out[p.MediaID], p)
 	}
 	return out
 }
 
-func (s *server) downloadStatus(m store.Media, running []Progress, sp *seasonSplit) []seerrDownload {
+func (s *server) downloadStatus(m store.Media, running []runner.Progress, sp *seasonSplit) []seerrDownload {
 	out := []seerrDownload{}
 	now := time.Now()
 	for _, p := range running {
@@ -563,7 +564,7 @@ func (s *server) downloadStatus(m store.Media, running []Progress, sp *seasonSpl
 }
 
 // mediaInfo is what the library has of a title, or nil when it is not in it.
-func (s *server) mediaInfo(kind string, tmdbID int, running map[int64][]Progress) (*seerrMediaInfo, error) {
+func (s *server) mediaInfo(kind string, tmdbID int, running map[int64][]runner.Progress) (*seerrMediaInfo, error) {
 	id := s.st.MediaByTMDB(kind, tmdbID)
 	if id == 0 {
 		return nil, nil
@@ -575,7 +576,7 @@ func (s *server) mediaInfo(kind string, tmdbID int, running map[int64][]Progress
 	return s.mediaInfoOf(m, running, true)
 }
 
-func (s *server) mediaInfoOf(m store.Media, running map[int64][]Progress, withRequests bool) (*seerrMediaInfo, error) {
+func (s *server) mediaInfoOf(m store.Media, running map[int64][]runner.Progress, withRequests bool) (*seerrMediaInfo, error) {
 	items, err := s.st.Items(m.ID)
 	if err != nil {
 		return nil, err
@@ -1060,11 +1061,11 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	if len(upgradeIDs) > 0 {
 		s.record(store.EventAdded, id, library.Describe(m, nil),
 			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, len(upgradeIDs)))
-		s.run.logf("%s requested %s in %s", u.Name, m.Title, cfg.Profile(profile).Name)
+		s.run.Logf("%s requested %s in %s", u.Name, m.Title, cfg.Profile(profile).Name)
 	}
 	if len(added) > 0 {
 		s.record(store.EventAdded, id, library.Describe(m, added), "requested by "+u.Name)
-		s.run.logf("%s requested %s", u.Name, library.Describe(m, added))
+		s.run.Logf("%s requested %s", u.Name, library.Describe(m, added))
 	}
 	// For quotas: a movie counts 1, a show the seasons added or upgraded.
 	count := 1
@@ -1076,7 +1077,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		count = len(distinct)
 	}
 	if err := s.st.LogRequest(u.ID, id, kind, count, time.Now()); err != nil {
-		s.run.warnf("could not log the request of %s: %v", m.Title, err)
+		s.run.Warnf("could not log the request of %s: %v", m.Title, err)
 	}
 	s.run.Wake()
 	s.writeRequest(w, http.StatusCreated, m)
@@ -1127,7 +1128,7 @@ func (s *server) seerrWithdraw(w http.ResponseWriter, r *http.Request, u store.U
 			return
 		}
 	}
-	s.run.logf("%s withdrew the request for %s", u.Name, m.Title)
+	s.run.Logf("%s withdrew the request for %s", u.Name, m.Title)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1147,7 +1148,7 @@ func (s *server) seerrDeleteFiles(w http.ResponseWriter, r *http.Request, u stor
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.run.logf("%s deleted the files of %s", u.Name, m.Title)
+	s.run.Logf("%s deleted the files of %s", u.Name, m.Title)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"fmt"
@@ -66,7 +66,7 @@ type LimitStatus struct {
 
 // applyRateLimits sets the speed limits for now, logging when they change,
 // as when the alternative limits start or end, or the settings are saved.
-func (r *runner) applyRateLimits() {
+func (r *Runner) applyRateLimits() {
 	c := r.cfg()
 	down, up, alt := rateLimits(c, time.Now())
 	l := LimitStatus{Download: down, Upload: up, Alt: alt, MaxDownloads: c.MaxActiveDownloads, MaxSeeds: c.MaxActiveSeeds}
@@ -83,7 +83,7 @@ func (r *runner) applyRateLimits() {
 		if alt {
 			which = "alternative speed limits"
 		}
-		r.logf("%s: download %s, upload %s", which, speed(down), speed(up))
+		r.Logf("%s: download %s, upload %s", which, speed(down), speed(up))
 	}
 }
 
@@ -95,7 +95,7 @@ func speed(bytesPerSecond int64) string {
 }
 
 // enqueue puts a download in line for a slot.
-func (r *runner) enqueue(dl store.Download, size int64) {
+func (r *Runner) enqueue(dl store.Download, size int64) {
 	q := queuedDownload{dl: dl, size: size}
 	if items, err := r.st.DownloadItems(dl.ID); err == nil && len(items) > 0 {
 		q.mediaID = items[0].MediaID
@@ -104,7 +104,7 @@ func (r *runner) enqueue(dl store.Download, size int64) {
 }
 
 // unqueue takes downloads out of the line and returns them.
-func (r *runner) unqueue(drop func(queuedDownload) bool) []queuedDownload {
+func (r *Runner) unqueue(drop func(queuedDownload) bool) []queuedDownload {
 	var out []queuedDownload
 	r.queue = slices.DeleteFunc(r.queue, func(q queuedDownload) bool {
 		if drop(q) {
@@ -118,20 +118,20 @@ func (r *runner) unqueue(drop func(queuedDownload) bool) []queuedDownload {
 
 // fillSlots starts queued downloads, oldest first, while there are free
 // slots.
-func (r *runner) fillSlots() error {
+func (r *Runner) fillSlots() error {
 	for n := freeSlots(r.cfg().MaxActiveDownloads, len(r.active)); n > 0 && len(r.queue) > 0; {
 		q := r.queue[0]
 		r.queue = r.queue[1:]
 		t, err := r.eng.Add(q.dl.Source)
 		if err != nil {
-			r.warnf("[%d] cannot start %s: %v", q.dl.ID, q.dl.Name, err)
+			r.Warnf("[%d] cannot start %s: %v", q.dl.ID, q.dl.Name, err)
 			if err := r.st.FailDownload(q.dl.ID, fmt.Sprintf("could not start: %v", err), time.Now().Add(swarmBlock)); err != nil {
 				return err
 			}
 			continue
 		}
 		if q.waited {
-			r.logf("[%d] starting %s", q.dl.ID, q.dl.Name)
+			r.Logf("[%d] starting %s", q.dl.ID, q.dl.Name)
 		}
 		r.track(q.dl, q.mediaID, t)
 		n--
@@ -145,7 +145,7 @@ func (r *runner) fillSlots() error {
 // limitSeeds lets the downloads that finished first seed, up to the limit,
 // and pauses the rest until one of those stops. A paused seed stays in the
 // client, so the data it uploaded still counts towards its seed ratio.
-func (r *runner) limitSeeds() {
+func (r *Runner) limitSeeds() {
 	seeds := make([]*activeDownload, 0, len(r.seeding))
 	for _, a := range r.seeding {
 		seeds = append(seeds, a)
@@ -162,7 +162,7 @@ func (r *runner) limitSeeds() {
 		case run && a.paused:
 			a.t.AllowDataUpload()
 			a.paused = false
-			r.logf("[%d] seeding", a.dl.ID)
+			r.Logf("[%d] seeding", a.dl.ID)
 		case !run && !a.paused:
 			a.t.DisallowDataUpload()
 			a.paused = true
@@ -172,7 +172,7 @@ func (r *runner) limitSeeds() {
 
 // balanceConns shares max_connections among the running torrents. Paused
 // seeds get none, so they are not even connected to.
-func (r *runner) balanceConns() {
+func (r *Runner) balanceConns() {
 	running := len(r.active)
 	for _, a := range r.seeding {
 		if !a.paused {

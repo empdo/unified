@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"bytes"
@@ -89,7 +89,7 @@ func (e importEvent) env() []string {
 // file just imported. It returns at once: the hooks, and the look-up of the
 // title's original language, run in the background so the loop never waits
 // for them.
-func (r *runner) runImportHooks(release string, m store.Media, it store.Item, dest string) {
+func (r *Runner) runImportHooks(release string, m store.Media, it store.Item, dest string) {
 	cfg := r.cfg()
 	command, url := cfg.OnImportCommand, cfg.OnImportURL
 	if command == "" && url == "" {
@@ -110,7 +110,7 @@ func (r *runner) runImportHooks(release string, m store.Media, it store.Item, de
 // originalLanguage returns the language a movie or show was made in, as
 // TMDB's code such as "ja", or "" when it can't be found. It is kept in
 // memory per media, so a season of episodes asks TMDB once.
-func (r *runner) originalLanguage(m store.Media, key string) string {
+func (r *Runner) originalLanguage(m store.Media, key string) string {
 	r.langMu.Lock()
 	lang, ok := r.langs[m.ID]
 	r.langMu.Unlock()
@@ -119,7 +119,7 @@ func (r *runner) originalLanguage(m store.Media, key string) string {
 	}
 	t, err := tmdb.New(key).Title(m.Kind, m.TMDBID)
 	if err != nil {
-		r.warnf("could not look up the original language of %s: %v", m.Title, err)
+		r.Warnf("could not look up the original language of %s: %v", m.Title, err)
 		return ""
 	}
 	r.langMu.Lock()
@@ -133,7 +133,7 @@ func (r *runner) originalLanguage(m store.Media, key string) string {
 
 // runHookCommand runs the after-import command with the event in its
 // environment, and logs it when it fails.
-func (r *runner) runHookCommand(command string, e importEvent) {
+func (r *Runner) runHookCommand(command string, e importEvent) {
 	ctx, cancel := context.WithTimeout(r.ctx, hookCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
@@ -149,28 +149,28 @@ func (r *runner) runHookCommand(command string, e importEvent) {
 	if ctx.Err() != nil && r.ctx.Err() == nil {
 		err = fmt.Errorf("gave up after %s", hookCommandTimeout)
 	}
-	r.warnf("the after-import command failed for %s: %v%s", e.Path, err, lastLines(out.String(), 5))
+	r.Warnf("the after-import command failed for %s: %v%s", e.Path, err, lastLines(out.String(), 5))
 }
 
 // callHookURL POSTs the event as JSON to url, and logs it when that fails.
-func (r *runner) callHookURL(url string, e importEvent) {
+func (r *Runner) callHookURL(url string, e importEvent) {
 	ctx, cancel := context.WithTimeout(r.ctx, hookURLTimeout)
 	defer cancel()
 	body, _ := json.Marshal(e)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		r.warnf("the after-import URL is not usable: %v", err)
+		r.Warnf("the after-import URL is not usable: %v", err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		r.warnf("could not tell the after-import URL about %s: %v", e.Path, err)
+		r.Warnf("could not tell the after-import URL about %s: %v", e.Path, err)
 		return
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {
-		r.warnf("the after-import URL answered %s for %s", res.Status, e.Path)
+		r.Warnf("the after-import URL answered %s for %s", res.Status, e.Path)
 	}
 }
 
