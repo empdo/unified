@@ -118,6 +118,17 @@ type runner struct {
 	// Items with no acceptable release this round; not searched again until
 	// the next retry.
 	exhausted map[int64]bool
+	// The searches left in the round under way, the one the worker is
+	// running, and whether a round is open, to tidy up after it.
+	plan      []searchTask
+	inFlight  *searchJob
+	roundOpen bool
+	// To and from the search worker, and the feeds fetched in the
+	// background; feedsBusy while a fetch is under way.
+	searchJobs chan searchJob
+	searchDone chan searchResult
+	feeds      chan []feedPart
+	feedsBusy  bool
 	// Print a progress line per download every tick (terminal mode).
 	printProgress bool
 	// Indexers that failed recently are skipped for a while.
@@ -187,6 +198,10 @@ func newRunner(ctx context.Context, cfg func() *config.Config, st *store.Store) 
 		grabs:     make(chan grabRequest),
 		removes:   make(chan removeRequest),
 		imports:   make(chan importDone),
+
+		searchJobs: make(chan searchJob, 1),
+		searchDone: make(chan searchResult),
+		feeds:      make(chan []feedPart),
 	}
 	if vpn, _ := eng.VPN(); vpn != "" {
 		r.vpn = vpn
@@ -287,7 +302,17 @@ func (r *runner) loop(keepRunning bool) error {
 		return err
 	}
 	r.backfillFolders()
-	r.refreshScenes()
+	// The goroutines the loop starts end with it, also when it returns an
+	// error, and it waits for them, so nothing searches or logs after it.
+	bgCtx, stopBg := context.WithCancel(r.ctx)
+	var bg sync.WaitGroup
+	defer bg.Wait()
+	defer stopBg()
+	// Scene numbering only changes as new seasons air, and what is stored
+	// from the last run will do until it is refreshed, which takes a TMDB and
+	// TheXEM lookup per show: not worth holding up the start for.
+	bg.Go(func() { r.refreshScenes(bgCtx) })
+	bg.Go(func() { r.searchWorker(bgCtx) })
 	r.applyRateLimits()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -302,18 +327,25 @@ func (r *runner) loop(keepRunning bool) error {
 		r.applyRateLimits()
 		r.measureTransfer()
 		if pending && up {
-			if err := r.grabWanted(); err != nil {
+			if err := r.planSearch(); err != nil {
 				return err
 			}
 			pending = false
 		}
+		if up {
+			if err := r.dispatchSearch(); err != nil {
+				return err
+			}
+		}
 		r.publish()
-		if len(r.active) == 0 && len(r.queue) == 0 && !keepRunning {
+		searching := r.inFlight != nil || len(r.plan) > 0
+		if len(r.active) == 0 && len(r.queue) == 0 && !searching && !keepRunning {
 			r.logf("nothing left to download")
 			return nil
 		}
 		select {
 		case <-r.ctx.Done():
+			r.endRound()
 			r.logf("stopped; unfinished downloads resume on the next start")
 			return nil
 		case <-r.wake:
@@ -324,9 +356,35 @@ func (r *runner) loop(keepRunning bool) error {
 			clear(r.exhausted)
 			pending = true
 			continue
+		case res := <-r.searchDone:
+			r.inFlight = nil
+			if !up {
+				// Nothing is grabbed while the VPN is down; it is searched
+				// again once it is back.
+				r.setSearch(res.job.items, "queued", "")
+				r.plan = append([]searchTask{res.job.task}, r.plan...)
+				continue
+			}
+			if err := r.finishSearch(res); err != nil {
+				return err
+			}
+			continue
 		case <-rss.C:
+			if c := r.cfg(); up && !r.feedsBusy && len(c.Indexers) > 0 && r.checkDisk() {
+				r.feedsBusy = true
+				bg.Go(func() {
+					parts := r.fetchFeeds(bgCtx, c.Indexers)
+					select {
+					case r.feeds <- parts:
+					case <-bgCtx.Done():
+					}
+				})
+			}
+			continue
+		case parts := <-r.feeds:
+			r.feedsBusy = false
 			if up {
-				r.checkRSS()
+				r.readFeeds(parts)
 			}
 			continue
 		case id := <-r.fails:
