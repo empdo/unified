@@ -9,7 +9,11 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
     <>
       <Section
         title="Login"
-        hint={s.oidcIssuer ? 'Signing in goes through your OIDC provider.' : 'A password for this web interface. Any user name works.'}
+        hint={
+          s.oidcIssuer
+            ? 'Signing in goes through your OIDC provider.'
+            : 'A password for this web interface, kept as a hash. Scripts can send it with basic auth; any user name works.'
+        }
       >
         {s.oidcIssuer ? (
           <>
@@ -31,8 +35,12 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
           <p className="muted">The password is set by the UNIFIED_PASSWORD environment variable.</p>
         ) : (
           <>
-            <p className="muted small">{s.passwordSet ? 'A password is set.' : 'No password: anyone on your network can open this page.'}</p>
-            <Field label={s.passwordSet ? 'New password' : 'Password'}>
+            <p className="muted small">
+              {s.passwordSet
+                ? 'A password is set. Changing it signs out every other browser.'
+                : 'No password: anyone who can reach unified by its address on your network can use it.'}
+            </p>
+            <Field label={s.passwordSet ? 'New password' : 'Password'} help="At least 8 characters.">
               <input
                 type="password"
                 autoComplete="new-password"
@@ -48,8 +56,19 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
                   checked={form.removePassword}
                   onChange={(e) => update({ removePassword: e.target.checked, newPassword: '' })}
                 />
-                Remove the password
+                Remove the password, so anyone who can reach unified can use it
               </label>
+            )}
+            {s.passwordSet && (
+              <button
+                className="button"
+                onClick={async () => {
+                  await api.signOut()
+                  window.location.href = './'
+                }}
+              >
+                Sign out
+              </button>
             )}
           </>
         )}

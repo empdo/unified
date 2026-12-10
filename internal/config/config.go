@@ -78,7 +78,9 @@ type Config struct {
 	MaxConnections int `toml:"max_connections"`
 	// Network interface all torrent traffic is bound to, e.g. "wg0-mullvad".
 	VPNInterface string `toml:"vpn_interface"`
-	// Password for the web UI; empty means no login.
+	// A password for the web UI as earlier versions kept it, in plain text,
+	// or from UNIFIED_PASSWORD. serve takes it over into the database as a
+	// hash, and takes one from the file out of it.
 	Password string `toml:"password"`
 	// Serve the web UI without a password or OIDC even where it can be
 	// reached from the network, for when something in front of unified,
@@ -442,9 +444,10 @@ on_import_url = ""
 # "ip -br addr" while connected to see the name. Leave empty to not bind.
 vpn_interface = ""
 
-# Password for the web UI (any user name works). Leave empty for no login, but
-# then the web UI only works on this machine (127.0.0.1): when unified listens
-# on the network, as in the container, it asks for a password to be set first.
+# The web UI's password is set the first time the web UI is opened, and kept
+# hashed in unified's database; "unified password" changes it. A password
+# written here, as earlier versions kept it, is taken over at the next start
+# and removed from this file.
 password = ""
 # Serve the web UI without a password even on the network, because something
 # in front of unified decides who gets in, e.g. a proxy that signs people in,
@@ -831,6 +834,9 @@ func (l *Live) publish() {
 // Get returns the current config, including environment overrides. Callers
 // must not modify it.
 func (l *Live) Get() *Config { return l.cur.Load() }
+
+// Path is the config file's.
+func (l *Live) Path() string { return l.path }
 
 // File returns a copy of the config as written in the file.
 func (l *Live) File() *Config {

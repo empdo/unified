@@ -7,7 +7,7 @@ and a hardlinking importer, with a terminal interface and a web UI.
 ## Web UI
 
     ./unified serve                      # http://127.0.0.1:8080
-    ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; needs a password, see below
+    ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; set up on first visit, see below
 
 `serve` keeps running: it downloads, imports and seeds. Every 5 minutes it
 reads each indexer's RSS feed, its newest releases (often only the last 20),
@@ -64,17 +64,30 @@ page finds them for every episode at once.
 
 ### Password
 
-The web UI asks for the password set as `password` in the config, or in
-`UNIFIED_PASSWORD`; any user name works. Without a password (or OIDC, below)
-unified only serves the web UI on the machine it runs on. Listening on the
-network, as with `--addr 0.0.0.0:8080` and in the container, it shows how to
-set a password instead of the app, since anyone who reached it could read
-every API key in it. On 127.0.0.1 it answers only at `localhost` or an IP
-address, so a web page can't reach it by pointing its own name at 127.0.0.1
-(DNS rebinding). `/health` and the Seerr API work either way. If something in
-front of unified already decides who gets in, such as a proxy that signs
-people in, or Home Assistant, set `allow_no_password = true` (or
-`UNIFIED_ALLOW_NO_PASSWORD=true`) to serve it without a password anyway.
+The first time the web UI is opened from the network (as with
+`--addr 0.0.0.0:8080`, and in the container), it asks how to sign in: set a
+password, or use unified without one. Whoever opens it first chooses, so open
+it right after the first start; the log says so until it is done. The
+password is kept as an Argon2id hash in unified's database, never as text.
+After that, the web UI asks for it on a sign-in page and stays signed in for
+30 days; Settings → Login changes or removes it, and signs out. Scripts can
+send it with HTTP basic auth (any user name). Forgot it? `unified password`
+sets a new one from a terminal (`docker exec -it unified unified password`),
+and `unified password --none` takes it away.
+
+Without a password, unified only answers at its IP address, `localhost` or a
+local name (`nas`, `nas.local`, `*.lan`, `*.home.arpa`), so a web page can't
+reach it by pointing a public name of its own at it (DNS rebinding). Run only
+on this machine (127.0.0.1, the default), it works at `localhost` before
+anything is chosen, as it always did. `/health` and the Seerr API work either
+way. If something in front of unified already decides who gets in, such as a
+proxy that signs people in, or Home Assistant, set `allow_no_password = true`
+(or `UNIFIED_ALLOW_NO_PASSWORD=true`) to serve it without a password at any
+name.
+
+A `password` still in the config, as earlier versions kept it, is taken over
+at the next start, hashed, and removed from the file. `UNIFIED_PASSWORD` is
+taken over too, and sets the password each start while it is set.
 
 After 10 wrong passwords in a row from one address, unified checks only one
 every 5 seconds from it, answering the rest with 429 Too Many Requests; right
@@ -387,12 +400,9 @@ See `compose.yaml`. Before starting:
 - Point the `/media` volume at a folder that holds downloads, movies and tv,
   writable by `PUID`/`PGID`.
 
-On first start a `config/config.toml` is created; add your TMDB key, indexers
-and a password (`password = "..."`; git ignores `config/`, so it stays out of
-the repository), then `docker compose restart`. Don't write the password into
-`compose.yaml`, which is committed: to pass it as `UNIFIED_PASSWORD` instead,
-put it in a `.env` file next to it, as its comments show. The UI is on port 8080; until it has a password, it only
-says how to set one (see [Password](#password)).
+On first start a `config/config.toml` is created. Open the UI on port 8080
+right away: it asks you to set a password, or to go without one (see
+[Password](#password)). Then add your TMDB key and indexers in the settings.
 
 Prowlarr runs alongside it, on port 9696, with its data in `prowlarr/`. Add
 trackers there, then add each one to unified as an indexer with the url

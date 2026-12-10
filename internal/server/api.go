@@ -6,19 +6,15 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io/fs"
 	"math"
 	"mime"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,6 +31,7 @@ import (
 	"unified/internal/importer"
 	"unified/internal/library"
 	"unified/internal/notify"
+	"unified/internal/password"
 	"unified/internal/release"
 	"unified/internal/runner"
 	"unified/internal/store"
@@ -71,6 +68,8 @@ type server struct {
 	exposed bool
 	// Wrong passwords per address; see guessLimiter.
 	guesses guessLimiter
+	// Passwords found right, by digest; see checkPassword.
+	passwordsRight sync.Map
 }
 
 // Serve runs unified as a service until ctx ends: the download loop, the
@@ -101,8 +100,13 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	go s.syncListsEvery(ctx, listInterval)
 	go s.subs.sweepEvery(ctx, subtitleSweep)
 	r.Logf("web UI at http://%s", ln.Addr())
-	if c := conf.Get(); s.exposed && c.Password == "" && !c.OIDC.Enabled() && !c.AllowNoPassword {
-		r.Warnf("the web UI is reachable from the network but has no password, so it is not served: %s", setPasswordHint)
+	if err := s.adoptConfigPassword(); err != nil {
+		r.Warnf("could not take over the password from the config: %v", err)
+	}
+	if login, err := st.WebLogin(); err == nil && login.Mode == "" && s.exposed {
+		if c := conf.Get(); !c.OIDC.Enabled() && !c.AllowNoPassword {
+			r.Warnf("no password chosen yet: whoever first opens the web UI sets one, or chooses none; open it now at http://%s/", ln.Addr())
+		}
 	}
 
 	err = r.Run(true)
@@ -181,132 +185,18 @@ func (s *server) routes() http.Handler {
 	outer.HandleFunc("GET /auth/login", s.oidcLogin)
 	outer.HandleFunc("GET /auth/callback", s.oidcCallback)
 	// So that a page elsewhere can't sign people out either.
-	outer.Handle("POST /auth/logout", sameSite.Handler(http.HandlerFunc(s.oidcLogout)))
+	outer.Handle("POST /auth/logout", sameSite.Handler(http.HandlerFunc(s.signOut)))
+	// Setting up, the first time, and signing in with the password.
+	outer.HandleFunc("GET /auth/setup", s.setupPage)
+	outer.Handle("POST /auth/setup", sameSite.Handler(http.HandlerFunc(s.setup)))
+	outer.HandleFunc("GET /auth/password", s.passwordPage)
+	outer.Handle("POST /auth/password", sameSite.Handler(http.HandlerFunc(s.signIn)))
 	// For apps made for Seerr; they sign in with Jellyfin, not the password.
 	// Web apps on other sites use it too, so seerrRoutes decides itself
 	// which sites may.
 	outer.Handle("/api/v1/", s.seerrRoutes())
 	outer.Handle("/", sameSite.Handler(s.requireLogin(api)))
 	return outer
-}
-
-// requireLogin lets in whom OIDC signed in, when it is set up; otherwise it
-// asks for the configured password with HTTP basic auth, accepting any user
-// name. Both are read per request, so changes apply at once. Without either,
-// see openRefused.
-func (s *server) requireLogin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := s.conf.Get()
-		if c.OIDC.Enabled() {
-			if s.webUser(r) != "" {
-				next.ServeHTTP(w, r)
-				return
-			}
-			// Opening the app goes to the provider. Relative, so a path
-			// prefix in front of unified stays.
-			if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
-				w.Header().Set("Location", "auth/login")
-				w.WriteHeader(http.StatusFound)
-				return
-			}
-			// The app sends people to sign in again when it sees this.
-			w.Header().Set("X-Unified-Login", "oidc")
-			writeError(w, http.StatusUnauthorized, errors.New("signed out; sign in again"))
-			return
-		}
-		if c.Password == "" {
-			if why := s.openRefused(c, r); why != "" {
-				noPasswordPage(w, r, why)
-				return
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
-		// A request without a password is no guess; the browser asks for
-		// one when it gets the 401.
-		_, given, guessed := r.BasicAuth()
-		if guessed {
-			if ok, wait := s.guesses.try(r); !ok {
-				w.Header().Set("Retry-After", retryAfter(wait))
-				writeError(w, http.StatusTooManyRequests, errors.New(tooManyGuesses(wait)))
-				return
-			}
-		}
-		want, got := sha256.Sum256([]byte(c.Password)), sha256.Sum256([]byte(given))
-		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="unified", charset="UTF-8"`)
-			http.Error(w, "login required", http.StatusUnauthorized)
-			return
-		}
-		if guessed {
-			s.guesses.refund(r)
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// openRefused says why the web UI, without a password or OIDC, is not served
-// to a request, or "" to serve it. Listening on the network, anyone there
-// could read every API key in it and change everything. On loopback only,
-// it is still refused at a host name other than localhost: a page that
-// points its own name at 127.0.0.1 (DNS rebinding) could otherwise read
-// it from the browser of someone on this machine. allow_no_password, for
-// when something in front of unified decides who gets in, turns both off.
-func (s *server) openRefused(c *config.Config, r *http.Request) string {
-	switch {
-	case c.AllowNoPassword:
-		return ""
-	case s.exposed:
-		return "unified can be reached from the network but has no password, so anyone who reaches it could read every API key in it and change everything."
-	case !localHost(r.Host):
-		return fmt.Sprintf("unified has no password, so it only answers at localhost or an IP address, not at %q: a web page could otherwise reach it through DNS rebinding.", r.Host)
-	}
-	return ""
-}
-
-// setPasswordHint says how to set a password, where the settings page that
-// otherwise does it can't be opened.
-const setPasswordHint = "set password in config.toml, or UNIFIED_PASSWORD in the container's environment, and restart unified; " +
-	"or sign in with OIDC ([oidc] in config.toml). If something in front of unified already decides who gets in, " +
-	"set allow_no_password = true (UNIFIED_ALLOW_NO_PASSWORD=true) instead."
-
-// noPasswordPage tells why the web UI is not served, and how to fix that: as
-// a page in the browser, and as an error to the API.
-func noPasswordPage(w http.ResponseWriter, r *http.Request, why string) {
-	if strings.HasPrefix(r.URL.Path, "/api/") {
-		writeError(w, http.StatusForbidden, fmt.Errorf("%s To use it, %s", why, setPasswordHint))
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set a password - unified</title>
-<body style="font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 16px;line-height:1.5">
-<h1 style="font-size:1.3rem">Set a password first</h1><p>%s</p><p>To use it, %s</p></body>`,
-		html.EscapeString(why), html.EscapeString(setPasswordHint))
-}
-
-// loopbackOnly reports whether a listener only takes connections from this
-// machine.
-func loopbackOnly(addr net.Addr) bool {
-	tcp, ok := addr.(*net.TCPAddr)
-	return ok && tcp.IP.IsLoopback()
-}
-
-// localHost reports whether a Host header names unified in a way no other
-// site can: localhost, or an IP address. A browser sends a site's own name
-// even when that site's DNS points it at this machine.
-func localHost(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	if _, err := netip.ParseAddr(host); err == nil {
-		return true
-	}
-	// Without a Host at all, as from HTTP/1.0 clients, it is no browser.
-	return host == "" || strings.EqualFold(host, "localhost")
 }
 
 // health is for container health checks: 200 while torrents can run, 503
@@ -1075,7 +965,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"seerrOrigins":     nonNil(c.SeerrOrigins),
 		"episodeNumbering": c.EpisodeNumbering,
 		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
-		"passwordSet":      live.Password != "",
+		"passwordSet":      s.passwordSet(),
 		"oidcIssuer":       oidcIssuer(live),
 		"requests": requestSettings{
 			c.Requests.MovieLimit, c.Requests.MovieDays, c.Requests.SeasonLimit, c.Requests.SeasonDays,
@@ -1147,6 +1037,17 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	if req.Profiles != nil && len(req.Profiles) == 0 {
 		writeError(w, http.StatusBadRequest, errors.New("keep at least one quality profile"))
 		return
+	}
+	// The password is checked first, so a save it fails changes nothing.
+	if req.Password != nil {
+		switch {
+		case config.FromEnv("password"):
+			writeError(w, http.StatusBadRequest, errors.New("UNIFIED_PASSWORD sets the password; change it there"))
+			return
+		case *req.Password != "" && len([]rune(*req.Password)) < password.MinLength:
+			writeError(w, http.StatusBadRequest, fmt.Errorf("the password needs at least %d characters", password.MinLength))
+			return
+		}
 	}
 	err := s.conf.Update(func(c *config.Config) error {
 		c.TMDBKey = req.TMDBKey
@@ -1275,14 +1176,27 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule = t.AltDownloadKBps, t.AltUploadKBps, strings.TrimSpace(t.AltSchedule)
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections = t.MaxActiveDownloads, t.MaxActiveSeeds, t.MaxConnections
 		}
-		if req.Password != nil {
-			c.Password = *req.Password
-		}
 		return nil
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
+	}
+	if req.Password != nil {
+		// Kept as a hash in the database, never in the config file.
+		if err := s.setPassword(*req.Password); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if *req.Password == "" {
+			s.run.Warnf("the web UI's password was removed: anyone who reaches it by a local name can use it")
+		} else {
+			s.run.Logf("the web UI's password was changed")
+			// The change signed out every browser; this one stays in.
+			if err := s.startWebSession(w, r, store.PasswordSession); err != nil {
+				s.run.Warnf("could not keep this browser signed in: %v", err)
+			}
+		}
 	}
 	s.run.Logf("settings saved")
 	s.run.Wake()

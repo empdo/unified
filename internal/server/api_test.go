@@ -53,6 +53,10 @@ listen_port = 0
 	s.subs = newSubtitler(conf.Get, st, s.run.Logf, s.run.Warnf)
 	s.jelly = newJellyfinSync(conf.Get, s.run.Warnf)
 	s.subs.changed = s.jelly.Changed
+	// As serve does: a password in the config becomes the hashed one.
+	if err := s.adoptConfigPassword(); err != nil {
+		t.Fatal(err)
+	}
 	return s, s.routes()
 }
 
@@ -147,12 +151,18 @@ func TestSettingsRoundTrip(t *testing.T) {
 	s, h := newTestServer(t, "")
 	body := `{"tmdbKey":"k","indexers":[{"name":"p","url":"http://x/1/api","apiKey":"a"}],
 		"quality":{"resolutions":["2160p","1080p"],"preferCodecs":["x265"],"maxMovieGB":20,"maxEpisodeGB":5,"minSeeders":3},
-		"password":"secret"}`
+		"password":"secret-pw"}`
 	if w := do(h, "PUT", "/api/settings", body, ""); w.Code != 204 {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
-	if got := s.conf.Get(); got.TMDBKey != "k" || got.Quality.Resolutions[0] != "2160p" || got.Password != "secret" {
-		t.Fatalf("live config not updated: %+v", got)
+	if got := s.conf.Get(); got.TMDBKey != "k" || got.Quality.Resolutions[0] != "2160p" || got.Password != "" {
+		t.Fatalf("live config not updated, or holds the password: %+v", got)
+	}
+	if login, _ := s.st.WebLogin(); login.Mode != store.LoginPassword || !strings.HasPrefix(login.Hash, "$argon2id$") {
+		t.Fatalf("password not kept as a hash: %+v", login)
+	}
+	if data, _ := os.ReadFile(s.conf.Path()); strings.Contains(string(data), "secret-pw") {
+		t.Errorf("the config file holds the password:\n%s", data)
 	}
 	// The password applies at once.
 	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 401 {
@@ -162,19 +172,26 @@ func TestSettingsRoundTrip(t *testing.T) {
 		Indexers []indexerView `json:"indexers"`
 		Quality  qualityView   `json:"quality"`
 	}
-	json.Unmarshal(do(h, "GET", "/api/settings", "", "secret").Body.Bytes(), &got)
+	json.Unmarshal(do(h, "GET", "/api/settings", "", "secret-pw").Body.Bytes(), &got)
 	if len(got.Indexers) != 1 || got.Quality.MinSeeders != 3 {
 		t.Errorf("settings read back: %+v", got)
 	}
 	// Leaving the password out keeps it.
 	body = strings.Replace(body, `,
-		"password":"secret"`, "", 1)
-	do(h, "PUT", "/api/settings", body, "secret")
-	if s.conf.Get().Password != "secret" {
-		t.Error("password was cleared by a save that did not mention it")
+		"password":"secret-pw"`, "", 1)
+	do(h, "PUT", "/api/settings", body, "secret-pw")
+	if w := do(h, "GET", "/api/settings", "", "secret-pw"); w.Code != 200 {
+		t.Errorf("password lost by a save that did not mention it: %d", w.Code)
+	}
+	// Too short is refused, and so changes nothing.
+	if w := do(h, "PUT", "/api/settings", strings.Replace(body, `"tmdbKey":"k"`, `"tmdbKey":"other","password":"short"`, 1), "secret-pw"); w.Code != 400 {
+		t.Errorf("a short password: %d, want 400", w.Code)
+	}
+	if s.conf.Get().TMDBKey != "k" || do(h, "GET", "/api/settings", "", "secret-pw").Code != 200 {
+		t.Error("a refused password changed something")
 	}
 	// Bad input is refused and changes nothing.
-	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":[]}}`, "secret"); w.Code != 400 {
+	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":[]}}`, "secret-pw"); w.Code != 400 {
 		t.Errorf("empty resolutions: %d, want 400", w.Code)
 	}
 	if s.conf.Get().TMDBKey != "k" {
@@ -579,73 +596,6 @@ func TestCrossSiteRequestsRefused(t *testing.T) {
 	}
 	if w := send(h, "POST", url, body, "hunter2", "Content-Type", "application/json; charset=utf-8"); w.Code != 204 {
 		t.Errorf("JSON with a charset: %d %s", w.Code, w.Body)
-	}
-}
-
-func TestNoPasswordOnTheNetwork(t *testing.T) {
-	s, h := newTestServer(t, "")
-	s.exposed = true
-	setPassword := func(pw string, allow bool) {
-		t.Helper()
-		if err := s.conf.Update(func(c *config.Config) error { c.Password, c.AllowNoPassword = pw, allow; return nil }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Listening on the network without a password, neither the app nor
-	// its API is served, but both say how to set one.
-	if w := do(h, "GET", "/", "", ""); w.Code != 403 || !strings.Contains(w.Body.String(), "UNIFIED_PASSWORD") {
-		t.Errorf("app without a password: %d %s", w.Code, w.Body)
-	}
-	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 403 || !strings.Contains(w.Body.String(), "allow_no_password") {
-		t.Errorf("settings without a password: %d %s", w.Code, w.Body)
-	}
-	// The container's health check and the Seerr API, with its own
-	// sign-in, keep working.
-	if w := do(h, "GET", "/health", "", ""); w.Code != 200 {
-		t.Errorf("health: %d", w.Code)
-	}
-	if w := do(h, "GET", "/api/v1/status", "", ""); w.Code != 200 {
-		t.Errorf("Seerr status: %d", w.Code)
-	}
-	// With a password, as before.
-	setPassword("hunter2", false)
-	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 401 {
-		t.Errorf("settings with a password, not given: %d", w.Code)
-	}
-	if w := do(h, "GET", "/api/settings", "", "hunter2"); w.Code != 200 {
-		t.Errorf("settings with the password: %d", w.Code)
-	}
-	// Told that something in front decides who gets in, at any name.
-	setPassword("", true)
-	if w := send(h, "GET", "http://unified.example.com/api/settings", "", ""); w.Code != 200 {
-		t.Errorf("settings with allow_no_password: %d %s", w.Code, w.Body)
-	}
-	// With OIDC, sign-in is asked for instead.
-	if err := s.conf.Update(func(c *config.Config) error {
-		c.AllowNoPassword, c.OIDC = false, config.OIDC{Issuer: "https://id.example", ClientID: "unified"}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 401 {
-		t.Errorf("settings with OIDC: %d", w.Code)
-	}
-}
-
-func TestNoPasswordOnlyAtLocalNames(t *testing.T) {
-	_, h := newTestServer(t, "")
-	// On loopback only, without a password: served at localhost and IP
-	// addresses, which no other site's page can be at.
-	for _, host := range []string{"localhost:8080", "LOCALHOST", "127.0.0.1:8080", "[::1]:8080", "192.168.1.5"} {
-		if w := send(h, "GET", "http://"+host+"/api/library", "", ""); w.Code != 200 {
-			t.Errorf("at %s: %d %s", host, w.Code, w.Body)
-		}
-	}
-	// A page whose own name its DNS points at 127.0.0.1 is refused.
-	for _, host := range []string{"evil.example:8080", "localhost.evil.example", "unified.lan"} {
-		if w := send(h, "GET", "http://"+host+"/api/settings", "", ""); w.Code != 403 {
-			t.Errorf("at %s: %d", host, w.Code)
-		}
 	}
 }
 

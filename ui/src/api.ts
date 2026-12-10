@@ -540,10 +540,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  // An OIDC session ran out: sign in again. The page is always at the app's
-  // root, so this relative path works under any prefix.
-  if (res.status === 401 && res.headers.get('X-Unified-Login') === 'oidc') {
-    window.location.href = 'auth/login'
+  // Signed out, or not set up yet: go to the page for it. The app is always
+  // at its root, so these relative paths work under any prefix.
+  const signIn = { oidc: 'auth/login', password: 'auth/password', setup: 'auth/setup' }[
+    res.status === 401 ? (res.headers.get('X-Unified-Login') ?? '') : ''
+  ]
+  if (signIn) {
+    window.location.href = signIn
     return new Promise<T>(() => {})
   }
   if (!res.ok) {

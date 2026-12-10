@@ -271,16 +271,6 @@ func cmpOr(vals ...string) string {
 	return ""
 }
 
-func (s *server) oidcLogout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(webCookie); err == nil {
-		if err := s.st.RemoveWebSession(c.Value); err != nil {
-			s.run.Warnf("could not end a web session: %v", err)
-		}
-	}
-	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: "", Path: "/", MaxAge: -1})
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // webUser is who is signed in to the web UI with OIDC, or "" when OIDC is
 // off or nobody is.
 func (s *server) webUser(r *http.Request) string {
