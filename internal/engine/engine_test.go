@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"golang.org/x/time/rate"
@@ -65,5 +66,36 @@ func TestInfoHash(t *testing.T) {
 
 	if _, err := InfoHash("magnet:?dn=no-hash"); err == nil {
 		t.Error("a magnet without a hash gave no error")
+	}
+}
+
+// TestDownloadAllFiles checks that a torrent downloaded whole has every
+// file set to download, as Downloads reads it, even before any of it is
+// there: with only the pieces set, nothing could be played while it ran.
+func TestDownloadAllFiles(t *testing.T) {
+	dir := t.TempDir()
+	e, err := New(filepath.Join(dir, "dl"), filepath.Join(dir, "torrents"), 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	info := metainfo.Info{
+		Name: "Movie.2024.1080p.WEB-DL", PieceLength: 16 << 10, Pieces: make([]byte, 20*2),
+		Files: []metainfo.FileInfo{{Path: []string{"Movie.mkv"}, Length: 20 << 10}, {Path: []string{"Movie.nfo"}, Length: 1 << 10}},
+	}
+	var mi metainfo.MetaInfo
+	if mi.InfoBytes, err = bencode.Marshal(info); err != nil {
+		t.Fatal(err)
+	}
+	tor, _, err := e.client.AddTorrentSpec(torrent.TorrentSpecFromMetaInfo(&mi))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-tor.GotInfo()
+	Download(tor, nil)
+	for _, f := range tor.Files() {
+		if !Downloads(f) {
+			t.Errorf("%s is not set to download", f.Path())
+		}
 	}
 }

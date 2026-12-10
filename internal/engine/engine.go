@@ -274,13 +274,13 @@ func HasInfo(t *torrent.Torrent) bool {
 // by their place in t.Files(), or with skip nil, all of it. Pieces that
 // hold the end of a file downloaded and the start of one skipped are
 // downloaded whole, so a little of the skipped file is written too.
+//
+// Each file is set to download, not the torrent's pieces as DownloadAll
+// does: that leaves the files' own priority at none, and Downloads, which
+// says what may be played, reads it.
 func Download(t *torrent.Torrent, skip []bool) {
-	if skip == nil {
-		t.DownloadAll()
-		return
-	}
 	for i, f := range t.Files() {
-		if !skip[i] {
+		if skip == nil || !skip[i] {
 			f.Download()
 		}
 	}

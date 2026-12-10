@@ -38,6 +38,24 @@ export interface Progress {
   paused?: boolean
 }
 
+/** A video file of a running download that can be played before it finishes. */
+export interface StreamFile {
+  /** Its place in the torrent's files. */
+  index: number
+  name: string
+  size: number
+  /** Bytes downloaded so far. */
+  done: number
+  /** The link a player opens, relative to the app; it needs no sign-in. */
+  url: string
+}
+
+/** A download's playable files, and all of them as an .m3u playlist (relative to the app). */
+export interface StreamFiles {
+  files: StreamFile[]
+  playlist: string
+}
+
 /** A release never grabbed by itself while it is on the blocklist. */
 export interface BlockEntry {
   name: string
@@ -633,6 +651,8 @@ export const api = {
     request<void>('POST', 'api/releases/grab', { media, season, episode, title: c.title, link: c.link, indexer: c.indexer }),
   searchNow: () => request<void>('POST', 'api/search'),
   failDownload: (id: number) => request<void>('POST', `api/downloads/${id}/fail`),
+  /** A running download's video files, with links to play them while it downloads. */
+  streamFiles: (id: number) => request<StreamFiles>('GET', `api/downloads/${id}/stream`),
   blocklist: () => request<BlockEntry[]>('GET', 'api/blocklist'),
   unblock: (names: string[]) => request<void>('POST', 'api/blocklist/remove', { names }),
   settings: () => request<Settings>('GET', 'api/settings'),
