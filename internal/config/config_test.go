@@ -196,3 +196,34 @@ func TestProfiles(t *testing.T) {
 		t.Errorf("template: %v %+v", err, c.Profiles)
 	}
 }
+
+func TestSeerrOrigins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	base := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
+	// Written any way a person might, they read back as browsers send them.
+	os.WriteFile(path, []byte(base+`seerr_origins = ["HTTPS://Mako.Example.com/", "http://192.168.1.5:3000", "https://x.example:443", "http://[::1]:5173"]`+"\n"), 0o600)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.SeerrOrigins, " "); got != "https://mako.example.com http://192.168.1.5:3000 https://x.example http://[::1]:5173" {
+		t.Errorf("origins %q", got)
+	}
+	for _, bad := range []string{"mako.example.com", "https://mako.example.com/app", "ftp://x", "*", "null", "https://"} {
+		os.WriteFile(path, []byte(base+`seerr_origins = ["`+bad+`"]`+"\n"), 0o600)
+		if _, err := Load(path); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestAllowNoPasswordFromEnv(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte("data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"), 0o600)
+	for env, want := range map[string]bool{"": false, "true": true, "1": true, "no": false, "yes please": false} {
+		t.Setenv("UNIFIED_ALLOW_NO_PASSWORD", env)
+		if c, err := Load(path); err != nil || c.AllowNoPassword != want {
+			t.Errorf("UNIFIED_ALLOW_NO_PASSWORD=%q: got %v, want %v (%v)", env, c != nil && c.AllowNoPassword, want, err)
+		}
+	}
+}

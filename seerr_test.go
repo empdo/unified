@@ -213,28 +213,91 @@ func TestSeerrOffWithoutJellyfin(t *testing.T) {
 }
 
 func TestSeerrCORS(t *testing.T) {
-	_, h := newSeerrServer(t)
-	r := httptest.NewRequest("OPTIONS", "/api/v1/request", nil)
-	r.Header.Set("Origin", "https://mako.example")
-	r.Header.Set("Access-Control-Request-Method", "POST")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	s, h := newSeerrServer(t)
+	// Written as a person might; browsers send it without the slash.
+	if err := s.conf.Update(func(c *config.Config) error {
+		c.SeerrOrigins = []string{"https://Mako.example/"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, origin, body string, header ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://unified.example"+path, strings.NewReader(body))
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		for i := 0; i+1 < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	const signIn = `{"username":"alice","password":"pw"}`
+
+	// A listed origin's preflight is answered, with credentials.
+	w := send("OPTIONS", "/api/v1/request", "https://mako.example", "", "Access-Control-Request-Method", "POST")
 	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "https://mako.example" ||
 		w.Header().Get("Access-Control-Allow-Credentials") != "true" ||
 		!strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Content-Type") {
-		t.Errorf("preflight: %d %v", w.Code, w.Header())
+		t.Errorf("preflight from a listed origin: %d %v", w.Code, w.Header())
 	}
 
-	// A sign-in over HTTPS gives a cookie other sites' pages may send.
-	r = httptest.NewRequest("POST", "/api/v1/auth/jellyfin", strings.NewReader(`{"username":"alice","password":"pw"}`))
-	r.Header.Set("Origin", "https://mako.example")
-	r.Header.Set("X-Forwarded-Proto", "https")
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	// Its sign-in over HTTPS gives a cookie its pages may send.
+	w = send("POST", "/api/v1/auth/jellyfin", "https://mako.example", signIn,
+		"X-Forwarded-Proto", "https", "Sec-Fetch-Site", "cross-site")
 	cookies := w.Result().Cookies()
 	if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "https://mako.example" ||
 		len(cookies) != 1 || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteNoneMode {
-		t.Errorf("sign-in from another origin: %d %v", w.Code, w.Header())
+		t.Errorf("sign-in from a listed origin: %d %v", w.Code, w.Header())
+	}
+	cookie := cookies[0].Value
+	r := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+	r.Header.Set("Origin", "https://mako.example")
+	r.AddCookie(&http.Cookie{Name: seerrCookie, Value: cookie})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "https://mako.example" {
+		t.Errorf("signed-in call from a listed origin: %d %v", w.Code, w.Header())
+	}
+
+	// Any other origin gets no CORS headers, so its pages can't read the
+	// answers; its preflight is refused, and so are its writes.
+	for _, evil := range []string{"https://evil.example", "https://mako.example.evil.example", "http://mako.example", "null"} {
+		w = send("OPTIONS", "/api/v1/request", evil, "", "Access-Control-Request-Method", "POST")
+		if w.Code != 403 || w.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("preflight from %s: %d %v", evil, w.Code, w.Header())
+		}
+		w = send("GET", "/api/v1/status", evil, "")
+		if w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Errorf("GET from %s: %v", evil, w.Header())
+		}
+		w = send("POST", "/api/v1/auth/logout", evil, "", "Sec-Fetch-Site", "cross-site")
+		if w.Code != 403 || w.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("form post from %s: %d %v", evil, w.Code, w.Header())
+		}
+	}
+
+	// Signed in without a listed origin, over HTTPS, the cookie stays on
+	// unified's own site.
+	w = send("POST", "/api/v1/auth/jellyfin", "", signIn, "X-Forwarded-Proto", "https")
+	if cookies := w.Result().Cookies(); w.Code != 200 || len(cookies) != 1 || !cookies[0].Secure || cookies[0].SameSite != http.SameSiteLaxMode {
+		t.Errorf("sign-in without an origin: %d %v", w.Code, cookies)
+	}
+
+	// Apps on phones send no Origin, and work as before.
+	w = send("POST", "/api/v1/auth/jellyfin", "", signIn)
+	if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("sign-in without an origin: %d %v", w.Code, w.Header())
+	}
+	c := &client{t: t, h: h, cookie: cookie}
+	c.json("GET", "/api/v1/auth/me", "", 200, nil)
+	c.json("DELETE", "/api/v1/request/1", "", 404, nil)
+
+	// Nor is unified's own site refused.
+	w = send("POST", "/api/v1/auth/logout", "http://unified.example", "", "Sec-Fetch-Site", "same-origin")
+	if w.Code != 200 {
+		t.Errorf("same-origin sign-out: %d %s", w.Code, w.Body)
 	}
 }
 

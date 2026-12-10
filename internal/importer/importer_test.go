@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -207,15 +208,27 @@ func TestRemoveReplaced(t *testing.T) {
 	}
 	os.WriteFile(seed, []byte("video"), 0o644)
 	os.Link(seed, old)
+	// The new one, named alike: the subtitle beside them is the one its
+	// import placed, and stays.
 	os.WriteFile(filepath.Join(filepath.Dir(old), "Film (2020).sv.srt"), nil, 0o644)
-	os.WriteFile(filepath.Join(filepath.Dir(old), "Film (2020).mkv"), nil, 0o644) // the new one
+	os.WriteFile(filepath.Join(filepath.Dir(old), "Film (2020).mkv"), nil, 0o644)
+	// One replaced by a file of another name takes its subtitles with it.
+	other := filepath.Join(cfg.MoviesDir, "Other (2021)", "Other (2021) [720p].mp4")
+	os.MkdirAll(filepath.Dir(other), 0o755)
+	os.WriteFile(other, []byte("video"), 0o644)
+	os.WriteFile(filepath.Join(filepath.Dir(other), "Other (2021) [720p].en.srt"), nil, 0o644)
+	os.WriteFile(filepath.Join(filepath.Dir(other), "Other (2021) [1080p].mkv"), nil, 0o644)
 
-	if err := RemoveReplaced(cfg, old); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{old, other} {
+		if err := RemoveReplaced(cfg, p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for p, want := range map[string]bool{
-		old: false, filepath.Join(filepath.Dir(old), "Film (2020).sv.srt"): false,
+		old: false, filepath.Join(filepath.Dir(old), "Film (2020).sv.srt"): true,
 		filepath.Join(filepath.Dir(old), "Film (2020).mkv"): true, seed: true,
+		other: false, filepath.Join(filepath.Dir(other), "Other (2021) [720p].en.srt"): false,
+		filepath.Join(filepath.Dir(other), "Other (2021) [1080p].mkv"): true,
 	} {
 		if _, err := os.Stat(p); (err == nil) != want {
 			t.Errorf("%s exists: %v, want %v", p, err == nil, want)
@@ -223,6 +236,153 @@ func TestRemoveReplaced(t *testing.T) {
 	}
 	if err := RemoveReplaced(cfg, seed); err == nil {
 		t.Error("removed a file outside the library")
+	}
+}
+
+// leftovers lists the temporary files link left in a directory.
+func leftovers(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), ".part") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+func TestLinkReplaces(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "dl", "Film.2020.2160p.mkv")
+	dst := filepath.Join(dir, "movies", "Film (2020)", "Film (2020).mkv")
+	for p, content := range map[string]string{src: "new", dst: "old"} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(content), 0o644)
+	}
+	// Twice: the second time it is in place already.
+	for range 2 {
+		if err := link(src, dst); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := os.Stat(src)
+		d, err := os.Stat(dst)
+		if err != nil || !os.SameFile(s, d) {
+			t.Errorf("destination is not a hardlink of the source: %v", err)
+		}
+		if l := leftovers(t, filepath.Dir(dst)); len(l) > 0 {
+			t.Errorf("left behind %v", l)
+		}
+	}
+}
+
+// When the replacement cannot be made, the library keeps the file it had.
+func TestLinkFailureKeepsOld(t *testing.T) {
+	t.Cleanup(func() { linkFile = os.Link })
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "movies", "Film (2020)", "Film (2020).mkv")
+	src := filepath.Join(dir, "dl", "Film.2020.2160p.mkv")
+	os.MkdirAll(filepath.Dir(src), 0o755)
+	os.WriteFile(src, []byte("new"), 0o644)
+	// A directory cannot be hardlinked, and opens but fails to read, so the
+	// copy fails partway, after its temporary file was made.
+	unreadable := filepath.Join(dir, "dl", "Film.2020.Pack")
+	os.MkdirAll(unreadable, 0o755)
+
+	for name, c := range map[string]struct {
+		src  string
+		copy bool
+		// The destination is a directory, so the rename fails once the
+		// replacement is made.
+		dir bool
+	}{
+		"missing source":        {src: filepath.Join(dir, "dl", "gone.mkv")},
+		"failed copy":           {src: unreadable},
+		"failed rename of link": {src: src, dir: true},
+		"failed rename of copy": {src: src, dir: true, copy: true},
+	} {
+		os.RemoveAll(filepath.Dir(dst))
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		old := dst
+		if c.dir {
+			old = filepath.Join(dst, "inside")
+			os.MkdirAll(dst, 0o755)
+		}
+		os.WriteFile(old, []byte("old"), 0o644)
+		linkFile = os.Link
+		if c.copy {
+			linkFile = func(string, string) error { return errors.New("cross-device link") }
+		}
+		if err := link(c.src, dst); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		if b, err := os.ReadFile(old); string(b) != "old" {
+			t.Errorf("%s: the old file has %q, %v", name, b, err)
+		}
+		if l := leftovers(t, filepath.Dir(dst)); len(l) > 0 {
+			t.Errorf("%s: left behind %v", name, l)
+		}
+	}
+}
+
+// Across filesystems, where hardlinks fail, the file is copied.
+func TestLinkCopies(t *testing.T) {
+	t.Cleanup(func() { linkFile = os.Link })
+	linkFile = func(string, string) error { return errors.New("cross-device link") }
+	dir := t.TempDir()
+	src := filepath.Join(dir, "dl", "Film.2020.2160p.mkv")
+	dst := filepath.Join(dir, "movies", "Film (2020)", "Film (2020).mkv")
+	for p, content := range map[string]string{src: "new", dst: "old"} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(content), 0o644)
+	}
+	if err := link(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := os.Stat(src)
+	d, _ := os.Stat(dst)
+	if b, err := os.ReadFile(dst); string(b) != "new" || os.SameFile(s, d) {
+		t.Errorf("destination has %q, %v, and is a link: %v", b, err, os.SameFile(s, d))
+	}
+	if d.Mode().Perm()&0o044 == 0 {
+		t.Errorf("the copy is not readable by others: %v", d.Mode())
+	}
+	if l := leftovers(t, filepath.Dir(dst)); len(l) > 0 {
+		t.Errorf("left behind %v", l)
+	}
+}
+
+// An import that fails on a subtitle leaves the subtitles of the video it
+// was to replace, which stays when named otherwise.
+func TestImportFailureKeepsSubtitles(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{DownloadDir: filepath.Join(root, "dl"), MoviesDir: filepath.Join(root, "movies")}
+	folder := filepath.Join(cfg.MoviesDir, "Film (2020)")
+	os.MkdirAll(folder, 0o755)
+	old := filepath.Join(folder, "Film (2020).mp4")
+	oldSub := filepath.Join(folder, "Film (2020).en.srt")
+	os.WriteFile(old, []byte("old"), 0o644)
+	os.WriteFile(oldSub, []byte("old"), 0o644)
+	files := []File{
+		{Path: "Film.2020.1080p/Film.2020.1080p.mkv", Size: 10},
+		{Path: "Film.2020.1080p/Film.2020.1080p.sv.srt", Size: 1},
+	}
+	os.MkdirAll(filepath.Join(cfg.DownloadDir, "Film.2020.1080p"), 0o755)
+	os.WriteFile(filepath.Join(cfg.DownloadDir, files[0].Path), []byte("new"), 0o644)
+	// A directory where the subtitle should be: it cannot be linked or read.
+	os.MkdirAll(filepath.Join(cfg.DownloadDir, files[1].Path), 0o755)
+
+	m := store.Media{Kind: "movie", Title: "Film", Year: 2020, Folder: folder}
+	if _, err := Import(cfg, m, []store.Item{{ID: 1}}, "Film.2020.1080p", files); err == nil {
+		t.Fatal("no error")
+	}
+	for _, p := range []string{old, oldSub} {
+		if b, err := os.ReadFile(p); string(b) != "old" {
+			t.Errorf("%s has %q, %v", p, b, err)
+		}
 	}
 }
 
