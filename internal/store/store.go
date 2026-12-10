@@ -143,6 +143,9 @@ type Item struct {
 	// The numbering releases use when it differs from TMDB's; see Scene.
 	SceneSeason  int
 	SceneEpisode int
+	// The absolute number releases use, from TheXEM; 0 when it has none,
+	// and the item is counted in order (see library.SceneWant).
+	SceneAbsolute int
 	// Wanted again, while its file stays, for a better release.
 	Upgrade bool
 	// The numbering TheTVDB uses when it differs from TMDB's, as for much
@@ -315,9 +318,10 @@ func (s *Store) WantUpgrade(ids []int64) error {
 }
 
 // SetScene records how releases name a show: other titles, and for each
-// episode (keyed by TMDB season and episode) the scene numbering, and
-// TheTVDB's. Episodes left out of the maps lose any earlier numbering.
-func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]int][2]int) error {
+// episode (keyed by TMDB season and episode) the scene numbering, TheTVDB's
+// and the scene's absolute number. Episodes left out of the maps lose any
+// earlier numbering.
+func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]int][2]int, absolute map[[2]int]int) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -326,12 +330,18 @@ func (s *Store) SetScene(mediaID int64, aliases []string, numbers, tvdb map[[2]i
 	if _, err := tx.Exec(`UPDATE media SET aliases = ? WHERE id = ?`, strings.Join(aliases, "\n"), mediaID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE items SET scene_season = 0, scene_episode = 0, tvdb_season = 0, tvdb_episode = 0 WHERE media_id = ?`, mediaID); err != nil {
+	if _, err := tx.Exec(`UPDATE items SET scene_season = 0, scene_episode = 0, tvdb_season = 0, tvdb_episode = 0, scene_absolute = 0 WHERE media_id = ?`, mediaID); err != nil {
 		return err
 	}
 	for tmdb, n := range tvdb {
 		if _, err := tx.Exec(`UPDATE items SET tvdb_season = ?, tvdb_episode = ? WHERE media_id = ? AND season = ? AND episode = ?`,
 			n[0], n[1], mediaID, tmdb[0], tmdb[1]); err != nil {
+			return err
+		}
+	}
+	for tmdb, n := range absolute {
+		if _, err := tx.Exec(`UPDATE items SET scene_absolute = ? WHERE media_id = ? AND season = ? AND episode = ?`,
+			n, mediaID, tmdb[0], tmdb[1]); err != nil {
 			return err
 		}
 	}
@@ -382,7 +392,7 @@ func (s *Store) RemoveMedia(id int64) error {
 	return err
 }
 
-const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at`
+const itemCols = `id, media_id, season, episode, title, air_date, state, path, download_id, scene_season, scene_episode, upgrade, tvdb_season, tvdb_episode, search_misses, searched_at, scene_absolute`
 
 func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY media_id, season, episode`, args...)
@@ -394,7 +404,7 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 	for rows.Next() {
 		var i Item
 		var searched string
-		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched); err != nil {
+		if err := rows.Scan(&i.ID, &i.MediaID, &i.Season, &i.Episode, &i.Title, &i.AirDate, &i.State, &i.Path, &i.Download, &i.SceneSeason, &i.SceneEpisode, &i.Upgrade, &i.TVDBSeason, &i.TVDBEpisode, &i.SearchMisses, &searched, &i.SceneAbsolute); err != nil {
 			return nil, err
 		}
 		if searched != "" {
