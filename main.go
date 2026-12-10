@@ -86,6 +86,18 @@ func dispatch(cmd string, args []string) error {
 		return err
 	}
 	setupLogging(cfg)
+	// The torrent client shares the download folder, its piece records and
+	// the port, so only one process may run it. The other commands only use
+	// the database, which is fine beside a running server. The lock comes
+	// before the database is opened, so that a second one, perhaps a newer
+	// version, doesn't upgrade the database under the running one first.
+	if cmd == "serve" || cmd == "run" || cmd == "get" {
+		release, err := lock.Take(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	var storeOpts []store.Option
 	if cfg.BackupKeep == 0 {
 		storeOpts = append(storeOpts, store.WithoutBackups())
@@ -95,16 +107,6 @@ func dispatch(cmd string, args []string) error {
 		return err
 	}
 	defer st.Close()
-	// The torrent client shares the download folder, its piece records and
-	// the port, so only one process may run it. The other commands only use
-	// the database, which is fine beside a running server.
-	if cmd == "serve" || cmd == "run" || cmd == "get" {
-		release, err := lock.Take(cfg.DataDir)
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

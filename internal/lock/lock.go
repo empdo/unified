@@ -10,7 +10,7 @@ import (
 )
 
 // ErrBusy is returned by Take when another process holds the lock.
-var ErrBusy = errors.New("another unified (serve or run) is running; stop it first")
+var ErrBusy = errors.New("another unified (serve, run or get) is running; stop it first")
 
 // Take locks dir/unified.lock for as long as the process lives, or until the
 // returned release func is called. It does not wait: if another process has
