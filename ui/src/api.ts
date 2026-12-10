@@ -227,6 +227,11 @@ export interface FrontStory extends MediaSummary {
   arrived: string[]
 }
 
+/** An episode of a show in the library, with the show, for the calendar. */
+export interface CalendarEpisode extends Item {
+  show: { id: number; title: string; poster: string }
+}
+
 export interface MediaSummary {
   id: number
   kind: Kind
@@ -626,6 +631,9 @@ export const api = {
   testNotify: (url: string) => request<{ ok: boolean; error?: string }>('POST', 'api/notify/test', { url }),
   testJellyfin: (url: string, apiKey: string) => request<JellyfinCheck>('POST', 'api/jellyfin/test', { url, apiKey }),
   frontPage: () => request<FrontStory[]>('GET', 'api/frontpage'),
+  /** The episodes airing from one date to another (2025-01-31), both included, in the order they air. */
+  calendar: (from: string, to: string) =>
+    request<{ episodes: CalendarEpisode[] }>('GET', `api/calendar?${q({ from, to })}`).then((r) => r.episodes),
   history: (p: { media?: number; before?: number; events?: string; limit?: number }) =>
     request<{ events: HistoryEvent[]; more: boolean }>('GET', `api/history?${q(p)}`),
   /** Lists what the movie and TV folders hold, with TMDB matches; adds nothing. */

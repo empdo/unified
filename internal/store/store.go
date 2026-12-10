@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -417,6 +418,18 @@ func (s *Store) queryItems(where string, args ...any) ([]Item, error) {
 
 func (s *Store) Items(mediaID int64) ([]Item, error) {
 	return s.queryItems(`media_id = ?`, mediaID)
+}
+
+// EpisodesAiring returns the episodes of shows that air from one date to
+// another, both included ("2006-01-02"), in the order they air.
+func (s *Store) EpisodesAiring(from, to string) ([]Item, error) {
+	items, err := s.queryItems(`air_date != '' AND air_date >= ? AND air_date <= ?
+		AND media_id IN (SELECT id FROM media WHERE kind = 'show')`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(items, func(a, b int) bool { return items[a].AirDate < items[b].AirDate })
+	return items, nil
 }
 
 // WantedItems returns wanted items that should exist by now: every wanted
