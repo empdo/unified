@@ -81,7 +81,39 @@ func fakeTMDB(t *testing.T) {
 			map[string]any{"season_number": 2, "episode_number": 1, "air_date": "2021-01-01"},
 			map[string]any{"season_number": 2, "episode_number": 2, "air_date": later},
 		}},
-		"/tv/100/external_ids": map[string]any{"tvdb_id": 0},
+		"/tv/100/external_ids":   map[string]any{"tvdb_id": 0},
+		"/tv/100/episode_groups": map[string]any{"results": []any{}},
+		// Show 200 is one TMDB season of five episodes, which an episode
+		// group splits into two seasons; the fifth is newer than the group.
+		"/tv/200": map[string]any{
+			"id": 200, "name": "Long Anime", "first_air_date": "2023-09-29",
+			"seasons": []any{
+				map[string]any{"season_number": 1, "name": "Season 1", "episode_count": 5, "air_date": "2023-09-29", "poster_path": "/s1.jpg"},
+			},
+			"last_episode_to_air": map[string]any{"season_number": 1, "episode_number": 4, "air_date": "2026-01-23"},
+		},
+		"/tv/200/season/1": map[string]any{"season_number": 1, "poster_path": "/s1.jpg", "episodes": []any{
+			map[string]any{"season_number": 1, "episode_number": 1, "air_date": "2023-09-29"},
+			map[string]any{"season_number": 1, "episode_number": 2, "air_date": "2023-10-06"},
+			map[string]any{"season_number": 1, "episode_number": 3, "air_date": "2026-01-16"},
+			map[string]any{"season_number": 1, "episode_number": 4, "air_date": "2026-01-23"},
+			map[string]any{"season_number": 1, "episode_number": 5, "air_date": later},
+		}},
+		"/tv/200/external_ids": map[string]any{"tvdb_id": 0},
+		"/tv/200/episode_groups": map[string]any{"results": []any{
+			map[string]any{"id": "arcs", "name": "Story Arcs", "type": 5},
+			map[string]any{"id": "seasons", "name": "Seasons", "type": 6},
+		}},
+		"/tv/episode_group/seasons": map[string]any{"groups": []any{
+			map[string]any{"name": "Season 2", "order": 2, "episodes": []any{
+				map[string]any{"season_number": 1, "episode_number": 3, "air_date": "2026-01-16"},
+				map[string]any{"season_number": 1, "episode_number": 4, "air_date": "2026-01-23"},
+			}},
+			map[string]any{"name": "Season 1", "order": 1, "episodes": []any{
+				map[string]any{"season_number": 1, "episode_number": 1, "air_date": "2023-09-29"},
+				map[string]any{"season_number": 1, "episode_number": 2, "air_date": "2023-10-06"},
+			}},
+		}},
 		"/search/multi": map[string]any{"page": 1, "total_pages": 1, "total_results": 3, "results": []any{
 			map[string]any{"id": 603, "media_type": "movie", "title": "The Matrix", "release_date": "1999-03-31"},
 			map[string]any{"id": 100, "media_type": "tv", "name": "Show", "first_air_date": "2020-01-01"},
@@ -484,4 +516,70 @@ func TestSeerr4KForExistingTitle(t *testing.T) {
 	}
 	// Asked again: nothing new.
 	bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603,"is4k":true}`, 409, nil)
+}
+
+func TestSeerrSplitSeasons(t *testing.T) {
+	s, h := newSeerrServer(t)
+	bob := signIn(t, h, false)
+
+	var show struct {
+		Seasons []struct {
+			SeasonNumber int    `json:"seasonNumber"`
+			EpisodeCount int    `json:"episodeCount"`
+			Name         string `json:"name"`
+			PosterPath   string `json:"posterPath"`
+		}
+		NumberOfSeasons  int `json:"numberOfSeasons"`
+		LastEpisodeToAir struct {
+			SeasonNumber  int `json:"seasonNumber"`
+			EpisodeNumber int `json:"episodeNumber"`
+		}
+		MediaInfo *seerrMediaInfo
+	}
+	bob.json("GET", "/api/v1/tv/200", "", 200, &show)
+	if show.NumberOfSeasons != 2 || len(show.Seasons) != 2 ||
+		show.Seasons[0].EpisodeCount != 2 || show.Seasons[1].EpisodeCount != 3 ||
+		show.Seasons[1].Name != "Season 2" || show.Seasons[1].PosterPath != "/s1.jpg" {
+		t.Fatalf("seasons: %+v", show)
+	}
+	if l := show.LastEpisodeToAir; l.SeasonNumber != 2 || l.EpisodeNumber != 2 {
+		t.Errorf("last episode: %+v", l)
+	}
+
+	var season struct {
+		SeasonNumber int `json:"seasonNumber"`
+		Episodes     []struct {
+			SeasonNumber  int `json:"seasonNumber"`
+			EpisodeNumber int `json:"episodeNumber"`
+		}
+	}
+	bob.json("GET", "/api/v1/tv/200/season/2", "", 200, &season)
+	if season.SeasonNumber != 2 || len(season.Episodes) != 3 ||
+		season.Episodes[0].EpisodeNumber != 1 || season.Episodes[2].EpisodeNumber != 3 || season.Episodes[2].SeasonNumber != 2 {
+		t.Errorf("season 2: %+v", season)
+	}
+	bob.json("GET", "/api/v1/tv/200/season/3", "", 404, nil)
+
+	// Asking for season 2 wants TMDB's S01E03 to S01E05, not S01E01.
+	var req seerrRequestOut
+	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":[2]}`, 201, &req)
+	if len(req.Seasons) != 1 || req.Seasons[0].SeasonNumber != 2 {
+		t.Errorf("request seasons: %+v", req.Seasons)
+	}
+	items, _ := s.st.Items(req.Media.ID)
+	for _, it := range items {
+		if wanted := it.State == store.Wanted; wanted != (it.Episode >= 3) {
+			t.Errorf("S%02dE%02d: %s", it.Season, it.Episode, it.State)
+		}
+	}
+	bob.json("GET", "/api/v1/tv/200", "", 200, &show)
+	statuses := map[int]int{}
+	for _, sn := range show.MediaInfo.Seasons {
+		statuses[sn.SeasonNumber] = sn.Status
+	}
+	if statuses[1] != statusUnknown || statuses[2] != statusProcessing || len(statuses) != 2 {
+		t.Errorf("statuses: %v", statuses)
+	}
+	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":[1]}`, 201, nil)
+	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":[1]}`, 409, nil)
 }

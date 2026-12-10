@@ -354,17 +354,18 @@ func seerrType(kind string) string {
 // mediaStatus is where a title stands. A movie, or a season, is available
 // once everything of it that has aired is in the library, partly available
 // with some of it, and processing while some of it is wanted.
-func mediaStatus(m store.Media, items []store.Item) (status int, seasons []seerrSeason) {
+func mediaStatus(m store.Media, items []store.Item, sp *seasonSplit) (status int, seasons []seerrSeason) {
 	today := time.Now().Format("2006-01-02")
 	type tally struct{ imported, active, airedMissing int }
 	bySeason := map[int]*tally{}
 	var order []int
 	for _, it := range items {
-		t := bySeason[it.Season]
+		n := sp.season(it.Season, it.Episode)
+		t := bySeason[n]
 		if t == nil {
 			t = &tally{}
-			bySeason[it.Season] = t
-			order = append(order, it.Season)
+			bySeason[n] = t
+			order = append(order, n)
 		}
 		// A file in the library counts, also while a better one is wanted.
 		if it.State == store.Imported || it.Path != "" {
@@ -434,7 +435,7 @@ func mediaStatus(m store.Media, items []store.Item) (status int, seasons []seerr
 // request is what the library wants of a title, as a Seerr request: one
 // per title, with the seasons that have anything wanted or in the library.
 // Without any, there is no request.
-func request(m store.Media, items []store.Item) (seerrRequestOut, bool) {
+func request(m store.Media, items []store.Item, sp *seasonSplit) (seerrRequestOut, bool) {
 	type tally struct{ any, active bool }
 	bySeason := map[int]*tally{}
 	var order []int
@@ -442,11 +443,12 @@ func request(m store.Media, items []store.Item) (seerrRequestOut, bool) {
 		if it.State == store.Ignored {
 			continue
 		}
-		t := bySeason[it.Season]
+		n := sp.season(it.Season, it.Episode)
+		t := bySeason[n]
 		if t == nil {
 			t = &tally{}
-			bySeason[it.Season] = t
-			order = append(order, it.Season)
+			bySeason[n] = t
+			order = append(order, n)
 		}
 		t.any = true
 		t.active = t.active || it.State != store.Imported
@@ -480,7 +482,7 @@ func (s *server) downloads() map[int64][]Progress {
 	return out
 }
 
-func (s *server) downloadStatus(m store.Media, running []Progress) []seerrDownload {
+func (s *server) downloadStatus(m store.Media, running []Progress, sp *seasonSplit) []seerrDownload {
 	out := []seerrDownload{}
 	now := time.Now()
 	for _, p := range running {
@@ -501,7 +503,8 @@ func (s *server) downloadStatus(m store.Media, running []Progress) []seerrDownlo
 		items, _ := s.st.DownloadItems(p.ID)
 		for _, it := range items {
 			e := d
-			e.Episode = &seerrEpisodeRef{it.Season, it.Episode}
+			sn, ep := sp.of(it.Season, it.Episode)
+			e.Episode = &seerrEpisodeRef{sn, ep}
 			out = append(out, e)
 		}
 		if len(items) == 0 {
@@ -529,10 +532,11 @@ func (s *server) mediaInfoOf(m store.Media, running map[int64][]Progress, withRe
 	if err != nil {
 		return nil, err
 	}
-	status, seasons := mediaStatus(m, items)
+	sp := s.splitOf(m)
+	status, seasons := mediaStatus(m, items, sp)
 	info := &seerrMediaInfo{
 		ID: m.ID, TMDBID: m.TMDBID, MediaType: seerrType(m.Kind), Status: status, Status4k: statusUnknown,
-		DownloadStatus: s.downloadStatus(m, running[m.ID]), DownloadStatus4k: []seerrDownload{}, Seasons: seasons,
+		DownloadStatus: s.downloadStatus(m, running[m.ID], sp), DownloadStatus4k: []seerrDownload{}, Seasons: seasons,
 	}
 	// Unified has one library: a title in the 4K profile is its 4K copy too.
 	if s.is4K(m) {
@@ -653,25 +657,53 @@ func (s *server) details(w http.ResponseWriter, r *http.Request, kind string) {
 	if kind == "movie" {
 		v["runtime"] = t.Runtime
 	} else {
+		sp := s.seasonSplit(id)
 		seasons := []map[string]any{}
+		numSeasons := t.NumSeasons
 		for _, sn := range t.Seasons {
+			if sp != nil && sn.Number > 0 {
+				continue
+			}
 			seasons = append(seasons, map[string]any{
 				"id": sn.ID, "seasonNumber": sn.Number, "name": sn.Name, "overview": sn.Overview,
 				"posterPath": nullable(sn.PosterPath), "airDate": nullable(sn.AirDate), "episodeCount": sn.EpisodeCount,
 			})
 		}
-		v["seasons"], v["numberOfSeasons"], v["numberOfEpisodes"] = seasons, t.NumSeasons, t.NumEpisodes
-		v["nextEpisodeToAir"], v["lastEpisodeToAir"] = episodeView(t.NextEpisode), episodeView(t.LastEpisode)
+		if sp != nil {
+			from := map[int]tmdb.SeasonSummary{}
+			for _, sn := range t.Seasons {
+				from[sn.Number] = sn
+			}
+			for _, sn := range sp.seasons {
+				// The first takes the TMDB season's overview; the rest have none.
+				overview := ""
+				if sn.Number == 1 {
+					overview = from[sn.From].Overview
+				}
+				seasons = append(seasons, map[string]any{
+					"id": splitSeasonID(id, sn.Number), "seasonNumber": sn.Number, "name": sn.Name, "overview": overview,
+					"posterPath": nullable(from[sn.From].PosterPath), "airDate": nullable(sn.AirDate), "episodeCount": sn.Episodes,
+				})
+			}
+			numSeasons = len(sp.seasons)
+		}
+		v["seasons"], v["numberOfSeasons"], v["numberOfEpisodes"] = seasons, numSeasons, t.NumEpisodes
+		v["nextEpisodeToAir"], v["lastEpisodeToAir"] = episodeView(t.NextEpisode, sp), episodeView(t.LastEpisode, sp)
 	}
 	writeJSON(w, v)
 }
 
-func episodeView(e *tmdb.EpisodeDetails) any {
+// splitSeasonID is an id for a season a split shows, which TMDB has none
+// for; far above TMDB's own season ids.
+func splitSeasonID(showID, season int) int { return 1<<30 + showID*1000 + season }
+
+func episodeView(e *tmdb.EpisodeDetails, sp *seasonSplit) any {
 	if e == nil {
 		return nil
 	}
+	sn, ep := sp.of(e.Season, e.Number)
 	return map[string]any{
-		"id": e.ID, "seasonNumber": e.Season, "episodeNumber": e.Number, "name": e.Name,
+		"id": e.ID, "seasonNumber": sn, "episodeNumber": ep, "name": e.Name,
 		"overview": e.Overview, "airDate": nullable(e.AirDate), "stillPath": nullable(tmdbImage(e.StillPath)),
 		"voteAverage": e.VoteAverage,
 	}
@@ -692,14 +724,19 @@ func (s *server) seerrSeason(w http.ResponseWriter, r *http.Request, _ store.Use
 		seerrError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	season, err := tmdb.New(s.conf.Get().TMDBKey).Season(id, n)
+	c := tmdb.New(s.conf.Get().TMDBKey)
+	if sp := s.seasonSplit(id); sp != nil && n > 0 {
+		s.splitSeason(w, c, id, n, sp)
+		return
+	}
+	season, err := c.Season(id, n)
 	if err != nil {
 		s.tmdbError(w, err)
 		return
 	}
 	episodes := []any{}
 	for _, e := range season.Episodes {
-		episodes = append(episodes, episodeView(&e))
+		episodes = append(episodes, episodeView(&e, nil))
 	}
 	writeJSON(w, map[string]any{
 		"id": season.ID, "seasonNumber": season.Number, "name": season.Name, "overview": season.Overview,
@@ -880,6 +917,10 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var sp *seasonSplit
+	if kind == "show" {
+		sp = s.seasonSplit(req.MediaID)
+	}
 
 	// What was wanted or in the library before, to tell whether the request
 	// adds anything.
@@ -905,12 +946,13 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 			m.Profile = profile
 			for _, it := range upgradable(cfg, s.st, m, items) {
 				upgradeIDs = append(upgradeIDs, it.ID)
-				upgradeSeasons[it.Season] = true
+				upgradeSeasons[sp.season(it.Season, it.Episode)] = true
 			}
 		}
 	}
+	// Seasons are asked for as the Seerr app was shown them.
 	want := func(season, episode int) bool {
-		return kind == "movie" || all || seasons[season]
+		return kind == "movie" || all || seasons[sp.season(season, episode)]
 	}
 	pick, err := tmdb.New(cfg.TMDBKey).Details(kind, req.MediaID)
 	if err != nil {
@@ -924,7 +966,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	if !u.Admin {
-		if msg, err := s.overQuota(u, kind, req.MediaID, all, seasons, before, len(upgradeSeasons)); err != nil {
+		if msg, err := s.overQuota(u, kind, req.MediaID, all, seasons, before, len(upgradeSeasons), sp); err != nil {
 			seerrError(w, http.StatusInternalServerError, err.Error())
 			return
 		} else if msg != "" {
@@ -981,7 +1023,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	if kind == "show" {
 		distinct := maps.Clone(upgradeSeasons)
 		for _, it := range added {
-			distinct[it.Season] = true
+			distinct[sp.season(it.Season, it.Episode)] = true
 		}
 		count = len(distinct)
 	}
@@ -1121,7 +1163,7 @@ func seerrProfileID(c *config.Config, profile string) int {
 // requestOf is what the library wants of a title as a Seerr request, with
 // its quality profile.
 func (s *server) requestOf(m store.Media, items []store.Item) (seerrRequestOut, bool) {
-	req, ok := request(m, items)
+	req, ok := request(m, items, s.splitOf(m))
 	if ok {
 		req.ProfileID = seerrProfileID(s.conf.Get(), m.Profile)
 		req.Is4k = s.is4K(m)
@@ -1137,4 +1179,59 @@ func (s *server) is4K(m store.Media) bool {
 	c := s.conf.Get()
 	p4k := c.Profile4K()
 	return p4k != nil && c.Profile(m.Profile).ID == p4k.ID
+}
+
+// splitOf is how a title's seasons are shown: nil for a movie.
+func (s *server) splitOf(m store.Media) *seasonSplit {
+	if !m.IsShow() {
+		return nil
+	}
+	return s.seasonSplit(m.TMDBID)
+}
+
+// splitSeason answers for season n as a split shows it, from the TMDB
+// seasons its episodes are in.
+func (s *server) splitSeason(w http.ResponseWriter, c *tmdb.Client, id, n int, sp *seasonSplit) {
+	if n > len(sp.seasons) {
+		seerrError(w, http.StatusNotFound, "Unable to retrieve details")
+		return
+	}
+	var from []int
+	for k, to := range sp.shown {
+		if to[0] == n && !slices.Contains(from, k[0]) {
+			from = append(from, k[0])
+		}
+	}
+	sort.Ints(from)
+	type shown struct {
+		ep int
+		e  tmdb.EpisodeDetails
+	}
+	var eps []shown
+	poster := ""
+	for _, tn := range from {
+		season, err := c.Season(id, tn)
+		if err != nil {
+			s.tmdbError(w, err)
+			return
+		}
+		if tn == sp.seasons[n-1].From {
+			poster = season.PosterPath
+		}
+		for _, e := range season.Episodes {
+			if sn, ep := sp.of(e.Season, e.Number); sn == n {
+				eps = append(eps, shown{ep, e})
+			}
+		}
+	}
+	sort.Slice(eps, func(i, j int) bool { return eps[i].ep < eps[j].ep })
+	episodes := []any{}
+	for _, e := range eps {
+		episodes = append(episodes, episodeView(&e.e, sp))
+	}
+	sn := sp.seasons[n-1]
+	writeJSON(w, map[string]any{
+		"id": splitSeasonID(id, n), "seasonNumber": n, "name": sn.Name, "overview": "",
+		"posterPath": nullable(poster), "airDate": nullable(sn.AirDate), "episodes": episodes,
+	})
 }

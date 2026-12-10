@@ -116,7 +116,7 @@ func (s *server) seerrQuota(w http.ResponseWriter, r *http.Request, u store.User
 //
 // upgrades is how many seasons of a show already there the request would
 // replace in another profile's quality, as a 4K request does; they count too.
-func (s *server) overQuota(u store.User, kind string, tmdbID int, all bool, seasons map[int]bool, before map[[2]int]bool, upgrades int) (string, error) {
+func (s *server) overQuota(u store.User, kind string, tmdbID int, all bool, seasons map[int]bool, before map[[2]int]bool, upgrades int, sp *seasonSplit) (string, error) {
 	movie, tv, err := s.quotasOf(u)
 	if err != nil {
 		return "", err
@@ -139,7 +139,7 @@ func (s *server) overQuota(u store.User, kind string, tmdbID int, all bool, seas
 		added := map[int]bool{}
 		for _, e := range episodes {
 			if !before[[2]int{e.Season, e.Number}] {
-				added[e.Season] = true
+				added[sp.season(e.Season, e.Number)] = true
 			}
 		}
 		n = len(added)

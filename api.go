@@ -59,6 +59,9 @@ type server struct {
 	storageMu   sync.Mutex
 	storageAt   time.Time
 	storageLast []folderView
+
+	// How shows' seasons are shown to Seerr apps; see seasonSplit.
+	splits splitCache
 }
 
 func cmdServe(ctx context.Context, st *store.Store, args []string) error {
