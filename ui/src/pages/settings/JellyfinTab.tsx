@@ -154,7 +154,8 @@ function UserLimits({ defaults }: { defaults: RequestLimits }) {
         </thead>
         <tbody>
           {users.data.map((u) => (
-            <UserLimitsRow key={u.id} user={u} defaults={defaults} reload={users.reload} />
+            // Keyed by the saved limits too: a row starts again from what the server holds whenever they change.
+            <UserLimitsRow key={`${u.id}:${JSON.stringify(u.own)}`} user={u} defaults={defaults} reload={users.reload} />
           ))}
         </tbody>
       </table>
