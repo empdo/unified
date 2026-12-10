@@ -151,6 +151,9 @@ type Want struct {
 	Season  int
 	Episode int
 	Count   int
+	// How long it runs in minutes: the movie, the episode, or all the
+	// episodes of a pack together; 0 when not known for all of them.
+	Runtime int
 	// For one episode, its absolute number in the show, as fansubs of anime
 	// number releases ("Show - 28"); 0 when unknown.
 	Absolute int
@@ -349,6 +352,33 @@ func blockedGroup(q config.Quality, group string) bool {
 	return group != "" && slices.ContainsFunc(q.BlockedGroups, func(g string) bool { return strings.EqualFold(g, group) })
 }
 
+// tooLarge says why a release of size bytes is larger than the quality
+// allows for w, or "" when it is not. A size per minute of runtime decides
+// when it is set and the runtime is known, as it fits what the release
+// holds; the size per movie or episode is for when either is missing.
+func tooLarge(q config.Quality, w Want, size int64) string {
+	gb := float64(size) / (1 << 30)
+	perMinute := q.MaxMovieMBPerMinute
+	if w.Show {
+		perMinute = q.MaxEpisodeMBPerMinute
+	}
+	if perMinute > 0 && w.Runtime > 0 {
+		limit := perMinute * float64(w.Runtime) / 1024
+		if gb > limit {
+			return fmt.Sprintf("too large (%.1f GB > %.1f GB for %d min)", gb, limit, w.Runtime)
+		}
+		return ""
+	}
+	limit := q.MaxMovieGB
+	if w.Show {
+		limit = q.MaxEpisodeGB * float64(max(w.Count, 1))
+	}
+	if limit > 0 && gb > limit {
+		return fmt.Sprintf("too large (%.1f GB > %.1f GB)", gb, limit)
+	}
+	return ""
+}
+
 // judge tells whether a release is acceptable, and how good it is. groups4K
 // is how many groups have a 2160p release of what is wanted.
 func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool, groups4K int) (reject string, score int) {
@@ -416,12 +446,8 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool, gro
 		}
 	}
 
-	limit := q.MaxMovieGB
-	if w.Show {
-		limit = q.MaxEpisodeGB * float64(max(w.Count, 1))
-	}
-	if gb := float64(c.Size) / (1 << 30); limit > 0 && gb > limit {
-		return fmt.Sprintf("too large (%.1f GB > %.1f GB)", gb, limit), 0
+	if why := tooLarge(q, w, c.Size); why != "" {
+		return why, 0
 	}
 	if c.Seeders >= 0 && c.Seeders < q.MinSeeders {
 		return fmt.Sprintf("only %d seeders", c.Seeders), 0

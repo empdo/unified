@@ -65,6 +65,12 @@ var migrations = []migration{
 	// 12: the name of the indexer a download was grabbed from, whose seeding
 	// rules it follows; '' when it is not known.
 	statements(`ALTER TABLE downloads ADD COLUMN indexer TEXT NOT NULL DEFAULT ''`),
+	// 13 and 14: how many minutes a movie runs, or for a show an episode
+	// does when TMDB gives no runtime of its own, and how many an episode
+	// runs, which releases are limited in size by; 0 until looked up, or when
+	// TMDB has none.
+	statements(`ALTER TABLE media ADD COLUMN runtime INTEGER NOT NULL DEFAULT 0`),
+	statements(`ALTER TABLE items ADD COLUMN runtime INTEGER NOT NULL DEFAULT 0`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

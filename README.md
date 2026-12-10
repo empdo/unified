@@ -254,6 +254,16 @@ replaced by a BluRay release (not a remux) and with `upgrade_to_hdr` a file
 without HDR by an HDR one; 4K HDR has the latter on. Both are checkboxes
 under Settings → Quality. Preferred codecs and the minimum seeders apply to every profile.
 
+Sizes can be limited per movie or episode in GB (`max_movie_gb`,
+`max_episode_gb`), or per minute of runtime in MB (`max_movie_mb_per_minute`,
+`max_episode_mb_per_minute`), so that a 20 minute episode gets a smaller limit
+than a 70 minute one. TMDB gives the runtimes; they are stored when a title is
+added, and looked up in the background at start for those added before. A
+season pack's limit is the sum over its episodes, each with its own runtime,
+or the show's general episode runtime when TMDB has none for it. Where a size
+per minute is set and the runtime is known it decides and the size in GB is
+ignored; otherwise the size in GB applies. 0 means no limit of that kind.
+
 Upscales are left alone. A release whose name says it is upscaled or regraded
 (`Upscaled`, `AI.Upscale`, `Regraded` …) is never taken, nor a 2160p release
 from a service that streams 1080p at most (Crunchyroll, HIDIVE …), nor any

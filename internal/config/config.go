@@ -199,6 +199,12 @@ type Profile struct {
 	Resolutions  []string `toml:"resolutions"`
 	MaxMovieGB   float64  `toml:"max_movie_gb"`
 	MaxEpisodeGB float64  `toml:"max_episode_gb"`
+	// The largest release in MB per minute of runtime, for a movie and for
+	// an episode (a pack is as long as its episodes together); 0 for none.
+	// Where the runtime is known this is used instead of the sizes in GB,
+	// which are for when it is not.
+	MaxMovieMBPerMinute   float64 `toml:"max_movie_mb_per_minute"`
+	MaxEpisodeMBPerMinute float64 `toml:"max_episode_mb_per_minute"`
 	// A resolution of Resolutions to keep looking for after something was
 	// downloaded in a less preferred one, replacing it; "" looks no more.
 	UpgradeUntil string `toml:"upgrade_until"`
@@ -248,6 +254,7 @@ func (c *Config) QualityFor(profile string) Quality {
 	p := c.Profile(profile)
 	q := c.Quality
 	q.Resolutions, q.MaxMovieGB, q.MaxEpisodeGB = slices.Clone(p.Resolutions), p.MaxMovieGB, p.MaxEpisodeGB
+	q.MaxMovieMBPerMinute, q.MaxEpisodeMBPerMinute = p.MaxMovieMBPerMinute, p.MaxEpisodeMBPerMinute
 	q.UpgradeToBluRay, q.UpgradeToHDR = p.UpgradeToBluRay, p.UpgradeToHDR
 	return q
 }
@@ -274,7 +281,10 @@ type Quality struct {
 	AvoidDubbed  bool    `toml:"avoid_dubbed"`
 	MaxMovieGB   float64 `toml:"max_movie_gb"`
 	MaxEpisodeGB float64 `toml:"max_episode_gb"`
-	MinSeeders   int     `toml:"min_seeders"`
+	// Set from the profile; see Profile.
+	MaxMovieMBPerMinute   float64 `toml:"-"`
+	MaxEpisodeMBPerMinute float64 `toml:"-"`
+	MinSeeders            int     `toml:"min_seeders"`
 	// From the profile: whether a file in the resolution wanted is still
 	// replaced by a BluRay release when it is from WEB, or by an HDR one
 	// when it has no HDR.
@@ -592,7 +602,10 @@ blocked_groups = []
 allow_unverified_4k = false
 
 # Quality profiles; each movie or show has one, the first is the default.
-# The codecs and seeders above apply to all.
+# The codecs and seeders above apply to all. A profile can also limit sizes
+# by runtime, which suits a 20 minute and a 70 minute episode better than one
+# size: max_movie_mb_per_minute and max_episode_mb_per_minute (0 for none).
+# Where the runtime is known they are used instead of the sizes in GB.
 [[profile]]
 id             = "1080p"
 name           = "1080p"
@@ -797,7 +810,7 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("two quality profiles are called %q", p.Name)
 		case len(p.Resolutions) == 0:
 			return fmt.Errorf("quality profile %q accepts no resolution", p.Name)
-		case p.MaxMovieGB < 0 || p.MaxEpisodeGB < 0:
+		case p.MaxMovieGB < 0 || p.MaxEpisodeGB < 0 || p.MaxMovieMBPerMinute < 0 || p.MaxEpisodeMBPerMinute < 0:
 			return fmt.Errorf("quality profile %q: sizes cannot be negative", p.Name)
 		case p.UpgradeUntil != "" && !slices.ContainsFunc(p.Resolutions, func(r string) bool { return strings.EqualFold(r, p.UpgradeUntil) }):
 			return fmt.Errorf("quality profile %q upgrades until %s, which it does not accept", p.Name, p.UpgradeUntil)

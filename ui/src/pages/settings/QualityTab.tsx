@@ -33,7 +33,7 @@ export default function QualityTab(props: { form: Form; update: Update<Form>; up
             update({
               profiles: [
                 ...form.profiles,
-                { id: '', name: '', resolutions: ['1080p'], upgradeUntil: '', upgradeToBluRay: false, upgradeToHDR: false, maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0, rowId: newRowId() },
+                { id: '', name: '', resolutions: ['1080p'], upgradeUntil: '', upgradeToBluRay: false, upgradeToHDR: false, maxMovieGB: form.profiles[0]?.maxMovieGB ?? 0, maxEpisodeGB: form.profiles[0]?.maxEpisodeGB ?? 0, maxMovieMBPerMinute: 0, maxEpisodeMBPerMinute: 0, rowId: newRowId() },
               ],
             })
           }
@@ -205,6 +205,22 @@ function ProfileEditor(props: {
           <NumberInput value={p.maxEpisodeGB} onChange={(maxEpisodeGB) => set({ maxEpisodeGB })} />
         </Field>
       </div>
+      <div className="field-row">
+        <Field label="Max movie size (MB per minute)" help="0 is no limit.">
+          <NumberInput value={p.maxMovieMBPerMinute} onChange={(maxMovieMBPerMinute) => set({ maxMovieMBPerMinute })} />
+        </Field>
+        <Field label="Max episode size (MB per minute)" help="0 is no limit.">
+          <NumberInput
+            value={p.maxEpisodeMBPerMinute}
+            onChange={(maxEpisodeMBPerMinute) => set({ maxEpisodeMBPerMinute })}
+          />
+        </Field>
+      </div>
+      <p className="muted small">
+        The sizes per minute scale with the runtime, so a short episode gets a smaller limit than a long one; for a
+        season pack the runtimes of its episodes are added. Where the runtime is known they are used instead of the
+        sizes in GB above, which still apply when it is not.
+      </p>
       <Field
         label="Upgrade until"
         help="After a less preferred resolution was downloaded, keep looking for this one and replace the file when it comes."

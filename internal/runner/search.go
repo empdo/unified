@@ -52,7 +52,8 @@ func (r *Runner) stillWanted(items []store.Item) ([]store.Item, error) {
 
 // refreshScenes updates the scene numbering of every show, which changes as
 // new seasons air and TheXEM's mappings are filled in, and looks up the ids
-// of movies added before ids were kept. It stops early when ctx ends.
+// of movies added before ids were kept, and the runtimes of those added
+// before they were. It stops early when ctx ends.
 func (r *Runner) refreshScenes(ctx context.Context) {
 	if r.cfg().TMDBKey == "" {
 		return
@@ -65,6 +66,11 @@ func (r *Runner) refreshScenes(ctx context.Context) {
 	for _, m := range media {
 		if ctx.Err() != nil {
 			return
+		}
+		if m.Runtime == 0 {
+			if err := library.RefreshRuntimes(r.cfg(), r.st, m); err != nil {
+				r.Warnf("could not look up the runtime of %s: %v", m.Title, err)
+			}
 		}
 		if !m.IsShow() {
 			if m.IMDBID == "" {
