@@ -470,6 +470,8 @@ export interface Settings {
   jellyfinUrl: string
   /** Lets unified tell Jellyfin about new and deleted files; empty: it doesn't. */
   jellyfinApiKey: string
+  /** Web apps on other sites that may call the Seerr API from a browser, e.g. "https://mako.example.com". */
+  seerrOrigins: string[]
   /** How episode files are numbered: as TMDB (Jellyfin's default) or TheTVDB. */
   episodeNumbering: 'tmdb' | 'tvdb'
   naming: Naming
@@ -509,6 +511,8 @@ export interface SettingsUpdate {
   onImportUrl: string
   jellyfinUrl: string
   jellyfinApiKey: string
+  /** Omitted: unchanged. */
+  seerrOrigins?: string[]
   episodeNumbering: 'tmdb' | 'tvdb'
   naming: Naming
   subtitles: SubtitleSettings

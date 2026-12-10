@@ -46,8 +46,13 @@ password = "` + password + `"
 	return s, s.routes()
 }
 
+// do sends a request as the web UI does, opened at localhost: without a
+// password, unified answers at no other name.
 func do(h http.Handler, method, path, body, password string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r := httptest.NewRequest(method, "http://localhost:8080"+path, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	if password != "" {
 		r.SetBasicAuth("anyone", password)
 	}
@@ -160,6 +165,35 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	if s.conf.Get().TMDBKey != "k" {
 		t.Error("a refused save changed the config")
+	}
+}
+
+func TestSeerrOriginsSetting(t *testing.T) {
+	s, h := newTestServer(t, "")
+	if err := s.conf.Update(func(c *config.Config) error {
+		c.SeerrOrigins = []string{"https://mako.example.com"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The settings page doesn't have the field yet; its saves keep it.
+	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p"]},"requests":{"movieLimit":3}}`, ""); w.Code != 204 {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	var got struct{ SeerrOrigins []string }
+	json.Unmarshal(do(h, "GET", "/api/settings", "", "").Body.Bytes(), &got)
+	if strings.Join(got.SeerrOrigins, " ") != "https://mako.example.com" {
+		t.Errorf("after a save without it: %v", got.SeerrOrigins)
+	}
+	body := `{"quality":{"resolutions":["1080p"]},"seerrOrigins":["HTTPS://Web.Example/", " "]}`
+	if w := do(h, "PUT", "/api/settings", body, ""); w.Code != 204 {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	if got := s.conf.Get().SeerrOrigins; strings.Join(got, " ") != "https://web.example" {
+		t.Errorf("saved %v", got)
+	}
+	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p"]},"seerrOrigins":["web.example/app"]}`, ""); w.Code != 400 {
+		t.Errorf("not an origin: %d", w.Code)
 	}
 }
 
@@ -454,6 +488,143 @@ func TestSeasonsAsTVDB(t *testing.T) {
 	}
 	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p"]},"episodeNumbering":"anidb"}`, ""); w.Code != 400 {
 		t.Errorf("unknown numbering: %d", w.Code)
+	}
+}
+
+// send is do with headers of its own, as browsers add them.
+func send(h http.Handler, method, url, body, password string, header ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, url, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if password != "" {
+		r.SetBasicAuth("anyone", password)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		r.Header.Set(header[i], header[i+1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestCrossSiteRequestsRefused(t *testing.T) {
+	_, h := newTestServer(t, "hunter2")
+	const url = "http://unified.lan:8080/api/media/1/seasons/1"
+	body := `{"want":true}`
+	// A page on another site, which the browser sends the password from.
+	if w := send(h, "POST", url, body, "hunter2", "Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example"); w.Code != 403 {
+		t.Errorf("cross-site POST: %d %s", w.Code, w.Body)
+	}
+	// An older browser, without Sec-Fetch-Site.
+	if w := send(h, "DELETE", "http://unified.lan:8080/api/lists/1", "", "hunter2", "Origin", "https://evil.example"); w.Code != 403 {
+		t.Errorf("cross-origin DELETE by Origin: %d %s", w.Code, w.Body)
+	}
+	// Nor can a page elsewhere sign people out.
+	if w := send(h, "POST", "http://unified.lan:8080/auth/logout", "", "", "Sec-Fetch-Site", "cross-site"); w.Code != 403 {
+		t.Errorf("cross-site sign-out: %d", w.Code)
+	}
+	// The web UI itself, by Sec-Fetch-Site or by Origin.
+	if w := send(h, "POST", url, body, "hunter2", "Sec-Fetch-Site", "same-origin", "Origin", "http://unified.lan:8080"); w.Code != 204 {
+		t.Errorf("same-origin POST: %d %s", w.Code, w.Body)
+	}
+	if w := send(h, "PUT", "http://unified.lan:8080/api/settings", `{"quality":{"resolutions":["1080p"]}}`, "hunter2", "Origin", "http://unified.lan:8080"); w.Code != 204 {
+		t.Errorf("same-origin PUT by Origin: %d %s", w.Code, w.Body)
+	}
+	// curl and scripts send neither header.
+	if w := send(h, "POST", url, body, "hunter2"); w.Code != 204 {
+		t.Errorf("POST without either header: %d %s", w.Code, w.Body)
+	}
+	if w := send(h, "POST", "http://unified.lan:8080/auth/logout", "", ""); w.Code != 204 {
+		t.Errorf("sign-out without either header: %d", w.Code)
+	}
+	// Reading stays as it was; the browser keeps the answer from other sites.
+	if w := send(h, "GET", "http://unified.lan:8080/api/library", "", "hunter2", "Sec-Fetch-Site", "cross-site"); w.Code != 200 {
+		t.Errorf("cross-site GET: %d", w.Code)
+	}
+
+	// Bodies must say they are JSON, which forms on other sites can't send.
+	for _, ct := range []string{"text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", ""} {
+		r := httptest.NewRequest("POST", url, strings.NewReader(body))
+		r.SetBasicAuth("", "hunter2")
+		if ct != "" {
+			r.Header.Set("Content-Type", ct)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("body as %q: %d %s", ct, w.Code, w.Body)
+		}
+	}
+	if w := send(h, "POST", url, body, "hunter2", "Content-Type", "application/json; charset=utf-8"); w.Code != 204 {
+		t.Errorf("JSON with a charset: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestNoPasswordOnTheNetwork(t *testing.T) {
+	s, h := newTestServer(t, "")
+	s.exposed = true
+	setPassword := func(pw string, allow bool) {
+		t.Helper()
+		if err := s.conf.Update(func(c *config.Config) error { c.Password, c.AllowNoPassword = pw, allow; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Listening on the network without a password, neither the app nor
+	// its API is served, but both say how to set one.
+	if w := do(h, "GET", "/", "", ""); w.Code != 403 || !strings.Contains(w.Body.String(), "UNIFIED_PASSWORD") {
+		t.Errorf("app without a password: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 403 || !strings.Contains(w.Body.String(), "allow_no_password") {
+		t.Errorf("settings without a password: %d %s", w.Code, w.Body)
+	}
+	// The container's health check and the Seerr API, with its own
+	// sign-in, keep working.
+	if w := do(h, "GET", "/health", "", ""); w.Code != 200 {
+		t.Errorf("health: %d", w.Code)
+	}
+	if w := do(h, "GET", "/api/v1/status", "", ""); w.Code != 200 {
+		t.Errorf("Seerr status: %d", w.Code)
+	}
+	// With a password, as before.
+	setPassword("hunter2", false)
+	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 401 {
+		t.Errorf("settings with a password, not given: %d", w.Code)
+	}
+	if w := do(h, "GET", "/api/settings", "", "hunter2"); w.Code != 200 {
+		t.Errorf("settings with the password: %d", w.Code)
+	}
+	// Told that something in front decides who gets in, at any name.
+	setPassword("", true)
+	if w := send(h, "GET", "http://unified.example.com/api/settings", "", ""); w.Code != 200 {
+		t.Errorf("settings with allow_no_password: %d %s", w.Code, w.Body)
+	}
+	// With OIDC, sign-in is asked for instead.
+	if err := s.conf.Update(func(c *config.Config) error {
+		c.AllowNoPassword, c.OIDC = false, config.OIDC{Issuer: "https://id.example", ClientID: "unified"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 401 {
+		t.Errorf("settings with OIDC: %d", w.Code)
+	}
+}
+
+func TestNoPasswordOnlyAtLocalNames(t *testing.T) {
+	_, h := newTestServer(t, "")
+	// On loopback only, without a password: served at localhost and IP
+	// addresses, which no other site's page can be at.
+	for _, host := range []string{"localhost:8080", "LOCALHOST", "127.0.0.1:8080", "[::1]:8080", "192.168.1.5"} {
+		if w := send(h, "GET", "http://"+host+"/api/library", "", ""); w.Code != 200 {
+			t.Errorf("at %s: %d %s", host, w.Code, w.Body)
+		}
+	}
+	// A page whose own name its DNS points at 127.0.0.1 is refused.
+	for _, host := range []string{"evil.example:8080", "localhost.evil.example", "unified.lan"} {
+		if w := send(h, "GET", "http://"+host+"/api/settings", "", ""); w.Code != 403 {
+			t.Errorf("at %s: %d", host, w.Code)
+		}
 	}
 }
 

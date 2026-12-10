@@ -12,8 +12,13 @@ services:
       # Files are created as this user and group. Match the owner of your media.
       PUID: "1000"
       PGID: "1000"
-      # Web UI password (or set password in config.toml).
+      # Web UI password (or set password in config.toml). Needed: the port
+      # below makes the web UI reachable from the network, and without a
+      # password it only says how to set one.
       # UNIFIED_PASSWORD: "change-me"
+      # Only when something in front of unified, such as a proxy that signs
+      # people in, already decides who gets in: serve it without a password.
+      # UNIFIED_ALLOW_NO_PASSWORD: "true"
       TZ: Europe/Stockholm
     volumes:
       # config.toml, the database, and wg0.conf (your Mullvad WireGuard file).

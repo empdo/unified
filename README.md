@@ -7,7 +7,7 @@ and a hardlinking importer, with a terminal interface and a web UI.
 ## Web UI
 
     ./unified serve                      # http://127.0.0.1:8080
-    ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; set password in the config
+    ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; needs a password, see below
 
 `serve` keeps running: it downloads, imports and seeds. Every 5 minutes it
 reads each indexer's RSS feed, its newest releases (often only the last 20),
@@ -56,6 +56,31 @@ Each movie and episode shows its languages; under Subtitles you can search
 and pick one yourself, delete one, or find the missing ones now, and a show's
 page finds them for every episode at once.
 
+### Password
+
+The web UI asks for the password set as `password` in the config, or in
+`UNIFIED_PASSWORD`; any user name works. Without a password (or OIDC, below)
+unified only serves the web UI on the machine it runs on. Listening on the
+network, as with `--addr 0.0.0.0:8080` and in the container, it shows how to
+set a password instead of the app, since anyone who reached it could read
+every API key in it. On 127.0.0.1 it answers only at `localhost` or an IP
+address, so a web page can't reach it by pointing its own name at 127.0.0.1
+(DNS rebinding). `/health` and the Seerr API work either way. If something in
+front of unified already decides who gets in, such as a proxy that signs
+people in, or Home Assistant, set `allow_no_password = true` (or
+`UNIFIED_ALLOW_NO_PASSWORD=true`) to serve it without a password anyway.
+
+After 10 wrong passwords in a row from one address, unified checks only one
+every 5 seconds from it, answering the rest with 429 Too Many Requests; right
+passwords never count. Jellyfin passwords given to the Seerr API count the same
+way. Behind a reverse proxy all clients come from the proxy's address, so
+while someone there guesses, everyone behind it waits too.
+
+Pages on other sites can't make the web UI change anything: its API refuses
+POST, PUT, PATCH and DELETE requests that the browser says came from another
+site. Scripts send no such headers and are not affected, but must send JSON
+bodies with `Content-Type: application/json` (as `curl --json` does).
+
 ### Signing in with OIDC
 
 Instead of the password, the web UI can sign in through an OpenID Connect
@@ -97,6 +122,14 @@ own, and shows what each has used. A request over the limit is refused with
 "Movie Quota exceeded." or "Series Quota exceeded."; Jellyfin admins have no
 limits. A show counts the seasons the request adds. Apps read their quota from
 `/api/v1/user/{id}/quota`, and requests show who made them.
+
+Apps on phones and TVs need nothing more. A web app on another site, such as
+mako in a browser, also needs its address in `seerr_origins`, for example
+`seerr_origins = ["https://mako.example.com"]`. Browsers only let a page on
+another site read the API's answers, and stay signed in to it, when unified
+allows its origin, and unified allows only those listed: otherwise any page
+someone signed in visits could act in their name. Staying signed in that way
+also needs unified to be opened over HTTPS.
 
 This API does not use the web UI's password; without `jellyfin_url` it is off.
 
@@ -332,8 +365,9 @@ See `compose.yaml`. Before starting:
   writable by `PUID`/`PGID`.
 
 On first start a `config/config.toml` is created; add your TMDB key, indexers
-and optionally a password, then `docker compose restart`. The UI is on port
-8080.
+and a password (or set `UNIFIED_PASSWORD` in `compose.yaml`), then `docker
+compose restart`. The UI is on port 8080; until it has a password, it only
+says how to set one (see [Password](#password)).
 
 Prowlarr runs alongside it, on port 9696, with its data in `prowlarr/`. Add
 trackers there, then add each one to unified as an indexer with the url
