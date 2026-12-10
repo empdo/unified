@@ -14,6 +14,7 @@ import SettingsPage from './pages/Settings'
 import HistoryPage from './pages/History'
 import ScanPage from './pages/Scan'
 import DiscoverPage from './pages/Discover'
+import CalendarPage from './pages/Calendar'
 import SubtitlesPage from './pages/Subtitles'
 import { rate } from './format'
 
@@ -54,6 +55,9 @@ export default function App() {
         />
       )
       break
+    case 'calendar':
+      page = <CalendarPage from={route.params.get('from') ?? undefined} />
+      break
     case 'scan':
       page = <ScanPage />
       break
@@ -85,6 +89,9 @@ export default function App() {
           </a>
           <a className={section === 'discover' ? 'current' : ''} href={href('/discover')}>
             Discover
+          </a>
+          <a className={section === 'calendar' ? 'current' : ''} href={href('/calendar')}>
+            Calendar
           </a>
           <a className={section === 'downloads' ? 'current' : ''} href={href('/downloads')}>
             Downloads{active > 0 && ` (${active})`}

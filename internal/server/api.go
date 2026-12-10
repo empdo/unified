@@ -158,6 +158,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("GET /api/debug/memory", s.debugMemory)
 	api.HandleFunc("GET /api/history", s.history)
 	api.HandleFunc("GET /api/frontpage", s.frontPage)
+	api.HandleFunc("GET /api/calendar", s.calendar)
 	api.HandleFunc("POST /api/scan", s.scan)
 	api.HandleFunc("POST /api/scan/import", s.scanImport)
 	api.HandleFunc("GET /api/discover", s.discover)
@@ -448,6 +449,20 @@ type seasonView struct {
 	Episodes []itemView `json:"episodes"`
 }
 
+// newItemView is an item as the UI shows it, without its search and
+// subtitles, which the caller adds.
+func newItemView(it store.Item) itemView {
+	season, episode := it.TVDB()
+	iv := itemView{ID: it.ID, Season: season, Episode: episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
+	if season != it.Season || episode != it.Episode {
+		iv.TMDB = fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
+	}
+	if it.State == store.Downloading {
+		iv.DownloadID = it.Download.Int64
+	}
+	return iv
+}
+
 func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -486,14 +501,8 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	}
 	searches := s.run.Searches()
 	for _, it := range items {
-		season, episode := it.TVDB()
-		iv := itemView{ID: it.ID, Season: season, Episode: episode, Title: it.Title, AirDate: it.AirDate, State: it.State, Path: it.Path}
-		if season != it.Season || episode != it.Episode {
-			iv.TMDB = fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
-		}
-		if it.State == store.Downloading {
-			iv.DownloadID = it.Download.Int64
-		}
+		iv := newItemView(it)
+		season := iv.Season
 		if search, ok := searches[it.ID]; ok && it.State == store.Wanted {
 			iv.Search = &search
 		}
