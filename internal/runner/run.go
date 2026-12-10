@@ -463,20 +463,30 @@ func (r *Runner) Run(keepRunning bool) error {
 	}
 }
 
-// maintain does the upkeep of the database that is due once a day, away from
-// the loop, since a backup of a large database takes a while. It checks every
+// maintain does the upkeep of the database that is due once a day, a backup
+// and trimming the history, away from the loop, since a backup of a large
+// database takes a while. It checks every
 // hour whether a day has passed, and not only once a day from the start, so a
 // program restarted often still gets its backups, and one that is not still
 // gets them on time.
 func (r *Runner) maintain(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
+	var trimmed time.Time
 	for {
 		if c := r.cfg(); c.BackupKeep > 0 {
 			if path, err := r.st.BackupDaily(c.BackupKeep); err != nil {
 				r.Warnf("could not back up the database: %v", err)
 			} else if path != "" {
 				r.Logf("backed up the database to %s", path)
+			}
+		}
+		if c := r.cfg(); c.HistoryDays > 0 && time.Since(trimmed) >= 24*time.Hour {
+			trimmed = time.Now()
+			if n, err := r.st.TrimHistory(c.HistoryDays); err != nil {
+				r.Warnf("could not trim the history: %v", err)
+			} else if n > 0 {
+				r.Logf("trimmed %d events older than %d days from the history", n, c.HistoryDays)
 			}
 		}
 		select {

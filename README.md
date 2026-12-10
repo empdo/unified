@@ -361,6 +361,15 @@ A restored backup from an older version is brought up to date when unified
 starts. Backups hold the library and history, not the downloads, the
 library's files or `config.toml`.
 
+## History
+
+The history, the log of what was added, grabbed, imported, failed and
+removed, would otherwise grow for as long as unified is used. Once a day,
+events older than `history_days` (365 by default) are deleted from it; 0 keeps
+it all, and anything else must be at least 30. Only the log is trimmed: the
+library, what is wanted and the blocklist (which keeps its own reasons) are
+not touched.
+
 ## Memory
 
 `/api/debug/memory` (behind the login) tells where unified's memory goes:

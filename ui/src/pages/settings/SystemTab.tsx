@@ -48,6 +48,8 @@ export default function SystemTab({ settings: s }: { settings: Settings }) {
               </>
             )}
           </dd>
+          <dt>History</dt>
+          <dd>{s.fixed.historyDays === 0 ? 'kept for good' : `kept for ${s.fixed.historyDays} days`}</dd>
         </dl>
       </Section>
     </>

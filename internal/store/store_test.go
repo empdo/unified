@@ -320,3 +320,26 @@ func TestWebLogin(t *testing.T) {
 		t.Errorf("after changing: %+v", l)
 	}
 }
+
+func TestTrimHistory(t *testing.T) {
+	st := open(t)
+	old := time.Now().AddDate(0, 0, -400).Format(time.RFC3339)
+	recent := time.Now().AddDate(0, 0, -10).Format(time.RFC3339)
+	for _, at := range []string{old, old, recent} {
+		if _, err := st.db.Exec(`INSERT INTO history (at, event, media_id, title) VALUES (?, ?, 1, 'Film')`, at, EventGrabbed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.AddEvent(EventImported, 1, "Film", "")
+
+	if n, err := st.TrimHistory(0); err != nil || n != 0 {
+		t.Fatalf("0 days trimmed %d, %v", n, err)
+	}
+	if n, err := st.TrimHistory(365); err != nil || n != 2 {
+		t.Fatalf("trimmed %d, %v, want 2", n, err)
+	}
+	left, _ := st.History(HistoryQuery{Limit: 10})
+	if len(left) != 2 {
+		t.Errorf("left: %+v", left)
+	}
+}

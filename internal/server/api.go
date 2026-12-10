@@ -983,6 +983,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		// Shown for reference; these change in the config file and need a restart.
 		"fixed": map[string]any{
 			"backupKeep":      c.BackupKeep,
+			"historyDays":     c.HistoryDays,
 			"lastBackup":      lastBackup,
 			"dataDir":         c.DataDir,
 			"downloadDir":     c.DownloadDir,
