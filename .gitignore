@@ -3,3 +3,6 @@
 /media/
 /prowlarr/
 /.claude/worktrees/
+
+# Secrets for docker compose, such as UNIFIED_PASSWORD.
+/.env

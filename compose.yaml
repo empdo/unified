@@ -12,10 +12,13 @@ services:
       # Files are created as this user and group. Match the owner of your media.
       PUID: "1000"
       PGID: "1000"
-      # Web UI password (or set password in config.toml). Needed: the port
-      # below makes the web UI reachable from the network, and without a
-      # password it only says how to set one.
-      # UNIFIED_PASSWORD: "change-me"
+      # The web UI needs a password: the port below makes it reachable from
+      # the network, and without one it only says how to set one. Set
+      # password = "..." in config/config.toml, which git ignores. Don't write
+      # it here, since this file is committed; to pass it through the
+      # environment, put UNIFIED_PASSWORD=... in a .env file next to this
+      # one and uncomment the line below.
+      # UNIFIED_PASSWORD: ${UNIFIED_PASSWORD}
       # Only when something in front of unified, such as a proxy that signs
       # people in, already decides who gets in: serve it without a password.
       # UNIFIED_ALLOW_NO_PASSWORD: "true"

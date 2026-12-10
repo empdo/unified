@@ -365,8 +365,10 @@ See `compose.yaml`. Before starting:
   writable by `PUID`/`PGID`.
 
 On first start a `config/config.toml` is created; add your TMDB key, indexers
-and a password (or set `UNIFIED_PASSWORD` in `compose.yaml`), then `docker
-compose restart`. The UI is on port 8080; until it has a password, it only
+and a password (`password = "..."`; git ignores `config/`, so it stays out of
+the repository), then `docker compose restart`. Don't write the password into
+`compose.yaml`, which is committed: to pass it as `UNIFIED_PASSWORD` instead,
+put it in a `.env` file next to it, as its comments show. The UI is on port 8080; until it has a password, it only
 says how to set one (see [Password](#password)).
 
 Prowlarr runs alongside it, on port 9696, with its data in `prowlarr/`. Add
