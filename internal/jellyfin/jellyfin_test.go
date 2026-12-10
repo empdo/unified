@@ -59,11 +59,12 @@ func TestSignIn(t *testing.T) {
 		}
 	})
 	u, err := c.SignIn("alice", "p\"w")
-	if err != nil || u != (User{"aaaa", "alice", true}) {
+	if err != nil || u != (User{ID: "aaaa", Name: "alice", Admin: true, Token: "tok"}) {
 		t.Fatalf("SignIn = %+v, %v", u, err)
 	}
+	// The session it opened is left open: the caller keeps or ends it.
 	calls := f.got()
-	if len(calls) != 2 {
+	if len(calls) != 1 {
 		t.Fatalf("calls %+v", calls)
 	}
 	in := calls[0]
@@ -80,11 +81,6 @@ func TestSignIn(t *testing.T) {
 	if strings.Contains(in.Auth, "Token=") {
 		t.Errorf("sign-in sent a token: %q", in.Auth)
 	}
-	// The session it opened is closed with its own token.
-	out := calls[1]
-	if out.Method != "POST" || out.Path != "/Sessions/Logout" || !strings.HasSuffix(out.Auth, `Token="tok"`) {
-		t.Errorf("logout call %+v", out)
-	}
 }
 
 func TestSignInNotAdmin(t *testing.T) {
@@ -92,32 +88,20 @@ func TestSignInNotAdmin(t *testing.T) {
 		w.Write([]byte(`{"User":{"Id":"b","Name":"bob","Policy":{"IsAdministrator":false}},"AccessToken":""}`))
 	})
 	u, err := c.SignIn("bob", "x")
-	if err != nil || u != (User{"b", "bob", false}) {
+	if err != nil || u != (User{ID: "b", Name: "bob"}) {
 		t.Errorf("SignIn = %+v, %v", u, err)
 	}
 }
 
-// Without an access token there is no session to sign out of.
-func TestSignInWithoutTokenSendsNoLogout(t *testing.T) {
-	f, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"User":{"Id":"b","Name":"bob"}}`))
-	})
-	if _, err := c.SignIn("bob", "x"); err != nil || len(f.got()) != 1 {
-		t.Errorf("err %v, calls %+v", err, f.got())
+// SignOut ends a session with its own token.
+func TestSignOut(t *testing.T) {
+	f, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {})
+	if err := c.SignOut("tok"); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// A failing sign-out does not fail the sign-in.
-func TestSignInIgnoresLogoutFailure(t *testing.T) {
-	_, c := newFake(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/Sessions/Logout" {
-			http.Error(w, "", 500)
-			return
-		}
-		w.Write([]byte(aliceJSON))
-	})
-	if u, err := c.SignIn("alice", "pw"); err != nil || u.Name != "alice" {
-		t.Errorf("SignIn = %+v, %v", u, err)
+	out := f.got()[0]
+	if out.Method != "POST" || out.Path != "/Sessions/Logout" || !strings.HasSuffix(out.Auth, `Token="tok"`) {
+		t.Errorf("logout call %+v", out)
 	}
 }
 
@@ -217,7 +201,7 @@ func TestQuickConnect(t *testing.T) {
 	}
 	approved = true
 	u, err := c.QuickConnectUser(secret)
-	if err != nil || u != (User{"aaaa", "alice", true}) {
+	if err != nil || u != (User{ID: "aaaa", Name: "alice", Admin: true, Token: "tok"}) {
 		t.Fatalf("QuickConnectUser = %+v, %v", u, err)
 	}
 	var body map[string]string
@@ -230,7 +214,7 @@ func TestQuickConnect(t *testing.T) {
 			logouts++
 		}
 	}
-	if body["Secret"] != "s3cret" || logouts != 1 {
+	if body["Secret"] != "s3cret" || logouts != 0 {
 		t.Errorf("secret %q, %d logouts", body["Secret"], logouts)
 	}
 }
