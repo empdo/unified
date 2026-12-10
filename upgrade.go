@@ -168,7 +168,7 @@ func (r *runner) autoUpgrade(m store.Media, it store.Item) {
 		return
 	}
 	if err := r.st.WantUpgrade([]int64{it.ID}); err != nil {
-		r.logf("%v", err)
+		r.warnf("%v", err)
 		return
 	}
 	r.logf("%s is %s; looking for %s to replace it", describe(m, []store.Item{it}), res, until)

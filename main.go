@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -78,6 +79,7 @@ func dispatch(cmd string, args []string) error {
 	if err != nil {
 		return err
 	}
+	setupLogging(cfg)
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
 		return err
@@ -241,7 +243,7 @@ func addToLibrary(cfg *config.Config, st *store.Store, kind string, pick tmdb.Re
 		// Without it the show is searched by TMDB's numbering, which is
 		// right for most shows, so a failed lookup is not fatal.
 		if err := refreshScene(cfg, st, m); err != nil {
-			fmt.Fprintf(os.Stderr, "could not look up scene numbering for %s: %v\n", m.Title, err)
+			slog.Warn(fmt.Sprintf("could not look up scene numbering for %s: %v", m.Title, err))
 		}
 	}
 	return id, len(episodes), wanted, nil
@@ -424,7 +426,7 @@ func sceneWant(m store.Media, items []store.Item, season, episode int) release.W
 // searchAll searches every indexer for w, and reports whether any of them
 // answered. Indexers that health says are down are skipped, and those that
 // fail are recorded there.
-func searchAll(ctx context.Context, cfg *config.Config, w release.Want, logf func(string, ...any), health *indexerHealth) (all []torznab.Release, answered bool) {
+func searchAll(ctx context.Context, cfg *config.Config, w release.Want, warnf func(string, ...any), health *indexerHealth) (all []torznab.Release, answered bool) {
 	category := torznab.Movies
 	if w.Show {
 		category = torznab.TV
@@ -438,9 +440,9 @@ func searchAll(ctx context.Context, cfg *config.Config, w release.Want, logf fun
 			if err != nil {
 				until := health.fail(ix.Name, err)
 				if health != nil {
-					logf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
+					warnf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
 				} else {
-					logf("  indexer error: %v", err)
+					warnf("  indexer error: %v", err)
 				}
 				continue
 			}

@@ -85,6 +85,10 @@ type Config struct {
 	// such as a proxy that signs people in, decides who gets in. Without it,
 	// unified does not serve an open web UI to the network.
 	AllowNoPassword bool `toml:"allow_no_password"`
+	// What is logged: "debug", "info" (the default), "warn" or "error";
+	// and how: "plain" lines (the default) or "json", for log collectors.
+	LogLevel  string `toml:"log_level"`
+	LogFormat string `toml:"log_format"`
 	// Address of a Jellyfin server, e.g. "http://jellyfin:8096". When set,
 	// apps made for Seerr (mako, Streamyfin) can request movies and shows
 	// from unified, signing in with their Jellyfin account.
@@ -448,6 +452,13 @@ password = ""
 # unified. The container's UNIFIED_ALLOW_NO_PASSWORD=true does the same.
 allow_no_password = false
 
+# What unified logs, to its output (the container's log): debug, info, warn
+# or error; warn shows only what went wrong. The container's
+# UNIFIED_LOG_LEVEL does the same. log_format "json" writes a JSON object a
+# line, for log collectors; "plain" is one readable line each.
+log_level = "info"
+log_format = "plain"
+
 # Lets apps made for Seerr/Jellyseerr (such as mako and Streamyfin) request
 # movies and shows from unified: point them at this server as their Seerr
 # server. They sign in with their account on this Jellyfin server. Empty
@@ -686,6 +697,16 @@ func (c *Config) normalize() error {
 	if _, _, err := ParseWindow(c.AltSchedule); err != nil {
 		return fmt.Errorf("alt_schedule: %w", err)
 	}
+	switch strings.ToLower(c.LogLevel) {
+	case "", "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("log_level %q: use debug, info, warn or error", c.LogLevel)
+	}
+	switch strings.ToLower(c.LogFormat) {
+	case "", "plain", "json":
+	default:
+		return fmt.Errorf("log_format %q: use plain or json", c.LogFormat)
+	}
 	for i, o := range c.SeerrOrigins {
 		canon, err := Origin(o)
 		if err != nil {
@@ -740,6 +761,7 @@ var envOverrides = map[string]string{
 	"password":          "UNIFIED_PASSWORD",
 	"vpn_interface":     "UNIFIED_VPN_INTERFACE",
 	"allow_no_password": "UNIFIED_ALLOW_NO_PASSWORD",
+	"log_level":         "UNIFIED_LOG_LEVEL",
 }
 
 func applyEnv(c *Config) {
@@ -748,6 +770,9 @@ func applyEnv(c *Config) {
 	}
 	if v := os.Getenv(envOverrides["password"]); v != "" {
 		c.Password = v
+	}
+	if v := os.Getenv(envOverrides["log_level"]); v != "" {
+		c.LogLevel = v
 	}
 	// Only a clear yes turns the check off; anything else leaves it on.
 	if yes, err := strconv.ParseBool(os.Getenv(envOverrides["allow_no_password"])); err == nil && yes {

@@ -68,7 +68,7 @@ func (r *runner) inLibrary(a *activeDownload) bool {
 	a.inLibrary = false
 	items, err := r.st.ItemsOfDownload(a.dl.ID)
 	if err != nil {
-		r.logf("[%d] %v", a.dl.ID, err)
+		r.warnf("[%d] %v", a.dl.ID, err)
 		return false
 	}
 	files := r.torrentFiles(a)
@@ -94,7 +94,7 @@ func (r *runner) stopSeed(a *activeDownload) {
 	a.t.Drop()
 	delete(r.seeding, a.dl.ID)
 	if err := r.st.SetSeeding(a.dl.ID, false); err != nil {
-		r.logf("[%d] %v", a.dl.ID, err)
+		r.warnf("[%d] %v", a.dl.ID, err)
 	}
 }
 
@@ -121,7 +121,7 @@ func (r *runner) resumeSeeds() error {
 	for _, dl := range dls {
 		t, err := r.eng.Add(dl.Source)
 		if err != nil {
-			r.logf("[%d] cannot seed %s again: %v", dl.ID, dl.Name, err)
+			r.warnf("[%d] cannot seed %s again: %v", dl.ID, dl.Name, err)
 			if err := r.st.SetSeeding(dl.ID, false); err != nil {
 				return err
 			}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -285,16 +286,23 @@ func (r *runner) notify(title, message string) {
 	}
 	go func() {
 		if err := notify.Send(r.ctx, u, title, message); err != nil && r.ctx.Err() == nil {
-			r.logf("could not send a notification: %v", err)
+			r.warnf("could not send a notification: %v", err)
 		}
 	}()
 }
 
-func (r *runner) logf(format string, args ...any) {
-	line := fmt.Sprintf(format, args...)
-	fmt.Println(line)
+// logf logs what unified does, and keeps it for the web UI's Activity list.
+func (r *runner) logf(format string, args ...any) { r.log(slog.LevelInfo, format, args...) }
+
+// warnf logs something that went wrong, which unified gets over or retries,
+// and keeps it for the Activity list too.
+func (r *runner) warnf(format string, args ...any) { r.log(slog.LevelWarn, format, args...) }
+
+func (r *runner) log(level slog.Level, format string, args ...any) {
+	line := strings.TrimSpace(fmt.Sprintf(format, args...))
+	slog.Log(context.Background(), level, line)
 	r.mu.Lock()
-	r.lines = append(r.lines, time.Now().Format("15:04  ")+strings.TrimSpace(line))
+	r.lines = append(r.lines, time.Now().Format("15:04  ")+line)
 	if len(r.lines) > logLines {
 		r.lines = r.lines[len(r.lines)-logLines:]
 	}
@@ -467,7 +475,7 @@ func (r *runner) reportChanged(paths []string) {
 // record adds an event to the history.
 func (r *runner) record(event string, mediaID int64, title, detail string) {
 	if err := r.st.AddEvent(event, mediaID, title, detail); err != nil {
-		r.logf("could not add to the history: %v", err)
+		r.warnf("could not add to the history: %v", err)
 	}
 }
 

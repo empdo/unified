@@ -119,7 +119,7 @@ func (r *runner) originalLanguage(m store.Media, key string) string {
 	}
 	t, err := tmdb.New(key).Title(m.Kind, m.TMDBID)
 	if err != nil {
-		r.logf("could not look up the original language of %s: %v", m.Title, err)
+		r.warnf("could not look up the original language of %s: %v", m.Title, err)
 		return ""
 	}
 	r.langMu.Lock()
@@ -149,7 +149,7 @@ func (r *runner) runHookCommand(command string, e importEvent) {
 	if ctx.Err() != nil && r.ctx.Err() == nil {
 		err = fmt.Errorf("gave up after %s", hookCommandTimeout)
 	}
-	r.logf("the after-import command failed for %s: %v%s", e.Path, err, lastLines(out.String(), 5))
+	r.warnf("the after-import command failed for %s: %v%s", e.Path, err, lastLines(out.String(), 5))
 }
 
 // callHookURL POSTs the event as JSON to url, and logs it when that fails.
@@ -159,18 +159,18 @@ func (r *runner) callHookURL(url string, e importEvent) {
 	body, _ := json.Marshal(e)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		r.logf("the after-import URL is not usable: %v", err)
+		r.warnf("the after-import URL is not usable: %v", err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		r.logf("could not tell the after-import URL about %s: %v", e.Path, err)
+		r.warnf("could not tell the after-import URL about %s: %v", e.Path, err)
 		return
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {
-		r.logf("the after-import URL answered %s for %s", res.Status, e.Path)
+		r.warnf("the after-import URL answered %s for %s", res.Status, e.Path)
 	}
 }
 

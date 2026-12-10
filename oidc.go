@@ -221,7 +221,7 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	name, ok := allowedUser(c.Users, claims.Email, claims.EmailVerified, claims.Username)
 	if !ok {
 		who := cmpOr(claims.Email, claims.Username, idToken.Subject)
-		s.run.logf("%s signed in with OIDC but is not in [oidc] users", who)
+		s.run.warnf("%s signed in with OIDC but is not in [oidc] users", who)
 		loginPage(w, http.StatusForbidden, who+" may not use unified. Add them to users under [oidc] in the config.")
 		return
 	}
@@ -289,7 +289,7 @@ func (s *server) webUser(r *http.Request) string {
 	name, err := s.st.WebSession(c.Value)
 	if err != nil {
 		if !errors.Is(err, store.ErrNoSession) {
-			s.run.logf("checking a web session: %v", err)
+			s.run.warnf("checking a web session: %v", err)
 		}
 		return ""
 	}

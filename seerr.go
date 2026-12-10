@@ -292,7 +292,7 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 // address set in jellyfin_url, which is the usual culprit.
 func (s *server) jellyfinError(w http.ResponseWriter, err error) {
 	msg := fmt.Sprintf("unified could not reach Jellyfin at %s (jellyfin_url): %v", s.conf.Get().JellyfinURL, err)
-	s.run.logf("%s", msg)
+	s.run.warnf("%s", msg)
 	seerrError(w, http.StatusBadGateway, msg)
 }
 
@@ -1073,7 +1073,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		count = len(distinct)
 	}
 	if err := s.st.LogRequest(u.ID, id, kind, count, time.Now()); err != nil {
-		s.run.logf("could not log the request of %s: %v", m.Title, err)
+		s.run.warnf("could not log the request of %s: %v", m.Title, err)
 	}
 	s.run.Wake()
 	s.writeRequest(w, http.StatusCreated, m)

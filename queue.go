@@ -124,7 +124,7 @@ func (r *runner) fillSlots() error {
 		r.queue = r.queue[1:]
 		t, err := r.eng.Add(q.dl.Source)
 		if err != nil {
-			r.logf("[%d] cannot start %s: %v", q.dl.ID, q.dl.Name, err)
+			r.warnf("[%d] cannot start %s: %v", q.dl.ID, q.dl.Name, err)
 			if err := r.st.FailDownload(q.dl.ID, fmt.Sprintf("could not start: %v", err), time.Now().Add(swarmBlock)); err != nil {
 				return err
 			}

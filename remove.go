@@ -129,7 +129,7 @@ func (r *runner) remove(req removeRequest) error {
 			return err
 		}
 		if deleteErr != nil {
-			r.logf("deleting the files of %s: %v", m.Title, deleteErr)
+			r.warnf("deleting the files of %s: %v", m.Title, deleteErr)
 			return deleteErr
 		}
 		r.logf("deleted the files of %s", m.Title)
@@ -250,7 +250,7 @@ func (r *runner) removeItems(req removeRequest) error {
 			return err
 		}
 		if deleteErr != nil {
-			r.logf("cancelling the downloads of %s: %v", describe(m, items), deleteErr)
+			r.warnf("cancelling the downloads of %s: %v", describe(m, items), deleteErr)
 			return deleteErr
 		}
 		r.logf("cancelled the downloads of %s", describe(m, items))
@@ -264,7 +264,7 @@ func (r *runner) removeItems(req removeRequest) error {
 		return err
 	}
 	if deleteErr != nil {
-		r.logf("deleting the files of %s: %v", describe(m, items), deleteErr)
+		r.warnf("deleting the files of %s: %v", describe(m, items), deleteErr)
 		return deleteErr
 	}
 	r.logf("deleted the files of %s", describe(m, items))

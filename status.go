@@ -187,7 +187,7 @@ func (r *runner) saveTransfers() {
 		store.TotalDownloaded: down - r.saved[0],
 		store.TotalUploaded:   up - r.saved[1],
 	}); err != nil {
-		r.logf("could not save transfer totals: %v", err)
+		r.warnf("could not save transfer totals: %v", err)
 		return
 	}
 	r.saved, r.savedAt = [2]int64{down, up}, time.Now()
@@ -202,7 +202,7 @@ func (r *runner) saveTransfers() {
 func (r *runner) saveDownload(a *activeDownload) {
 	down, up := a.transferred()
 	if err := r.st.SetTransferred(a.dl.ID, down, up); err != nil {
-		r.logf("[%d] could not save what it transferred: %v", a.dl.ID, err)
+		r.warnf("[%d] could not save what it transferred: %v", a.dl.ID, err)
 	}
 }
 

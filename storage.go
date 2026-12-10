@@ -176,7 +176,7 @@ func (r *runner) dropCopy(dl store.Download, files []string) uint64 {
 	}
 	size := sizeOf(files)
 	if err := importer.Delete(r.cfg(), nil, files); err != nil {
-		r.logf("[%d] deleting its copy in the download folder: %v", dl.ID, err)
+		r.warnf("[%d] deleting its copy in the download folder: %v", dl.ID, err)
 	} else {
 		r.logf("[%d] deleted its copy in the download folder (%s); the library has it", dl.ID, engine.Size(int64(size)))
 	}
