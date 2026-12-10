@@ -40,7 +40,16 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 		if w {
 			wanted = 1
 		}
-		return id, 1, wanted, st.UpsertItem(id, 0, 0, pick.Title, "", w)
+		if err := st.UpsertItem(id, 0, 0, pick.Title, "", w); err != nil {
+			return id, 1, wanted, err
+		}
+		if m, err := st.Media(id); err == nil {
+			// Without them the movie is searched by its title.
+			if err := RefreshIDs(cfg, st, m); err != nil {
+				slog.Warn(fmt.Sprintf("could not look up the ids of %s: %v", m.Title, err))
+			}
+		}
+		return id, 1, wanted, nil
 	}
 	episodes, err := tmdb.New(cfg.TMDBKey).Episodes(pick.ID)
 	if err != nil {
@@ -65,11 +74,30 @@ func Add(cfg *config.Config, st *store.Store, kind string, pick tmdb.Result, pro
 	return id, len(episodes), wanted, nil
 }
 
-// RefreshScene looks up on TheXEM how releases name a show and number its
-// episodes, and stores it. Most shows have no entry there and keep TMDB's
-// numbering.
+// RefreshIDs looks up a movie's or show's ids on TheTVDB and IMDb, which
+// indexers can be searched by, and stores them.
+func RefreshIDs(cfg *config.Config, st *store.Store, m store.Media) error {
+	_, err := refreshIDs(cfg, st, m)
+	return err
+}
+
+func refreshIDs(cfg *config.Config, st *store.Store, m store.Media) (tmdb.IDs, error) {
+	ids, err := tmdb.New(cfg.TMDBKey).ExternalIDs(m.Kind, m.TMDBID)
+	if err != nil {
+		return ids, err
+	}
+	if ids.TVDB != m.TVDBID || ids.IMDB != m.IMDBID {
+		err = st.SetExternalIDs(m.ID, ids.TVDB, ids.IMDB)
+	}
+	return ids, err
+}
+
+// RefreshScene looks up a show's ids, and on TheXEM how releases name it
+// and number its episodes, and stores them. Most shows have no entry there
+// and keep TMDB's numbering.
 func RefreshScene(cfg *config.Config, st *store.Store, m store.Media) error {
-	tvdb, err := tmdb.New(cfg.TMDBKey).TVDBID(m.TMDBID)
+	ids, err := refreshIDs(cfg, st, m)
+	tvdb := ids.TVDB
 	if err != nil || tvdb == 0 {
 		return err
 	}
@@ -173,6 +201,7 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 	w := release.Want{
 		Title: m.Title, Aliases: m.Aliases, Year: m.Year, Show: m.IsShow(),
 		Season: season, Episode: episode, Count: 1,
+		TMDBID: m.TMDBID, TVDBID: m.TVDBID, IMDBID: m.IMDBID,
 	}
 	if m.IsShow() && episode == 0 {
 		w.Count = 0
@@ -185,30 +214,47 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 	return w
 }
 
-// Search queries every configured indexer, reporting failures through
-// logf without giving up on the others.
 // Search searches every indexer for w, and reports whether any of them
-// answered. Indexers that health says are down are skipped, and those that
-// fail are recorded there.
+// answered. An indexer that can be searched by w's ids is, and by its
+// titles only when that finds nothing, as when the indexer doesn't know the
+// ids. Indexers that health says are down are skipped, and those that fail
+// are recorded there.
 func Search(ctx context.Context, cfg *config.Config, w release.Want, warnf func(string, ...any), health *IndexerHealth) (all []torznab.Release, answered bool) {
 	category := torznab.Movies
 	if w.Show {
 		category = torznab.TV
 	}
-	for _, q := range w.Queries() {
-		for _, ix := range cfg.Indexers {
-			if _, down := health.Down(ix.Name); down {
+	ids := torznab.IDs{TMDB: w.TMDBID, TVDB: w.TVDBID, IMDB: w.IMDBID, Season: w.Season, Episode: w.Episode}
+	fail := func(ix config.Indexer, err error) {
+		until := health.Fail(ix.Name, err)
+		if health != nil {
+			warnf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
+		} else {
+			warnf("  indexer error: %v", err)
+		}
+	}
+indexers:
+	for _, ix := range cfg.Indexers {
+		if _, down := health.Down(ix.Name); down {
+			continue
+		}
+		rels, byID, err := torznab.SearchByID(ctx, ix, ids, category)
+		if err != nil {
+			fail(ix, err)
+			continue
+		}
+		if byID {
+			answered = true
+			if len(rels) > 0 {
+				all = append(all, rels...)
 				continue
 			}
+		}
+		for _, q := range w.Queries() {
 			rels, err := torznab.Search(ctx, ix, q, category)
 			if err != nil {
-				until := health.Fail(ix.Name, err)
-				if health != nil {
-					warnf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
-				} else {
-					warnf("  indexer error: %v", err)
-				}
-				continue
+				fail(ix, err)
+				continue indexers
 			}
 			answered = true
 			all = append(all, rels...)

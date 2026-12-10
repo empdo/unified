@@ -220,11 +220,30 @@ func (c *Client) List(id string) (name string, entries []ListEntry, err error) {
 
 // TVDBID returns the TheTVDB id of a show, or 0 when TMDB does not know it.
 func (c *Client) TVDBID(showID int) (int, error) {
-	var ids struct {
-		TVDB int `json:"tvdb_id"`
-	}
-	err := c.get("/tv/"+strconv.Itoa(showID)+"/external_ids", nil, &ids)
+	ids, err := c.ExternalIDs("show", showID)
 	return ids.TVDB, err
+}
+
+// IDs are a movie's or show's ids on other sites; zero where TMDB does not
+// know them.
+type IDs struct {
+	TVDB int    `json:"tvdb_id"`
+	IMDB string `json:"imdb_id"` // "tt0133093"
+}
+
+// ExternalIDs returns the ids of a movie (kind "movie") or show (kind
+// "show") on TheTVDB and IMDb. Movies have no TheTVDB id.
+func (c *Client) ExternalIDs(kind string, id int) (IDs, error) {
+	path := "/movie/"
+	if kind == "show" {
+		path = "/tv/"
+	}
+	var ids IDs
+	err := c.get(path+strconv.Itoa(id)+"/external_ids", nil, &ids)
+	if kind != "show" {
+		ids.TVDB = 0
+	}
+	return ids, err
 }
 
 // Episodes returns every episode of a show, skipping specials (season 0).

@@ -151,6 +151,11 @@ type Want struct {
 	Season  int
 	Episode int
 	Count   int
+	// Its ids, which indexers that know them can be searched by: TMDB's,
+	// TheTVDB's (shows only) and IMDb's ("tt0133093"). Zero when unknown.
+	TMDBID int
+	TVDBID int
+	IMDBID string
 	// The file it has already, when one in better quality is wanted: only
 	// releases that are better than it are taken. The zero Have when it has
 	// none, or its resolution is unknown.

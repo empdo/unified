@@ -21,6 +21,13 @@ searches for everything wanted, whenever it was last searched. Searches run
 alongside downloads and imports, one at a time. Don't run `unified run` at the
 same time.
 
+An indexer that can be searched by id, as most behind Prowlarr or Jackett
+can, is searched for a show by its TheTVDB id (or IMDb id) with the season
+and episode, and for a movie by its IMDb id (or TMDB id), which finds
+releases however they spell the title. Only when that finds nothing is it
+searched by the title and its other names. What an indexer can be searched
+by is asked once every 12 hours, and anew when it is tested in the settings.
+
 The UI has the library with posters, a page per movie or show, search, the
 releases found for anything (Grab downloads one of them yourself, even one
 the ranking rejected), downloads with progress, and settings.

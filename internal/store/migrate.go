@@ -55,6 +55,10 @@ var migrations = []migration{
 		password_hash TEXT NOT NULL DEFAULT '',
 		changed_at    TEXT NOT NULL
 	)`),
+	// 9 and 10: a movie's or show's ids on TheTVDB and IMDb, which indexers
+	// can be searched by; 0 and '' until looked up, or when TMDB has none.
+	statements(`ALTER TABLE media ADD COLUMN tvdb_id INTEGER NOT NULL DEFAULT 0`),
+	statements(`ALTER TABLE media ADD COLUMN imdb_id TEXT NOT NULL DEFAULT ''`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

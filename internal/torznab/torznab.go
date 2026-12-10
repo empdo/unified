@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync"
+	"time"
 
 	"unified/internal/config"
 )
@@ -60,6 +63,138 @@ func Search(ctx context.Context, ix config.Indexer, query string, category int) 
 		return nil, err
 	}
 	return parse(ix, body)
+}
+
+// IDs are what an ID search looks for: a movie or show by its ids, and for
+// a show a season, or one episode of it. Zero fields are left out.
+type IDs struct {
+	TMDB, TVDB int
+	IMDB       string // "tt0133093"
+	Season     int
+	Episode    int
+}
+
+// SearchByID searches an indexer for a movie (category Movies) or show
+// (TV) by its ids, as a tvsearch or movie search. It reports false, and
+// searches nothing, when the indexer can't be searched by any of the ids
+// given: the caller searches by text instead.
+func SearchByID(ctx context.Context, ix config.Indexer, ids IDs, category int) ([]Release, bool, error) {
+	caps, err := capsOf(ctx, ix)
+	if err != nil {
+		return nil, true, err
+	}
+	q := url.Values{"cat": {strconv.Itoa(category)}, "limit": {"100"}}
+	var params map[string]bool
+	if category == TV {
+		q.Set("t", "tvsearch")
+		params = caps.tv
+		// Without a season, a search by id is for every episode of the show.
+		if !params["season"] || ids.Season == 0 {
+			return nil, false, nil
+		}
+		q.Set("season", strconv.Itoa(ids.Season))
+		if ids.Episode > 0 && params["ep"] {
+			q.Set("ep", strconv.Itoa(ids.Episode))
+		}
+	} else {
+		q.Set("t", "movie")
+		params = caps.movie
+	}
+	// One id is enough; Sonarr and Radarr send these first, so indexers
+	// know them best.
+	switch {
+	case ids.TVDB > 0 && params["tvdbid"]:
+		q.Set("tvdbid", strconv.Itoa(ids.TVDB))
+	case strings.HasPrefix(ids.IMDB, "tt") && params["imdbid"]:
+		// Torznab's imdbid is the number alone.
+		q.Set("imdbid", strings.TrimPrefix(ids.IMDB, "tt"))
+	case ids.TMDB > 0 && params["tmdbid"]:
+		q.Set("tmdbid", strconv.Itoa(ids.TMDB))
+	default:
+		return nil, false, nil
+	}
+	body, err := get(ctx, ix, q)
+	if err != nil {
+		return nil, true, err
+	}
+	rels, err := parse(ix, body)
+	return rels, true, err
+}
+
+// caps is what an indexer can be searched by: the parameters of its
+// tvsearch and movie searches, as it lists them in its capabilities, with
+// none for a search it doesn't have.
+type caps struct {
+	tv, movie map[string]bool
+}
+
+// How long an indexer's capabilities are kept before asking again.
+const capsTTL = 12 * time.Hour
+
+var capsCache = struct {
+	sync.Mutex
+	m map[string]cachedCaps
+}{m: map[string]cachedCaps{}}
+
+type cachedCaps struct {
+	caps caps
+	at   time.Time
+}
+
+func capsKey(ix config.Indexer) string { return ix.URL + "\x00" + ix.APIKey }
+
+// capsOf returns an indexer's capabilities, asking it only now and then.
+// One that doesn't list them is searched by text alone.
+func capsOf(ctx context.Context, ix config.Indexer) (caps, error) {
+	capsCache.Lock()
+	c, ok := capsCache.m[capsKey(ix)]
+	capsCache.Unlock()
+	if ok && time.Since(c.at) < capsTTL {
+		return c.caps, nil
+	}
+	body, err := get(ctx, ix, url.Values{"t": {"caps"}})
+	if err != nil {
+		return caps{}, err
+	}
+	got, _ := parseCaps(body)
+	keepCaps(ix, got)
+	return got, nil
+}
+
+func keepCaps(ix config.Indexer, c caps) {
+	capsCache.Lock()
+	capsCache.m[capsKey(ix)] = cachedCaps{c, time.Now()}
+	capsCache.Unlock()
+}
+
+func parseCaps(body []byte) (caps, error) {
+	type search struct {
+		Available string `xml:"available,attr"`
+		Params    string `xml:"supportedParams,attr"`
+	}
+	var doc struct {
+		XMLName   xml.Name
+		Searching struct {
+			TV    search `xml:"tv-search"`
+			Movie search `xml:"movie-search"`
+		} `xml:"searching"`
+	}
+	if err := xml.Unmarshal(body, &doc); err != nil || doc.XMLName.Local != "caps" {
+		return caps{}, errors.New("not a Torznab response, check the url (for Prowlarr it ends in /<id>/api)")
+	}
+	params := func(s search) map[string]bool {
+		out := map[string]bool{}
+		if s.Available != "yes" {
+			return out
+		}
+		for _, p := range strings.Split(s.Params, ",") {
+			if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+				out[p] = true
+			}
+		}
+		return out
+	}
+	return caps{tv: params(doc.Searching.TV), movie: params(doc.Searching.Movie)}, nil
 }
 
 // Recent lists an indexer's newest movie and TV releases, as its RSS feed
@@ -115,16 +250,18 @@ func parse(ix config.Indexer, body []byte) ([]Release, error) {
 	return out, nil
 }
 
-// Test checks that the indexer answers Torznab requests with this API key.
+// Test checks that the indexer answers Torznab requests with this API key,
+// and takes in what it can be searched by anew.
 func Test(ctx context.Context, ix config.Indexer) error {
 	body, err := get(ctx, ix, url.Values{"t": {"caps"}})
 	if err != nil {
 		return err
 	}
-	var root struct{ XMLName xml.Name }
-	if xml.Unmarshal(body, &root) != nil || root.XMLName.Local != "caps" {
-		return fmt.Errorf("%s: not a Torznab response, check the url (for Prowlarr it ends in /<id>/api)", ix.Name)
+	c, err := parseCaps(body)
+	if err != nil {
+		return fmt.Errorf("%s: %w", ix.Name, err)
 	}
+	keepCaps(ix, c)
 	return nil
 }
 
