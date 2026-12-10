@@ -95,7 +95,11 @@ func (c *Client) get(path string, q url.Values, out any) error {
 	req.URL.RawQuery = q.Encode()
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		// The error has the whole URL, and a v3 key is in it.
+		if ue, ok := err.(*url.Error); ok {
+			err = ue.Err
+		}
+		return fmt.Errorf("tmdb: %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
