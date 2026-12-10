@@ -528,6 +528,68 @@ func (s *Store) CreateDownload(infohash, name, source string, itemIDs []int64) (
 	return Download{ID: id, InfoHash: infohash, Name: name, Source: source, State: Active}, tx.Commit()
 }
 
+// ErrDownloading is returned by RestartDownload for a download that is
+// downloading, or waiting in line to.
+var ErrDownloading = errors.New("this torrent is downloading right now")
+
+// RestartDownload has a download that ended (done, failed or cancelled)
+// download again, for the given items, as a release grabbed anew. A torrent
+// keeps one record, as its info hash is unique: the new grab takes it over,
+// with the release name and source given, and keeps what it transferred
+// before, as seeding counts that towards the ratio. It stops seeding, if it
+// did.
+func (s *Store) RestartDownload(id int64, name, source string, itemIDs []int64) (Download, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Download{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE downloads SET name = ?, source = ?, state = ?, seeding = 0, finished_at = '', indexer = ''
+		WHERE id = ? AND state != ?`, name, source, Active, id, Active)
+	if err != nil {
+		return Download{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Download{}, err
+	} else if n == 0 {
+		return Download{}, ErrDownloading
+	}
+	for _, item := range itemIDs {
+		if _, err := tx.Exec(`UPDATE items SET state = ?, download_id = ?, search_misses = 0 WHERE id = ?`, Downloading, id, item); err != nil {
+			return Download{}, err
+		}
+	}
+	rows, err := tx.Query(downloadColumns+` WHERE id = ?`, id)
+	if err != nil {
+		return Download{}, err
+	}
+	ds, err := scanDownloads(rows)
+	if err != nil {
+		return Download{}, err
+	}
+	if len(ds) == 0 {
+		return Download{}, sql.ErrNoRows
+	}
+	return ds[0], tx.Commit()
+}
+
+// DownloadByInfoHash returns the download of a torrent, or sql.ErrNoRows
+// when it was never grabbed.
+func (s *Store) DownloadByInfoHash(infohash string) (Download, error) {
+	rows, err := s.db.Query(downloadColumns+` WHERE infohash = ?`, strings.ToLower(infohash))
+	if err != nil {
+		return Download{}, err
+	}
+	ds, err := scanDownloads(rows)
+	if err != nil {
+		return Download{}, err
+	}
+	if len(ds) == 0 {
+		return Download{}, sql.ErrNoRows
+	}
+	return ds[0], nil
+}
+
 // Downloads returns the downloads, oldest first: all of them, or only those
 // still downloading.
 func (s *Store) Downloads(onlyActive bool) ([]Download, error) {

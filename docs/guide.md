@@ -249,6 +249,14 @@ with each release's reason and how long it stays, and removes releases from
 it. On the command line, `unified fail <download-id>` blocklists a download
 and looks for another release.
 
+A torrent that was downloaded before, whatever became of it, is not grabbed
+again by itself, also when it turns up under another name: one that failed,
+or was a fake, would otherwise come back. Grab on the releases page still
+takes it, as after its files were deleted: it downloads again under its old
+entry, which keeps what it uploaded before. One still seeding stops seeding
+to download again, and is done at once when its files are all still there.
+One that is downloading, or waiting to, can't be grabbed twice.
+
 Downloads queue: only `max_active_downloads` download at once, the rest wait
 as queued (see [Sharing the network](#sharing-the-network)). Interrupted
 downloads go back in line on the next start.

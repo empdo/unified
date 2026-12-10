@@ -53,8 +53,9 @@ func (r *Runner) track(dl store.Download, mediaID int64, t *torrent.Torrent) {
 
 // start records a release as the download for the given items, and starts
 // it, or queues it when all download slots are taken. size is the release's
-// size as the indexer gave it, 0 when unknown.
-func (r *Runner) start(ids []int64, title, link, indexer string, size int64) (store.Download, error) {
+// size as the indexer gave it, 0 when unknown. byHand is set for a release
+// someone chose, which may be a torrent grabbed before.
+func (r *Runner) start(ids []int64, title, link, indexer string, size int64, byHand bool) (store.Download, error) {
 	source, err := r.eng.Resolve(r.ctx, link)
 	if err != nil {
 		return store.Download{}, err
@@ -63,11 +64,17 @@ func (r *Runner) start(ids []int64, title, link, indexer string, size int64) (st
 	if err != nil {
 		return store.Download{}, err
 	}
-	if r.st.HasInfoHash(hash) {
-		// Same torrent as an earlier download, maybe under another name.
-		return store.Download{}, errors.New("this torrent was grabbed before")
+	var dl store.Download
+	switch {
+	case !r.st.HasInfoHash(hash):
+		dl, err = r.st.CreateDownload(hash, title, source, ids)
+	case byHand:
+		dl, err = r.regrab(hash, ids, title, source)
+	default:
+		// Same torrent as an earlier download, maybe under another name: one
+		// that failed, or was a fake, is not tried again by itself.
+		err = errors.New("this torrent was grabbed before")
 	}
-	dl, err := r.st.CreateDownload(hash, title, source, ids)
 	if err != nil {
 		return store.Download{}, err
 	}
@@ -85,6 +92,32 @@ func (r *Runner) start(ids []int64, title, link, indexer string, size int64) (st
 		r.Logf("[%d] queued; %d downloads are running", dl.ID, len(r.active))
 	}
 	r.publish()
+	return dl, nil
+}
+
+// regrab has a torrent grabbed before download again, for the given items,
+// as someone chose it: after its files were deleted, or it failed or was
+// cancelled. A seed stops seeding to download again: what of it is still on
+// disk counts, so it is done at once when nothing is missing. One that is
+// downloading, or waiting to, is left as it is.
+func (r *Runner) regrab(hash string, ids []int64, title, source string) (store.Download, error) {
+	old, err := r.st.DownloadByInfoHash(hash)
+	if err != nil {
+		return store.Download{}, err
+	}
+	if old.State == store.Active {
+		return store.Download{}, store.ErrDownloading
+	}
+	if a, ok := r.seeding[old.ID]; ok {
+		r.saveDownload(a)
+		a.t.Drop()
+		delete(r.seeding, old.ID)
+	}
+	dl, err := r.st.RestartDownload(old.ID, title, source, ids)
+	if err != nil {
+		return store.Download{}, err
+	}
+	r.Logf("[%d] downloading again, as chosen by hand (it was %s)", dl.ID, old.State)
 	return dl, nil
 }
 
