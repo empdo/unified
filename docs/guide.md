@@ -281,12 +281,19 @@ link. Open the link in a player that plays network addresses: VLC (Media →
 Open Network Stream), mpv, Infuse, Kodi and others. For a season pack,
 "Download playlist" gives all its episodes in one `.m3u` file.
 
-What the player asks for is downloaded first, with a little more after it,
-and the rest of the torrent goes on downloading as before, rarest first. A
-read of what isn't there yet waits for it, so playback starts within seconds
-when the download is faster than the video (a 1080p WEB release needs about
-5 to 10 Mbit/s, a 4K remux much more), and skipping ahead waits a moment for
-that part. Files left out, as the unwanted episodes of a season pack, can't
+What the player asks for is downloaded first, with what comes after it (16
+to 256 MB, more the longer it plays on), and the rest of the torrent goes on
+downloading as before, rarest first. A read of what isn't there yet waits for
+it, so playback starts within seconds when the download is faster than the
+video (a 1080p WEB release needs about 5 to 10 Mbit/s, a 4K remux much more).
+The first and last 8 MB of every video are downloaded before the rest, as
+soon as a download starts: players read both before they play, and again to
+jump to a time, as they hold the file's header and its index. A jump ahead
+then waits only for that part to come in, usually a few seconds, longer on a
+slow swarm. What comes in is handed on at once rather than once its whole
+piece is in and checked; should a peer send something wrong, the picture
+glitches for a moment, but the file is still checked, and mended, before it
+is imported. Files left out, as the unwanted episodes of a season pack, can't
 be played.
 
 A link works without signing in, since players can't: the long random part
@@ -319,6 +326,13 @@ when unified next starts.
 
 To Jellyfin the real file is a new item in place of the `.strm` one, so
 where someone stopped watching the `.strm` may not carry over to it.
+
+Jumping is quickest in apps that play the file as it is: Jellyfin Media
+Player, Findroid, Infuse, Swiftfin and the like. A browser plays few of the
+files releases come as (no MKV), so Jellyfin repackages them for it, "Direct
+streaming" in its playback info. Then every jump starts Jellyfin's ffmpeg
+anew, which opens the file again before it goes on, and takes a little
+longer.
 
 ## Seeding
 

@@ -147,6 +147,12 @@ func (r *Runner) step(a *activeDownload) (finished bool, err error) {
 				engine.Size(total), engine.Size(a.t.Length()))
 		}
 		engine.Download(a.t, a.skip)
+		// Ready to be played, and jumped around in, from the start.
+		for i, f := range a.t.Files() {
+			if importer.IsVideo(f.Path()) && (a.skip == nil || !a.skip[i]) {
+				engine.FetchEndsFirst(f)
+			}
+		}
 		a.started = true
 		r.writeStrms(a)
 	}
