@@ -261,17 +261,32 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		s.jellyfinError(w, err)
 		return
 	}
-	u, err := s.st.SaveUser(store.User{JellyfinID: ju.ID, Name: ju.Name, Admin: ju.Admin})
-	if err != nil {
+	// With an API key, unified asks Jellyfin about users with that, and ends
+	// the session the sign-in opened at once: it only needed to know who
+	// signed in. Without one, it keeps the session's token to ask with.
+	keep := ""
+	if s.conf.Get().JellyfinAPIKey == "" {
+		keep = ju.Token
+	} else if ju.Token != "" {
+		s.jellyfin().SignOut(ju.Token)
+	}
+	fail := func(err error) {
+		if keep != "" {
+			s.jellyfin().SignOut(keep)
+		}
 		seerrError(w, http.StatusInternalServerError, err.Error())
+	}
+	u, err := s.st.SaveUser(store.User{JellyfinID: ju.ID, Name: ju.Name, Admin: ju.Admin, CheckedAt: time.Now()})
+	if err != nil {
+		fail(err)
 		return
 	}
 	b := make([]byte, 32)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
 	expires := time.Now().Add(sessionLife)
-	if err := s.st.AddSession(token, u.ID, expires); err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
+	if err := s.st.AddSession(token, u.ID, expires, keep); err != nil {
+		fail(err)
 		return
 	}
 	cookie := &http.Cookie{
@@ -300,8 +315,16 @@ func (s *server) jellyfinError(w http.ResponseWriter, err error) {
 
 func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(seerrCookie); err == nil {
-		if err := s.st.RemoveSession(c.Value); err != nil {
+		token, err := s.st.RemoveSession(c.Value)
+		if err != nil {
 			s.run.Warnf("could not end a session: %v", err)
+		}
+		// Signed out everywhere, the user's session in Jellyfin is of no
+		// more use either.
+		if token != "" {
+			if err := s.jellyfin().SignOut(token); err != nil {
+				s.run.Warnf("could not end a session in Jellyfin: %v", err)
+			}
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
@@ -309,7 +332,8 @@ func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
 }
 
 // signedIn passes on requests from a signed-in user; others get a 401, which
-// apps take as the sign to sign in.
+// apps take as the sign to sign in. Once Jellyfin's word on the user is an
+// hour old it is asked again, and those it no longer lets in are signed out.
 func (s *server) signedIn(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(seerrCookie)
@@ -325,6 +349,22 @@ func (s *server) signedIn(next func(http.ResponseWriter, *http.Request, store.Us
 		if err != nil {
 			seerrError(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if time.Since(u.CheckedAt) >= userCheckLife && s.checks.due(u.ID) {
+			switch checked, err := s.checkUser(u); {
+			case errors.Is(err, errUserGone):
+				seerrError(w, http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
+				return
+			case errors.Is(err, errCannotCheck):
+				// Signed in before tokens were kept, and there is no API
+				// key: nothing to ask with, which their next sign-in fixes.
+			case err != nil:
+				// A short outage should not sign everyone out: they go on
+				// with the rights they had, though without deleting files.
+				s.run.Warnf("could not check with Jellyfin whether %s may still sign in: %v", u.Name, err)
+			default:
+				u = checked
+			}
 		}
 		next(w, r, u)
 	}
@@ -1137,6 +1177,25 @@ func (s *server) seerrWithdraw(w http.ResponseWriter, r *http.Request, u store.U
 // library, no longer wanted.
 func (s *server) seerrDeleteFiles(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !u.Admin {
+		seerrError(w, http.StatusForbidden, "You do not have permission to delete media.")
+		return
+	}
+	// Deleted files are gone for good, so Jellyfin is asked again whether
+	// they are still an admin, however recently it was, and without its
+	// answer nothing is deleted.
+	u, err := s.checkUser(u)
+	switch {
+	case errors.Is(err, errUserGone):
+		seerrError(w, http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
+		return
+	case errors.Is(err, errCannotCheck):
+		seerrError(w, http.StatusForbidden, "Sign in again before deleting media, so that unified can check with Jellyfin that you are an admin.")
+		return
+	case err != nil:
+		s.run.Warnf("could not check with Jellyfin whether %s is still an admin: %v", u.Name, err)
+		seerrError(w, http.StatusServiceUnavailable, "unified could not check with Jellyfin that you are still an admin, so it deleted nothing. Try again later.")
+		return
+	case !u.Admin:
 		seerrError(w, http.StatusForbidden, "You do not have permission to delete media.")
 		return
 	}
