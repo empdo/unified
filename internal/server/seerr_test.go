@@ -636,3 +636,36 @@ func TestSeerrSplitSeasons(t *testing.T) {
 	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":[1]}`, 201, nil)
 	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":[1]}`, 409, nil)
 }
+
+// Jellyfin or TMDB failing is told apart from a refused sign-in or an
+// unknown title, and does not sign anyone in.
+func TestSeerrUpstreamFailures(t *testing.T) {
+	s, h := newSeerrServer(t)
+	bob := signIn(t, h, false)
+
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "oops", http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<html>not jellyfin</html>"))
+	}))
+	defer html.Close()
+
+	for name, url := range map[string]string{"500": broken.URL, "not JSON": html.URL} {
+		s.conf.Update(func(c *config.Config) error { c.JellyfinURL = url; return nil })
+		c := &client{t: t, h: h}
+		c.json("POST", "/api/v1/auth/jellyfin", `{"username":"alice","password":"pw"}`, 502, nil)
+		c.json("POST", "/api/v1/auth/jellyfin/quickconnect/initiate", "", 502, nil)
+		c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"s3cret"}`, 502, nil)
+		if c.cookie != "" {
+			t.Errorf("%s: a session was started", name)
+		}
+	}
+
+	old := tmdb.BaseURL
+	defer func() { tmdb.BaseURL = old }()
+	tmdb.BaseURL = broken.URL
+	bob.json("GET", "/api/v1/search?query=matrix", "", 500, nil)
+	bob.json("GET", "/api/v1/movie/603", "", 500, nil)
+}
