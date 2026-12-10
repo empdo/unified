@@ -79,6 +79,40 @@ func TestSeeding(t *testing.T) {
 	}
 }
 
+func TestRecentInactive(t *testing.T) {
+	st := open(t)
+	var ids []int64
+	for i := range 5 {
+		dl, err := st.CreateDownload(fmt.Sprint("hash", i), fmt.Sprint("Release ", i), fmt.Sprint("magnet:?xt=urn:btih:", i), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, dl.ID)
+	}
+	st.FinishDownload(ids[0])
+	st.FailDownload(ids[1], "no peers", time.Time{})
+	st.FinishDownload(ids[2])
+	st.FinishDownload(ids[3])
+	// ids[4] is still downloading.
+
+	got, err := st.RecentInactive(3)
+	if err != nil || len(got) != 3 || got[0].ID != ids[3] || got[1].ID != ids[2] || got[2].ID != ids[1] {
+		t.Fatalf("latest three: %+v, %v", got, err)
+	}
+	all, _ := st.RecentInactive(20)
+	if len(all) != 4 || all[3].ID != ids[0] {
+		t.Errorf("all inactive: %+v", all)
+	}
+
+	fin, err := st.FinishedSince(time.Now().Add(-time.Hour))
+	if err != nil || len(fin) != 3 || fin[0].ID != ids[0] {
+		t.Errorf("finished since: %+v, %v", fin, err)
+	}
+	if later, _ := st.FinishedSince(time.Now().Add(72 * time.Hour)); len(later) != 0 {
+		t.Errorf("finished in the future: %+v", later)
+	}
+}
+
 func TestListSeen(t *testing.T) {
 	st := open(t)
 	id, err := st.AddList(List{Kind: TraktWatchlist, Source: "someone", Name: "someone's watchlist", Want: WantAll})
