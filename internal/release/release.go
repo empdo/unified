@@ -458,32 +458,42 @@ func judge(q config.Quality, w Want, c Candidate, blocked func(string) bool, gro
 
 	// Resolution dominates, then a preferred language, then a 2160p that
 	// shows it was made in 4K, then the preferred codec, then HDR, then a
-	// PROPER, then seeders. A dub, when avoided,
-	// ranks below every release that is not one.
-	score = rank * 10000
+	// PROPER, then seeders. A dub, when avoided, ranks below every release
+	// that is not one. Each weight is larger than all the lower ones added
+	// together (seeders are capped at 499), so a pile of small things can
+	// never outweigh a bigger one.
+	const (
+		weightProper   = 500
+		weightHDR      = 1000
+		weightCodec    = 2000
+		weightNative   = 4000
+		weightLanguage = 8000
+		weightRes      = 16000
+	)
+	score = rank * weightRes
 	if q.AvoidDubbed && in.Dubbed {
-		score -= (len(q.Resolutions) + 1) * 10000
+		score -= (len(q.Resolutions) + 1) * weightRes
 	}
 	for _, l := range in.Languages {
 		if slices.Contains(q.PreferLanguages, l) {
-			score += 4000
+			score += weightLanguage
 			break
 		}
 	}
 	if native {
-		score += 3000
+		score += weightNative
 	}
 	for _, codec := range q.PreferCodecs {
 		if strings.Contains(strings.ToLower(in.Codec), strings.ToLower(codec)) {
-			score += 2000
+			score += weightCodec
 			break
 		}
 	}
 	if in.HDR {
-		score += 1000
+		score += weightHDR
 	}
 	if in.Proper {
-		score += 500
+		score += weightProper
 	}
 	score += min(max(c.Seeders, 0), 499)
 	return "", score
