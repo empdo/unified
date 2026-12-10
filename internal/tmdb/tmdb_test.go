@@ -100,6 +100,22 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// Errors reach users, in the web UI and to Seerr's apps, and logs; the key,
+// which a v3 client sends in the URL, must not be in them.
+func TestErrorsKeepKeySecret(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	c := New("secretkey")
+	c.Base = srv.URL
+	srv.Close()
+	_, err := c.Search("movie", "x")
+	if err == nil {
+		t.Fatal("closed server: no error")
+	}
+	if strings.Contains(err.Error(), "secretkey") {
+		t.Errorf("error shows the key: %v", err)
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
