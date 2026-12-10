@@ -426,6 +426,10 @@ export interface Quality {
   preferLanguages: string[]
   /** Rank dubbed releases below all others. */
   avoidDubbed: boolean
+  /** Release groups never taken, such as those known for upscales. */
+  blockedGroups: string[]
+  /** Take any 2160p release, not only those with a sign they were made in 4K. */
+  allowUnverified4K: boolean
 }
 
 /** Speed limits in KiB/s and counts; 0 is no limit. */
