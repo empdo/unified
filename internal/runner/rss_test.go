@@ -100,6 +100,44 @@ func TestRSSGrabsWhatIsWanted(t *testing.T) {
 	}
 }
 
+// A season pack in a feed is grabbed for the episodes of its season still
+// wanted, as a search would, also when the rest are in the library; with
+// only one wanted, that one's own release is.
+func TestRSSGrabsPackForPartOfASeason(t *testing.T) {
+	ix := fakeIndexer(t,
+		"Show.S01E02.1080p.WEB.h264-EP",
+		"Show.S01.1080p.WEB.h264-PACK",
+		"Other.S01E02.1080p.WEB.h264-EP",
+		"Other.S01.1080p.WEB.h264-PACK",
+	)
+	r := loopRunner(t, ix)
+	items := wantedShow(t, r, "Show", 3)
+	r.st.SetImported(items[0].ID, filepath.Join(r.cfg().TVDir, "Show", "S01E01.mkv"))
+	id, _ := r.st.AddMedia(store.Media{Kind: "show", TMDBID: 8, Title: "Other", Year: 2020})
+	for e := 1; e <= 3; e++ {
+		r.st.UpsertItem(id, 1, e, "", "2020-01-01", e == 2)
+	}
+
+	r.checkRSS()
+
+	dls, _ := r.st.Downloads(false)
+	names := map[string]bool{}
+	for _, dl := range dls {
+		names[dl.Name] = true
+	}
+	if len(dls) != 2 || !names["Show.S01.1080p.WEB.h264-PACK"] || !names["Other.S01E02.1080p.WEB.h264-EP"] {
+		t.Fatalf("downloads %+v, want Show's pack and Other's episode", dls)
+	}
+	for _, it := range items[1:] {
+		if got, _ := r.st.Item(it.ID); got.State != store.Downloading {
+			t.Errorf("episode %d is %s, want downloading", it.Episode, got.State)
+		}
+	}
+	if got, _ := r.st.Item(items[0].ID); got.State != store.Imported {
+		t.Errorf("the episode in the library is %s", got.State)
+	}
+}
+
 func TestRSSReplacesWithProper(t *testing.T) {
 	ix := fakeIndexer(t,
 		"Show.S01E02.PROPER.1080p.WEB.h264-OTHER", // another group

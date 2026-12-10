@@ -24,3 +24,22 @@ func TestDescribe(t *testing.T) {
 		}
 	}
 }
+
+func TestDescribePart(t *testing.T) {
+	show := store.Media{Kind: "show", Title: "Severance", Year: 2022}
+	two := []store.Item{{Season: 2, Episode: 1}, {Season: 2, Episode: 2}}
+	for _, c := range []struct {
+		items []store.Item
+		count int
+		want  string
+	}{
+		{two, 10, "Severance season 2 (2 of 10 episodes)"},
+		{two, 2, "Severance season 2 (2 episodes)"},
+		{two[:1], 10, "Severance S02E01"},
+		{[]store.Item{{Season: 1, Episode: 9}, {Season: 2, Episode: 1}}, 10, "Severance (2 episodes)"},
+	} {
+		if got := DescribePart(show, c.items, c.count); got != c.want {
+			t.Errorf("describe = %q, want %q", got, c.want)
+		}
+	}
+}

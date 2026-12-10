@@ -20,7 +20,8 @@ func (r *Runner) available() (uint64, error) {
 	}
 	for _, a := range r.active {
 		if engine.HasInfo(a.t) {
-			free -= min(free, uint64(max(a.t.Length()-a.t.BytesCompleted(), 0)))
+			done, total := a.bytes()
+			free -= min(free, uint64(max(total-done, 0)))
 		}
 	}
 	for _, q := range r.queue {

@@ -91,7 +91,7 @@ func (r *Runner) start(ids []int64, title, link, indexer string, size int64) (st
 // step advances one download and reports whether it left the active set.
 func (r *Runner) step(a *activeDownload) (finished bool, err error) {
 	if r.PrintProgress {
-		fmt.Printf("[%d] %-50s %s\n", a.dl.ID, library.Clip(a.dl.Name, 50), engine.Status(a.t))
+		fmt.Printf("[%d] %-50s %s\n", a.dl.ID, library.Clip(a.dl.Name, 50), engine.Status(a.t, a.skip))
 	}
 	if a.importing {
 		return false, nil
@@ -104,29 +104,61 @@ func (r *Runner) step(a *activeDownload) (finished bool, err error) {
 	}
 	if !a.started {
 		// The files are known before any is downloaded: turn down fakes.
-		var files []importer.File
-		for _, f := range a.t.Files() {
-			files = append(files, importer.File{Path: f.Path(), Size: f.Length()})
-		}
-		if why := importer.Check(files); why != "" {
+		if why := importer.Check(torrentFiles(a.t)); why != "" {
 			return true, r.fail(a, "not downloaded: "+why, true)
 		}
-		a.t.DownloadAll()
+		a.skip = r.skipFiles(a, false)
+		if a.skip != nil {
+			_, total := a.bytes()
+			r.Logf("[%d] leaving out the episodes not wanted: downloading %s of its %s", a.dl.ID,
+				engine.Size(total), engine.Size(a.t.Length()))
+		}
+		engine.Download(a.t, a.skip)
 		a.started = true
 	}
-	if done := a.t.BytesCompleted(); done != a.lastDone {
+	if done, _ := a.bytes(); done != a.lastDone {
 		a.lastDone, a.progress = done, time.Now()
 	}
 	if _, _, best := engine.Swarm(a.t); best > 0 {
 		a.seedSeen = time.Now()
 	}
-	if a.t.Complete().Bool() {
+	if engine.Complete(a.t, a.skip) {
 		return r.startImport(a)
 	}
 	if at, why := giveUpAt(a.progress, a.seedSeen, a.lastDone); time.Now().After(at) {
 		return true, r.fail(a, why, false)
 	}
 	return false, nil
+}
+
+// skipFiles is the files a download leaves out, by their place in its
+// torrent's files: in a season pack grabbed for some of its episodes, the
+// others' (see importer.Skip). The episodes are those it is downloading,
+// or with brought set, as for a seed, those it brought into the library.
+// It is nil, for every file, when they cannot be told.
+func (r *Runner) skipFiles(a *activeDownload, brought bool) []bool {
+	items, err := r.st.DownloadItems(a.dl.ID)
+	if brought {
+		items, err = r.st.ItemsOfDownload(a.dl.ID)
+	}
+	if err != nil || len(items) == 0 {
+		return nil
+	}
+	m, err := r.st.Media(items[0].MediaID)
+	if err != nil {
+		return nil
+	}
+	return importer.Skip(m, items, a.t.Name(), torrentFiles(a.t))
+}
+
+// torrentFiles lists a torrent's files, once its metadata is known, as the
+// importer takes them.
+func torrentFiles(t *torrent.Torrent) []importer.File {
+	var files []importer.File
+	for _, f := range t.Files() {
+		files = append(files, importer.File{Path: f.Path(), Size: f.Length()})
+	}
+	return files
 }
 
 // giveUpAt returns when a download is given up on, and why: once it has made
@@ -180,10 +212,7 @@ func (r *Runner) startImport(a *activeDownload) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	var files []importer.File
-	for _, f := range a.t.Files() {
-		files = append(files, importer.File{Path: f.Path(), Size: f.Length()})
-	}
+	files := torrentFiles(a.t)
 	cfg, name := r.cfg(), a.t.Name()
 	a.importing = true
 	go func() {
