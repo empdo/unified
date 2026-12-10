@@ -846,6 +846,8 @@ func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
 		Episode int    `json:"episode"`
 		Title   string `json:"title"`
 		Link    string `json:"link"`
+		// The indexer the release came from, if the page knows.
+		Indexer string `json:"indexer"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -886,7 +888,7 @@ func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, errors.New("already downloading; mark that download as failed first"))
 		return
 	}
-	if err := s.run.Grab(r.Context(), ids, req.Title, req.Link); err != nil {
+	if err := s.run.Grab(r.Context(), ids, req.Title, req.Link, req.Indexer); err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -901,6 +903,9 @@ type indexerView struct {
 	APIKey string `json:"apiKey"`
 	// Seconds to wait for an answer; 0 is the default.
 	TimeoutSeconds int `json:"timeoutSeconds"`
+	// Seeding rules of its own; null uses the global settings.
+	SeedRatio    *float64 `json:"seedRatio"`
+	MinSeedHours *float64 `json:"minSeedHours"`
 }
 
 // transferView is how much bandwidth and how many connections torrents use.
@@ -934,7 +939,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	live := s.conf.Get()
 	indexers := []indexerView{}
 	for _, ix := range c.Indexers {
-		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds})
+		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds, ix.SeedRatio, ix.MinSeedHours})
 	}
 	writeJSON(w, map[string]any{
 		"tmdbKey":       c.TMDBKey,
@@ -1059,7 +1064,10 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			if ix.TimeoutSeconds < 0 {
 				return fmt.Errorf("indexer %q: the timeout cannot be negative", ix.Name)
 			}
-			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds})
+			if ix.SeedRatio != nil && *ix.SeedRatio < 0 || ix.MinSeedHours != nil && *ix.MinSeedHours < 0 {
+				return fmt.Errorf("indexer %q: the seed ratio and hours cannot be negative", ix.Name)
+			}
+			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds, SeedRatio: ix.SeedRatio, MinSeedHours: ix.MinSeedHours})
 		}
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,

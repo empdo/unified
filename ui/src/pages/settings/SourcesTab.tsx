@@ -20,7 +20,7 @@ export default function SourcesTab({ form, update }: { form: Form; update: Updat
         ))}
         <button
           className="button"
-          onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0 }] })}
+          onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0, seedRatio: null, minSeedHours: null }] })}
         >
           Add indexer
         </button>
@@ -83,6 +83,14 @@ function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; 
           onChange={(v) => onChange({ ...indexer, timeoutSeconds: Math.max(0, Math.round(v)) })}
         />
       </Field>
+      <div className="field-row">
+        <Field label="Seed ratio" help="For private trackers: replaces the global seed ratio for downloads from this indexer. Empty uses the global one; 0 sets no ratio, so only the minimum hours count.">
+          <OptionalNumber value={indexer.seedRatio} onChange={(seedRatio) => onChange({ ...indexer, seedRatio })} />
+        </Field>
+        <Field label="Minimum seed hours" help="Replaces the global minimum. A download is never stopped before this long, then stops once its ratio is reached. With the ratio at 0 it stops when the hours are up. Empty uses the global one.">
+          <OptionalNumber value={indexer.minSeedHours} step={1} onChange={(minSeedHours) => onChange({ ...indexer, minSeedHours })} />
+        </Field>
+      </div>
       <Field label="API key" group>
         <SecretInput label="API key" value={indexer.apiKey} onChange={(apiKey) => onChange({ ...indexer, apiKey })} />
       </Field>
@@ -98,5 +106,19 @@ function IndexerRow(props: { indexer: Indexer; onChange: (ix: Indexer) => void; 
         {test.error && <span className="error-text">{test.error}</span>}
       </div>
     </div>
+  )
+}
+
+/** A number that may be left empty, for a setting that then falls back to the global one. */
+function OptionalNumber(props: { value: number | null; onChange: (v: number | null) => void; step?: number }) {
+  return (
+    <input
+      type="number"
+      min={0}
+      step={props.step ?? 0.5}
+      value={props.value ?? ''}
+      placeholder="Global"
+      onChange={(e) => props.onChange(e.target.value === '' ? null : Math.max(0, Number(e.target.value)))}
+    />
   )
 }

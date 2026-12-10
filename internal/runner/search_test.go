@@ -72,7 +72,7 @@ func TestSearchDoesNotHoldUpTheLoop(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := r.Grab(ctx, []int64{other.ID}, "Other.2021.1080p.WEB-DL.x264-GRP", magnet(9)); err != nil {
+	if err := r.Grab(ctx, []int64{other.ID}, "Other.2021.1080p.WEB-DL.x264-GRP", magnet(9), ""); err != nil {
 		t.Fatalf("grab while a search hangs: %v", err)
 	}
 	if got, _ := r.st.Item(other.ID); got.State != store.Downloading {

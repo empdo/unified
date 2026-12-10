@@ -17,7 +17,8 @@ import (
 )
 
 // stopSeeding removes imported downloads that reached the seed ratio from
-// the client. Their files stay where they are.
+// the client. Their files stay where they are. Each follows the rules of the
+// indexer it came from, or the global ones; see config.SeedRulesFor.
 // Seeds whose files are gone, as when they were deleted while unified was
 // not running, are stopped too.
 func (r *Runner) stopSeeding() {
@@ -31,17 +32,20 @@ func (r *Runner) stopSeeding() {
 				continue
 			}
 		}
-		if cfg.SeedRatio <= 0 && cfg.SeedDays <= 0 {
+		rules := cfg.SeedRulesFor(a.dl.Indexer)
+		if rules.Ratio <= 0 && cfg.SeedDays <= 0 && !rules.TimeOnly {
 			continue
 		}
 		ratio := a.ratio()
 		seeded := time.Since(a.seedSince)
 		var reason string
 		switch {
-		case seeded < time.Duration(cfg.MinSeedHours*float64(time.Hour)):
+		case seeded < time.Duration(rules.MinHours*float64(time.Hour)):
 		case cfg.SeedWhileInLibrary && r.inLibrary(a):
-		case cfg.SeedRatio > 0 && ratio >= cfg.SeedRatio:
+		case rules.Ratio > 0 && ratio >= rules.Ratio:
 			reason = fmt.Sprintf("reached seed ratio %.2f", ratio)
+		case rules.TimeOnly:
+			reason = fmt.Sprintf("seeded for %.1f hours", seeded.Hours())
 		case cfg.SeedDays > 0 && seeded >= time.Duration(cfg.SeedDays*24*float64(time.Hour)):
 			reason = fmt.Sprintf("seeded for %.1f days", seeded.Hours()/24)
 		}

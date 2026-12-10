@@ -190,6 +190,8 @@ type Download struct {
 	// reaches the seed ratio or is removed.
 	Seeding    bool
 	FinishedAt time.Time
+	// The indexer it was grabbed from, by name; "" when not known.
+	Indexer string
 }
 
 type Store struct{ db *sql.DB }
@@ -471,7 +473,7 @@ func (s *Store) SeedingDownloads() ([]Download, error) {
 }
 
 func (s *Store) queryDownloads(where string) ([]Download, error) {
-	rows, err := s.db.Query(`SELECT id, infohash, name, source, state, downloaded, uploaded, seeding, finished_at
+	rows, err := s.db.Query(`SELECT id, infohash, name, source, state, downloaded, uploaded, seeding, finished_at, indexer
 		FROM downloads WHERE ` + where + ` ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -481,7 +483,7 @@ func (s *Store) queryDownloads(where string) ([]Download, error) {
 	for rows.Next() {
 		var d Download
 		var finished string
-		if err := rows.Scan(&d.ID, &d.InfoHash, &d.Name, &d.Source, &d.State, &d.Downloaded, &d.Uploaded, &d.Seeding, &finished); err != nil {
+		if err := rows.Scan(&d.ID, &d.InfoHash, &d.Name, &d.Source, &d.State, &d.Downloaded, &d.Uploaded, &d.Seeding, &finished, &d.Indexer); err != nil {
 			return nil, err
 		}
 		d.FinishedAt, _ = time.Parse(time.RFC3339, finished)
@@ -494,6 +496,12 @@ func (s *Store) queryDownloads(where string) ([]Download, error) {
 // over all runs.
 func (s *Store) SetTransferred(id, downloaded, uploaded int64) error {
 	_, err := s.db.Exec(`UPDATE downloads SET downloaded = ?, uploaded = ? WHERE id = ?`, downloaded, uploaded, id)
+	return err
+}
+
+// SetIndexer records the indexer a download was grabbed from.
+func (s *Store) SetIndexer(id int64, indexer string) error {
+	_, err := s.db.Exec(`UPDATE downloads SET indexer = ? WHERE id = ?`, indexer, id)
 	return err
 }
 

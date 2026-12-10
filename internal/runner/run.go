@@ -252,13 +252,16 @@ func (r *Runner) Fail(id int64) {
 type grabRequest struct {
 	items       []int64
 	title, link string
-	reply       chan error
+	// The indexer it comes from, when the page knows.
+	indexer string
+	reply   chan error
 }
 
 // Grab starts a release chosen by hand for the given items, whatever its
-// ranking.
-func (r *Runner) Grab(ctx context.Context, items []int64, title, link string) error {
-	g := grabRequest{items, title, link, make(chan error, 1)}
+// ranking. The indexer, by name, may be "" when it is not known; the
+// download then follows the global seeding rules.
+func (r *Runner) Grab(ctx context.Context, items []int64, title, link, indexer string) error {
+	g := grabRequest{items, title, link, indexer, make(chan error, 1)}
 	select {
 	case r.grabs <- g:
 	case <-ctx.Done():

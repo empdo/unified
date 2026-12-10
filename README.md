@@ -310,7 +310,16 @@ whose files are hardlinked into the library, so seeding costs no extra space,
 seeds without limit until that stops being true; the ratio and days then apply
 to the rest. `min_seed_hours` holds every download back from stopping, by ratio
 or days, before it has seeded that long. A download whose files
-are gone from the download folder stops seeding. Indexers,
+are gone from the download folder stops seeding. Private trackers' rules can
+be set per indexer, with `seed_ratio` and `min_seed_hours` in its `[[indexer]]`
+block or in Settings → Sources: they replace the global ones for what was
+grabbed from that indexer, which each download remembers, also after a restart.
+Such a download is never stopped before its minimum hours, then stops once it
+reaches the ratio (`seed_days` still applies). With `seed_ratio = 0` and
+`min_seed_hours = 72` it stops when the 72 hours are up, whatever its ratio.
+A setting left out uses the global one, and so does a download from an
+indexer that was renamed or removed, or chosen by hand without its indexer
+known. Indexers,
 the TMDB key, quality rules and the password can be changed there and apply
 at once; saving rewrites the config file (without its comments).
 
