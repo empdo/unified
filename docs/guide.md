@@ -41,8 +41,10 @@ short version is in the [README](../README.md).
     ./unified serve                      # http://127.0.0.1:8080
     ./unified serve --addr 0.0.0.0:8080  # reachable from other devices; set up on first visit, see below
 
-`serve` keeps running: it downloads, imports and seeds. Don't run
-`unified run` at the same time.
+`serve` keeps running: it downloads, imports and seeds. Only one of `serve`,
+`run` and `get` can run at a time, as they share the torrent client's folder
+and port; a second one stops at once with "another unified (serve, run or
+get) is running". It knows by a lock on `unified.lock` in `data_dir`.
 
 The UI has the library with posters, a page per movie or show, search, the
 releases found for anything (Grab downloads one of them yourself, even one
@@ -505,7 +507,9 @@ container's log (`docker logs unified`), one line each:
 the config (or `UNIFIED_LOG_LEVEL`) picks how much: `debug`, `info` (the
 default), `warn` for only what went wrong, or `error`. `log_format = "json"`
 writes a JSON object a line instead, for log collectors. The Downloads page's
-Activity list shows the latest lines, whatever the level.
+Activity list shows the latest lines, whatever the level. At `debug` the
+torrent library's own lines show too, marked `lib=torrent`: peers, trackers
+and the like, for when downloads misbehave.
 
 `/api/debug/memory` (behind the login) tells where unified's memory goes: the
 Go heap, the process's own memory, and its container's file cache, which
@@ -559,7 +563,9 @@ Nothing else of what is added is wanted, unless you ask for what has no file
 
 `unified run` exits when all downloads are imported; `unified run --seed` keeps
 seeding until Ctrl-C, picking up what was seeding before. Interrupted downloads
-resume on the next run. `run` is for use without `serve`; don't run both.
+resume on the next run. `run` is for use without `serve`, and won't start
+while `serve` runs. The other commands, such as `add`, `list` and `password`,
+work beside a running `serve`.
 
 The others, from `unified help`:
 
