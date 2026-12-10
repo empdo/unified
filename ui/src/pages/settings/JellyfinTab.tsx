@@ -135,7 +135,8 @@ export default function JellyfinTab(props: {
 
 /** The people who requested, with limits of their own that replace the defaults; blank uses the default. */
 function UserLimits({ defaults }: { defaults: RequestLimits }) {
-  const users = useData(api.users, [defaults])
+  // The same people after the defaults are saved, so the table stays while it reloads.
+  const users = useData(api.users, [defaults], undefined, { keep: true })
   if (users.error) return <Notice kind="error">{users.error}</Notice>
   if (!users.data) return <Spinner label="Loading people…" />
   if (users.data.length === 0) return <p className="muted small">Nobody has signed in through the Seerr API yet.</p>

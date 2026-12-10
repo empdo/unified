@@ -323,6 +323,8 @@ button.icon:disabled { opacity: 0.35; cursor: default; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinner-inline { width: 13px; height: 13px; border-color: currentColor; border-top-color: transparent; opacity: 0.8; flex: none; }
 button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progress; }
+/* Old data kept on show while the next arrives; dimmed, so nothing moves. */
+.reloading { opacity: 0.5; transition: opacity 0.15s; cursor: progress; }
 
 /* "Download whole season": an admission ticket, with a torn-off stub. */
 .ticket {

@@ -33,7 +33,8 @@ export default function CalendarPage({ from: start }: { from?: string }) {
   const today = ymd(new Date())
   const from = start && /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : shift(today, -7)
   const to = shift(from, WINDOW - 1)
-  const calendar = useData(() => api.calendar(from, to), [from])
+  // The same calendar, a page on: the old page stays, dimmed, until the next arrives.
+  const calendar = useData(() => api.calendar(from, to), [from], undefined, { keep: true })
 
   const days: { day: string; episodes: CalendarEpisode[] }[] = []
   for (const e of calendar.data ?? []) {
@@ -66,9 +67,11 @@ export default function CalendarPage({ from: start }: { from?: string }) {
         Episodes of your shows airing {short(from)} to {short(to)}.
       </p>
       {calendar.error && <Notice kind="error">{calendar.error}</Notice>}
-      {calendar.loading && <Spinner label="Loading the calendar…" />}
-      {calendar.data && calendar.data.length === 0 && <p className="muted">No episodes air in this time.</p>}
-      <div className="calendar">
+      {calendar.loading && !calendar.data && <Spinner label="Loading the calendar…" />}
+      {calendar.data && calendar.data.length === 0 && !calendar.loading && (
+        <p className="muted">No episodes air in this time.</p>
+      )}
+      <div className={`calendar${calendar.loading ? ' reloading' : ''}`} aria-busy={calendar.loading}>
         {days.map((d) => (
           <section key={d.day} className={`calendar-day${d.day === today ? ' calendar-today' : ''}`}>
             <h3 className="calendar-date">{d.day === today ? `Today, ${long(d.day)}` : long(d.day)}</h3>

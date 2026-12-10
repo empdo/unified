@@ -27,7 +27,7 @@ export default function DiscoverPage({ view, params }: { view: 'browse' | 'lists
           </a>
         </div>
       </div>
-      {view === 'browse' ? <Browse params={params} /> : <Lists />}
+      {view === 'browse' ? <Browse key={`${params.get('kind')}/${params.get('list')}`} params={params} /> : <Lists />}
     </>
   )
 }
@@ -36,7 +36,9 @@ function Browse({ params }: { params: URLSearchParams }) {
   const kind: Kind = params.get('kind') === 'show' ? 'show' : 'movie'
   const list = (BROWSE.find((b) => b.key === params.get('list'))?.key ?? 'trending') as BrowseList
   const page = Math.max(1, Number(params.get('page')) || 1)
-  const results = useData(() => api.discover(kind, list, page), [kind, list, page])
+  // Browse is keyed by kind and list, so only the page changes within one
+  // instance: the old page stays, dimmed, until the next arrives.
+  const results = useData(() => api.discover(kind, list, page), [kind, list, page], undefined, { keep: true })
   const to = (change: Record<string, string | number>) => {
     const next = new URLSearchParams({ kind, list, page: '1' })
     for (const [k, v] of Object.entries(change)) next.set(k, String(v))
@@ -73,8 +75,8 @@ function Browse({ params }: { params: URLSearchParams }) {
           )}
         </Notice>
       )}
-      {results.loading && <Spinner label="Asking TMDB…" />}
-      <div className="results">
+      {results.loading && !results.data && <Spinner label="Asking TMDB…" />}
+      <div className={`results${results.loading ? ' reloading' : ''}`} aria-busy={results.loading}>
         {results.data?.results.map((r) => (
           <Result key={r.tmdbId} kind={kind} result={r} />
         ))}
