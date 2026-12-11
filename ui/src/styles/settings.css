@@ -2,7 +2,7 @@
 
 /* Settings */
 
-.settings { max-width: 1040px; }
+.settings .settings-layout { max-width: 1040px; }
 .settings.with-savebar { padding-bottom: 72px; }
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 760px); gap: 32px; align-items: start; }
 .settings-content { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
@@ -65,7 +65,9 @@
 
 .secret { display: flex; gap: 6px; }
 .secret input { flex: 1; font-family: ui-monospace, monospace; font-size: 13px; }
-.indexer { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.indexer { display: flex; flex-direction: column; gap: 12px; padding-top: 18px; border-top: 1px solid var(--line-strong); }
+/* Rows inside a panel are divided by rules, not boxed: no cards in cards. */
+.panel > .indexer:first-of-type, .panel > :not(.indexer) + .indexer { margin-top: 4px; }
 .reslist { display: flex; flex-direction: column; gap: 6px; }
 .res { display: flex; align-items: center; gap: 8px; }
 .res-rank { width: 20px; color: var(--muted); font-size: 13px; text-align: right; }
