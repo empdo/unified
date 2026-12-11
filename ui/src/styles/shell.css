@@ -26,7 +26,8 @@
 .dateline a:hover { color: var(--text); text-decoration: underline; }
 .dateline .alarm { color: var(--failed); }
 
-.search { position: relative; flex: 1; min-width: 240px; max-width: 480px; margin-left: auto; }
+/* A set width, not what the dateline leaves: news arriving in the dateline doesn't move the field. */
+.search { position: relative; flex: 0 1 480px; min-width: 240px; margin-left: auto; }
 .search input { width: 100%; padding-left: 40px; padding-right: 40px; border-color: var(--ink); }
 .search-icon { position: absolute; left: 13px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
 .search kbd {
@@ -53,7 +54,7 @@
   background: var(--surface);
   border: 1.5px solid var(--ink);
   border-radius: var(--radius);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 0.18);
+  box-shadow: var(--shadow-menu);
 }
 .search-menu li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; min-height: 44px; border-radius: 6px; cursor: pointer; }
 .search-menu li[aria-selected="true"] { background: var(--surface-2); }
@@ -115,6 +116,7 @@
   color: var(--downloading);
   text-decoration: none;
 }
+.rates > span { display: inline-flex; align-items: center; gap: 2px; }
 .rates:hover { text-decoration: underline; }
 .vpn {
   display: inline-flex;
@@ -132,6 +134,8 @@
 .vpn-down { color: var(--failed); }
 .vpn-up .dot, .dot-up { background: var(--imported); }
 .vpn-off .dot { background: var(--wanted); }
+.vpn-pending .dot { background: var(--line); }
+.vpn-pending .vpn-label { visibility: hidden; }
 .vpn-down .dot { background: var(--failed); box-shadow: 0 0 0 3px color-mix(in srgb, var(--failed) 25%, transparent); }
 
 /* The server can't be reached: a red bar across the top. */
@@ -145,9 +149,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px 24px calc(64px + var(--t
   .masthead { padding: 10px 16px 0; padding-top: max(10px, env(safe-area-inset-top)); }
   .masthead-top { gap: 10px; }
   .brand { font-size: 26px; padding: 4px 10px 2px; }
-  .dateline { display: none; }
-  /* With news (arrivals, downloads, the VPN down) the dateline stays, on a line of its own. */
-  .dateline.has-news { display: block; order: 5; flex-basis: 100%; font-size: 13px; }
+  /* The dateline on a line of its own, always, so news coming and going doesn't move the page. */
+  .dateline { display: block; order: 5; flex-basis: 100%; font-size: 13px; }
   .search { display: none; order: 3; flex-basis: 100%; max-width: none; min-width: 0; margin: 0; }
   .masthead-top { flex-wrap: wrap; }
   .masthead.searching .search { display: block; }

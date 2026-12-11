@@ -1,25 +1,33 @@
 import { Check, Circle } from 'lucide-react'
 import { api, type FrontStory, type MediaSummary, type Progress } from '../api'
-import { Busy, Notice, Poster, ProgressBar, Spinner, StateBadge, stuckReason } from '../components'
+import { Busy, Notice, Poster, ProgressBar, Spinner, Stack, StateBadge, stuckReason } from '../components'
 import { DiskWarning } from '../disk'
-import { plural, rate, timeLeft } from '../format'
-import { useAction, useData, usePageTitle } from '../hooks'
+import { num, plural, rate, timeLeft } from '../format'
+import { useAction, useData, usePageTitle, useSettled } from '../hooks'
 import { href } from '../router'
 import { useActiveByMedia, useStatus } from '../status'
 
 export default function Library({ params }: { params: URLSearchParams }) {
   usePageTitle('Library')
   const library = useData(api.library, [], 10000)
+  const front = useData(api.frontPage, [], 30000)
+  const status = useStatus()
   const all = library.data ?? []
+
+  // The setup list, the Now strip and the front page sit above the shelf, and
+  // whether each shows is known only once its data is in; the page is laid
+  // out once all three requests have answered, so nothing lands on top of
+  // the shelf afterwards. (They run at once; the status is usually in already.)
+  if (library.error && !library.data) return <Notice kind="error">{library.error}</Notice>
+  if (!library.data || !status || (front.loading && !front.data && !front.error)) return <Spinner label="Loading library…" />
 
   return (
     <>
       <Setup />
       <DiskWarning />
       <Now titles={new Map(all.map((m) => [m.id, m.title]))} wanted={all.reduce((n, m) => n + (m.counts.wanted ?? 0), 0)} />
-      <FrontPage />
+      <FrontPage stories={front.data ?? []} />
       {library.error && <Notice kind="error">{library.error}</Notice>}
-      {library.loading && !library.data && <Spinner label="Loading library…" />}
       {library.data?.length === 0 && (
         <div className="empty">
           <h2>Your library is empty</h2>
@@ -74,6 +82,7 @@ function Setup() {
 function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }) {
   const status = useStatus()
   const action = useAction()
+  const settled = useSettled()
   if (!status) return null
   const active = status.status.active
   const search = status.status.search
@@ -83,8 +92,8 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
 
   const summary = [
     active.length > 0 ? `${plural(active.length, 'download')} running` : search.current ? 'Searching' : 'Nothing downloading',
-    queued > 0 && `${queued} queued`,
-    wanted > 0 && `${wanted} wanted`,
+    queued > 0 && `${num(queued)} queued`,
+    wanted > 0 && `${num(wanted)} wanted`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -100,13 +109,13 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
           <span className="small">{action.error ?? 'Searches every 30 minutes'}</span>
           <button className="button small" disabled={action.busy || !!search.current} onClick={() => action.run(api.searchNow)}>
             <Busy on={action.busy} label="Starting…">
-              {search.current ? 'Searching…' : 'Search now'}
+              <Stack show={search.current ? 1 : 0}>{['Search now', 'Searching…']}</Stack>
             </Busy>
           </button>
         </div>
       </div>
       {!idle && (
-        <ul className="now-items">
+        <ul className="now-items" data-settled={settled || undefined}>
           {search.current && (
             <li className="now-item">
               <a href={href(`/media/${search.current.mediaId}`)}>
@@ -117,7 +126,7 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
                   <div />
                 </div>
                 <span className="now-meta">
-                  {['Looking on the indexers', search.queued > 0 && `${search.queued} more waiting`].filter(Boolean).join(' · ')}
+                  {['Looking on the indexers', search.queued > 0 && `${num(search.queued)} more waiting`].filter(Boolean).join(' · ')}
                 </span>
               </a>
             </li>
@@ -159,8 +168,7 @@ function nowMeta(p: Progress): string {
 }
 
 /** The movies and shows that arrived last, laid out as a front page: a lead story and up to three more. */
-function FrontPage() {
-  const stories = useData(api.frontPage, [], 30000).data ?? []
+function FrontPage({ stories }: { stories: FrontStory[] }) {
   if (stories.length === 0) return null
   const [lead, ...rest] = stories
   return (
@@ -170,7 +178,7 @@ function FrontPage() {
           <Poster src={lead.poster} title={lead.title} size="lead" />
         </a>
         <div className="lead-body">
-          <h2 className="lead-headline">
+          <h2 className={lead.title.length > 60 ? 'lead-headline long' : 'lead-headline'}>
             <a href={href(`/media/${lead.id}`)}>{lead.title}</a>
           </h2>
           <p className="kicker">
@@ -220,7 +228,7 @@ function kicker(s: FrontStory): string {
         : 'Film'
       : s.arrived.length === 1
         ? episodeName(s, s.arrived[0])
-        : `${s.arrived.length} new episodes`
+        : `${num(s.arrived.length)} new episodes`
   return `${what} · arrived ${when(s.at)}`
 }
 
@@ -365,9 +373,9 @@ function ticketLabel(m: MediaSummary, state: ShelfState, p: Progress | undefined
   const c = m.counts
   if (state === 'downloading') {
     if (p?.hasInfo) return `Downloading ${Math.floor(p.percent)}%`
-    return m.kind === 'show' ? `${c.downloading ?? 1} downloading` : 'Downloading'
+    return m.kind === 'show' ? `${num(c.downloading ?? 1)} downloading` : 'Downloading'
   }
-  if (m.kind === 'show' && state === 'wanted') return `${c.wanted} wanted`
+  if (m.kind === 'show' && state === 'wanted') return `${num(c.wanted ?? 0)} wanted`
   return undefined
 }
 
@@ -379,7 +387,8 @@ function ticketMeta(m: MediaSummary): string {
   const imported = c.imported ?? 0
   const year = m.year > 0 ? `TV, from ${m.year}` : 'TV'
   if (total === 0) return year
-  return `${year} · ${total > 0 && imported === total ? `all ${plural(total, 'episode')}` : `${imported} of ${plural(total, 'episode')}`}`
+  if (imported === total) return `${year} · ${total === 1 ? '1 episode' : `all ${plural(total, 'episode')}`}`
+  return `${year} · ${num(imported)} of ${plural(total, 'episode')}`
 }
 
 /**
@@ -389,7 +398,9 @@ function ticketMeta(m: MediaSummary): string {
 function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: ShelfState; reload: () => void }) {
   const { media, downloads, state } = props
   const action = useAction()
-  const p = downloads[0]
+  // The running download, if any; a show whose downloads all wait for a slot is queued, not downloading.
+  const p = downloads.find((d) => !d.position) ?? downloads[0]
+  const waiting = downloads.length > 0 && downloads.every((d) => d.position)
 
   // The library lists counts only, so look up the movie's item before changing it.
   const want = (want: boolean) =>
@@ -416,7 +427,11 @@ function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: 
         </h3>
         <p className="tcard-meta">{ticketMeta(media)}</p>
         <div className="tcard-foot">
-          <StateBadge state={state} label={ticketLabel(media, state, p)} percent={state === 'downloading' && p?.hasInfo ? p.percent : undefined} />
+          {waiting ? (
+            <StateBadge state="queued" label={media.kind === 'show' ? `${num(downloads.length)} queued` : 'Queued'} />
+          ) : (
+            <StateBadge state={state} label={ticketLabel(media, state, p)} percent={state === 'downloading' && p?.hasInfo ? p.percent : undefined} />
+          )}
           {media.kind === 'movie' && state === 'ignored' && (
             <button className="button quiet small" disabled={action.busy} onClick={() => want(true)}>
               <Busy on={action.busy}>Download</Busy>
@@ -430,7 +445,7 @@ function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: 
         </div>
         {action.error && <span className="error-text">{action.error}</span>}
       </div>
-      {state === 'downloading' && p?.hasInfo && (
+      {state === 'downloading' && !waiting && p?.hasInfo && (
         <span className="tcard-progress" aria-hidden="true">
           <span style={{ width: `${p.percent}%` }} />
         </span>

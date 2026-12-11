@@ -1,4 +1,5 @@
 import { api, type MediaDetail } from './api'
+import { Busy } from './components'
 import { useConfirm } from './confirm'
 import { plural } from './format'
 import { useAction } from './hooks'
@@ -32,7 +33,9 @@ export function UpgradeButton({ media: m, reload, season }: { media: MediaDetail
   return (
     <>
       <button className="button small" disabled={upgrade.busy} onClick={upgrade.go}>
-        {upgrade.busy ? 'Starting…' : upgrade.label}
+        <Busy on={upgrade.busy} label="Starting…">
+{upgrade.label}
+</Busy>
       </button>
       {upgrade.error && <span className="error-text">{upgrade.error}</span>}
     </>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, type JellyfinCheck, type Naming, type OwnLimits, type RequestLimits, type RequestUser, type Settings } from '../../api'
-import { Notice, Spinner } from '../../components'
+import { Busy, Notice, Spinner } from '../../components'
 import { useAction, useData } from '../../hooks'
 import { whole, type Form, type Update } from './form'
 import { Field, More, SecretInput, Section } from './shared'
@@ -268,7 +268,9 @@ function JellyfinTest({ url, apiKey }: { url: string; apiKey: string }) {
   return (
     <div className="jellyfin-test">
       <button type="button" className="button small" onClick={run} disabled={test.busy || !url || !apiKey}>
-        {test.busy ? 'Testing…' : 'Test'}
+        <Busy on={test.busy} label="Testing…">
+Test
+</Busy>
       </button>
       {test.error && <span className="error-text">{test.error}</span>}
       {result &&

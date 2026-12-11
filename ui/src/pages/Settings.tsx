@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { api, type Naming, type Quality, type RequestLimits, type Settings, type Transfer } from '../api'
-import { Notice, Spinner } from '../components'
+import { Busy, Notice, Spinner } from '../components'
 import { useConfirm } from '../confirm'
 import { useAction, useData, usePageTitle } from '../hooks'
 import { StatusContext } from '../status'
@@ -278,7 +278,9 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
                   Undo changes
                 </button>
                 <button className="button primary" disabled={save.busy} onClick={submit}>
-                  {save.busy ? 'Saving…' : 'Save'}
+                  <Busy on={save.busy} label="Saving…">
+Save
+</Busy>
                 </button>
               </>
             )}

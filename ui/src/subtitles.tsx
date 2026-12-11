@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type SubtitleJob, type SubtitleTrack, type Subtitles } from './api'
 import { ProgressBar } from './components'
+import { num, plural } from './format'
 
 const names = (() => {
   try {
@@ -122,7 +123,7 @@ export function SubtitleProgress({ job, message, error }: { job: SubtitleJob | n
   if (message && !job?.running) return <p className="small muted subs-progress">{message}</p>
   if (!job) return null
   const percent = job.total ? (job.done / job.total) * 100 : 0
-  const found = job.found === 1 ? '1 subtitle' : `${job.found} subtitles`
+  const found = plural(job.found, 'subtitle')
   if (job.running) {
     return (
       <div className="subs-progress" role="status">
@@ -131,7 +132,7 @@ export function SubtitleProgress({ job, message, error }: { job: SubtitleJob | n
           {job.total > 1 && (
             <>
               {' '}
-              · {job.done} of {job.total} done
+              · {num(job.done)} of {num(job.total)} done
             </>
           )}{' '}
           · {found} found

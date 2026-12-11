@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Settings } from '../../api'
+import { Busy } from '../../components'
 import { useAction } from '../../hooks'
 import type { Form, Update } from './form'
 import { Field, More, Section } from './shared'
@@ -71,7 +72,9 @@ function NotifyInput({ value, onChange }: { value: string; onChange: (v: string)
           }}
         />
         <button type="button" className="button small" onClick={run} disabled={test.busy || !value.trim()}>
-          {test.busy ? 'Sending…' : 'Send test'}
+          <Busy on={test.busy} label="Sending…">
+Send test
+</Busy>
         </button>
       </span>
       {result?.ok && <span className="ok">Sent</span>}

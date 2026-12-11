@@ -7,6 +7,7 @@
 
 /* The views, as pills under the double rule; the view's content keeps its distance. */
 .activity-views { margin: 0 0 24px; }
+.activity-views .count-pending { min-width: 2ch; }
 .activity-view > :first-child { margin-top: 0; }
 .section-intro { margin: -4px 0 14px; font-size: 14px; color: var(--muted); max-width: 70ch; }
 .measure { max-width: 70ch; }
@@ -29,6 +30,8 @@
 .wire-rates { font-weight: 600; }
 .wire-rates.moving { color: var(--downloading); gap: 12px; }
 .wire-rates > span { display: inline-flex; align-items: center; gap: 3px; }
+/* Room for "118.4 MB/s", so the line after the rates holds still as they change every few seconds. */
+.wire-rates.moving > span { min-width: calc(10ch + 18px); }
 
 /* Running downloads: one card each. */
 .downloads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -196,7 +199,7 @@ a.history-title { color: var(--text); }
   .list li.history-event { padding: 12px 14px; }
   .row-side { margin-left: 0; }
   .block-filter { flex-basis: 100%; }
-  .list li.block { grid-template-areas: "pick name name" ". facts allow"; padding: 8px 4px 8px 14px; align-items: start; }
+  .list li.block { grid-template-areas: "pick name name" ". facts allow"; padding: 8px 12px 8px 14px; align-items: start; }
   .block input[type="checkbox"] { margin-top: 1px; }
   .block .button { align-self: center; }
 }

@@ -79,6 +79,12 @@
   position: fixed; z-index: 20; left: 0; right: 0; bottom: var(--tabbar);
   background: var(--bg); border-top: 1px solid var(--ink);
   padding: 10px 24px;
+  /* Rises from the bottom edge when there is something to save. */
+  transition: translate 200ms var(--ease-out);
+  @starting-style { translate: 0 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .savebar { transition: opacity 150ms ease-out; translate: none; @starting-style { opacity: 0; } }
 }
 .savebar-inner { max-width: 1040px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 10px; }
 .savebar-text { flex: 1 1 14rem; font-size: 14px; font-weight: 600; min-width: 0; }

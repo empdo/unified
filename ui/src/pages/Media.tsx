@@ -8,20 +8,24 @@ import { useAction, useData, usePageTitle } from '../hooks'
 import { href, navigate } from '../router'
 import { ItemStatus } from '../itemstate'
 import { ShowSeasons } from '../seasons'
-import { useActiveByMedia } from '../status'
+import { useActiveByMedia, useStatus } from '../status'
 import { MediaHistory } from './History'
 import { SubtitleChips, SubtitleProgress, useSubtitleJob } from '../subtitles'
 import { UpgradeButton } from '../upgrade'
 
 export default function MediaPage({ id }: { id: number }) {
   const media = useData(() => api.media(id), [id], 5000)
+  // Loaded with the title, so the quality row is in place when the page first shows.
+  const profiles = useData(api.profiles, [])
   const [removing, setRemoving] = useState(false)
+  const status = useStatus()
   const downloads = useActiveByMedia().get(id) ?? []
   const subs = useSubtitleJob(media.data ? id : undefined, media.data?.subtitleJob, media.reload)
   usePageTitle(media.data?.title)
 
   if (media.error && !media.data) return <Notice kind="error">{media.error}</Notice>
-  if (!media.data) return <Spinner label="Loading…" />
+  // With the status too: a running download's progress and ticket are part of the first layout.
+  if (!media.data || !status || (profiles.loading && !profiles.data && !profiles.error)) return <Spinner label="Loading…" />
   const m = media.data
   const movie = m.movie
 
@@ -34,13 +38,13 @@ export default function MediaPage({ id }: { id: number }) {
       <header className="hero">
         <Poster src={m.poster} title={m.title} size="lg" />
         <div className="hero-head">
-          <h1>{m.title}</h1>
+          <h1 className={m.title.length > 60 ? 'long' : undefined}>{m.title}</h1>
           <p className="hero-facts">{facts(m)}</p>
         </div>
         <div className="hero-body">
           {m.overview && <Overview text={m.overview} />}
           {movie && <MovieStatus item={movie} download={downloads.find((p) => p.id === movie.downloadId) ?? downloads[0]} />}
-          <ProfileSelect media={m} reload={media.reload} />
+          <ProfileSelect media={m} profiles={profiles.data ?? []} reload={media.reload} />
           <div className="actions hero-actions">
             {movie && <MovieActions media={m} item={movie} reload={media.reload} />}
             <FindSubtitlesButton media={m} subs={subs} />
@@ -210,7 +214,7 @@ function RemovePanel(props: { media: MediaDetail; downloading: number; close: ()
   }
 
   return (
-    <div className="panel remove-panel" id="remove-panel" role="region" aria-labelledby="remove-title">
+    <div className="panel remove-panel opens" id="remove-panel" role="region" aria-labelledby="remove-title">
       <h2 id="remove-title">Remove {m.title}</h2>
       <p className="small muted">
         {onDisk.text ? `On disk: ${onDisk.text}.` : 'Nothing of it is on disk yet.'} Deleting files also removes the copies
@@ -277,10 +281,8 @@ function profileText(p: Profile): string {
 }
 
 /** The movie's or show's quality profile, for what it downloads from now on. */
-function ProfileSelect({ media: m, reload }: { media: MediaDetail; reload: () => void }) {
-  const profiles = useData(api.profiles, [])
+function ProfileSelect({ media: m, profiles: list, reload }: { media: MediaDetail; profiles: Profile[]; reload: () => void }) {
   const action = useAction()
-  const list = profiles.data ?? []
   if (list.length < 2) return null
   const current = list.find((p) => p.id === m.profile) ?? list[0]
   return (

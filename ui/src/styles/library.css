@@ -44,7 +44,7 @@
 .now .bar { background: var(--strip-track); }
 .now .bar > div { background: var(--strip-text); }
 .now-meta { font-size: 13px; color: var(--strip-muted); font-variant-numeric: tabular-nums; }
-.now-meta.stuck { color: #f1d58a; }
+.now-meta.stuck { color: var(--strip-warn); }
 .now-more { align-self: center; color: var(--strip-text); font-weight: 600; font-size: 14px; }
 
 /* Idle: a line on the page, not a slab. */
@@ -69,10 +69,14 @@
   border-bottom: 3px double var(--ink);
 }
 .lead { display: flex; gap: 22px; align-items: flex-start; min-width: 0; }
-.poster-lead { width: 180px; flex: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
+.poster-lead { width: 180px; flex: none; box-shadow: var(--shadow-poster); }
 .lead-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .lead-headline { font: 800 44px/1.02 var(--display); letter-spacing: -0.015em; overflow-wrap: anywhere; border: none; padding: 0; margin: 0; }
 .lead-headline a { color: var(--text); text-decoration: none; }
+/* A title of a sentence or more is set a size down, as a paper sets a long headline. */
+.lead-headline.long { font-size: 32px; line-height: 1.05; }
+/* The poster link: no underline under the letter of a poster without an image. */
+.lead > a { text-decoration: none; }
 .lead-headline a:hover { text-decoration: underline; text-decoration-thickness: 3px; }
 .kicker { margin: 0; font: 700 semi-condensed 14px var(--narrow); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .kicker .fresh { color: var(--text); }
@@ -80,7 +84,7 @@
 /* A drop cap, as a front page lead has. */
 .lead-overview::first-letter { float: left; font: 800 3.1em/0.85 var(--display); padding: 4px 8px 0 0; color: var(--ink); }
 .arrived { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font: 15px var(--serif); }
-.arrived li::before { content: "■ "; color: var(--ink); font-size: 10px; vertical-align: 2px; }
+.arrived li::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 7px 2px 0; background: currentColor; vertical-align: middle; }
 .briefs { display: flex; flex-direction: column; border-left: 1px solid var(--line-strong); padding-left: 24px; }
 .brief { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
 .brief:first-child { border-top: none; padding-top: 0; }
@@ -144,7 +148,7 @@
   display: flex;
   align-items: center;
 }
-.tcard-stub .poster { width: 100%; box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); }
+.tcard-stub .poster { width: 100%; box-shadow: var(--shadow-poster-sm); }
 .tcard-wanted .tcard-stub { background: var(--wanted-bg); }
 .tcard-downloading .tcard-stub { background: var(--downloading-bg); }
 /* Not wanted: an unused ticket, a little faded. */
@@ -171,7 +175,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tcard, .tcard::before, .tcard::after { transition: none; }
+  .tcard, .tcard::before, .tcard::after, .tcard-progress span { transition: none; }
 }
 
 @media (max-width: 720px) {
@@ -183,6 +187,7 @@
   .lead { gap: 14px; }
   .poster-lead { width: 104px; }
   .lead-headline { font-size: 30px; }
+  .lead-headline.long { font-size: 22px; }
   .lead-overview { -webkit-line-clamp: 4; font-size: 16px; }
   .shelf-controls { gap: 10px; }
   .shelf-controls .pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }

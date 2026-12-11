@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { api, type HistoryEvent, type HistoryEventKind } from '../api'
-import { Notice, Spinner, StateBadge } from '../components'
+import { Busy, Notice, Spinner, Stack, StateBadge } from '../components'
 import { plural } from '../format'
 import { useAction, usePageTitle } from '../hooks'
 import { href } from '../router'
@@ -165,7 +165,9 @@ function Events(props: { media?: number; events?: string; limit?: number; compac
             </a>
           ) : (
             <button className="button" disabled={load.busy} onClick={() => fetchPage(list.at(-1)?.id)}>
-              {load.busy ? 'Loading…' : 'Show older'}
+              <Busy on={load.busy} label="Loading…">
+Show older
+</Busy>
             </button>
           )}
         </div>
@@ -421,7 +423,7 @@ function LoopRow({ loop, compact }: { loop: Loop; compact?: boolean }) {
             onClick={() => setOpen(!open)}
           >
             <ChevronDown size={16} aria-hidden="true" className={open ? 'chevron open' : 'chevron'} />
-            {open ? 'Hide the attempts' : `Show the ${n} attempts`}
+            <Stack show={open ? 1 : 0}>{[`Show the ${n} attempts`, 'Hide the attempts']}</Stack>
           </button>
           {releases && (
             <a className="button small" href={releases}>
@@ -430,7 +432,7 @@ function LoopRow({ loop, compact }: { loop: Loop; compact?: boolean }) {
           )}
         </span>
         {open && (
-          <div className="attempts" id={id}>
+          <div className="attempts opens" id={id}>
           <ol aria-label="Releases tried, newest first">
             {loop.attempts.map((a) => (
               <li key={a.failed.id}>

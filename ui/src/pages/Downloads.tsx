@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Play, ShieldCheck } from 'lucide-react'
 import { api, type BlockEntry, type Progress } from '../api'
-import { Busy, Notice, ProgressBar, RatioRing, Spinner, StateBadge, stuckReason } from '../components'
+import { Busy, Notice, ProgressBar, RatioRing, Spinner, Stack, StateBadge, stuckReason } from '../components'
 import { useConfirm } from '../confirm'
-import { bytes, plural, rate, timeLeft } from '../format'
-import { useAction, useData, usePageTitle, type Data } from '../hooks'
+import { bytes, num, plural, rate, timeLeft } from '../format'
+import { useAction, useData, usePageTitle, useSettled, type Data } from '../hooks'
 import { href } from '../router'
 import { useStatus } from '../status'
 import { failureWords, tidy } from './History'
@@ -19,6 +19,7 @@ export default function NowView() {
   const titles = useMemo(() => new Map((library.data ?? []).map((m) => [m.id, m.title])), [library.data])
   // The download whose play links are open.
   const [playing, setPlaying] = useState<number | null>(null)
+  const settled = useSettled()
   if (!status) return <Spinner label="Loading…" />
   const s = status.status
   const title = (p: Progress) => titles.get(p.mediaId) ?? tidy(p.name)
@@ -85,7 +86,7 @@ export default function NowView() {
           </div>
           {s.active.length === 0 && !s.search.current && <p className="muted">Nothing is downloading right now.</p>}
           {(s.active.length > 0 || s.search.current) && (
-            <ul className="downloads">
+            <ul className="downloads" data-settled={settled || undefined}>
               {s.search.current && (
                 <li className="dl">
                   <div className="dl-head">
@@ -103,7 +104,7 @@ export default function NowView() {
                   </div>
                   <p className="dl-meta">
                     Looking for releases on the indexers
-                    {s.search.queued > 0 && ` · ${s.search.queued} more wanted ${s.search.queued === 1 ? 'waits' : 'wait'} their turn`}
+                    {s.search.queued > 0 && ` · ${num(s.search.queued)} more wanted ${s.search.queued === 1 ? 'waits' : 'wait'} their turn`}
                   </p>
                 </li>
               )}
@@ -162,10 +163,10 @@ export default function NowView() {
           </div>
           <p className="section-intro">
             {s.limits.maxDownloads > 0
-              ? `${plural(s.limits.maxDownloads, 'download')} run at a time; these start in this order as others finish.`
+              ? `${s.limits.maxDownloads === 1 ? 'One download runs' : `${num(s.limits.maxDownloads)} downloads run`} at a time; these start in this order as others finish.`
               : 'These start in this order.'}
           </p>
-          <ol className="list rows">
+          <ol className="list rows" data-settled={settled || undefined}>
             {s.queued.map((p, i) => (
               <li key={p.id} className="row queue-row">
                 <span className="row-pos" aria-hidden="true">
@@ -198,7 +199,7 @@ export default function NowView() {
             {status.seedRatio > 0
               ? `Each stops seeding at ratio ${status.seedRatio}, also counting what it uploaded before a restart.`
               : 'These seed for as long as unified runs, and again after a restart. Set a seed ratio in the settings to stop sooner.'}
-            {s.limits.maxSeeds > 0 && ` ${plural(s.limits.maxSeeds, 'download')} seed at a time; the rest wait their turn.`}
+            {s.limits.maxSeeds > 0 && ` ${s.limits.maxSeeds === 1 ? 'One download seeds' : `${num(s.limits.maxSeeds)} downloads seed`} at a time; the rest wait their turn.`}
           </p>
           <ul className="list rows">
             {s.seeding.map((p) => (
@@ -360,7 +361,7 @@ function StreamLinks({ id }: { id: number }) {
             />
             {canCopy && (
               <button className="button small" onClick={() => copy(f.url)}>
-                {copied === f.url ? 'Copied' : 'Copy link'}
+                <Stack show={copied === f.url ? 1 : 0}>{['Copy link', 'Copied']}</Stack>
               </button>
             )}
           </li>
@@ -475,7 +476,7 @@ export function BlocklistView({ list }: { list: Data<BlockEntry[]> }) {
     const ok = await confirm({
       title: `Allow ${plural(unknown.length, 'release')} without a reason again?`,
       body: 'They were blocked before unified kept reasons, so most are likely old failures for want of peers. Each can be grabbed again the next time its movie or episode is searched for.',
-      confirm: `Allow ${unknown.length} again`,
+      confirm: `Allow ${num(unknown.length)} again`,
     })
     if (ok) allow(unknown, 'unknown')
   }
@@ -496,7 +497,7 @@ export function BlocklistView({ list }: { list: Data<BlockEntry[]> }) {
           <span className="visually-hidden">Filter the blocklist by name</span>
           <input
             type="search"
-            placeholder={`Filter ${entries.length} releases by name`}
+            placeholder={`Filter ${plural(entries.length, 'release')} by name`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -567,7 +568,7 @@ export function BlocklistView({ list }: { list: Data<BlockEntry[]> }) {
       {!words.length && matching.length > blocklistShown && (
         <div className="actions block-more">
           <button className="button small" onClick={() => setAll(!all)}>
-            {all ? 'Show fewer' : `Show all ${entries.length}`}
+            {all ? 'Show fewer' : `Show all ${num(entries.length)}`}
           </button>
         </div>
       )}

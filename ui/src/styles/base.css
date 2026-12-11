@@ -259,7 +259,11 @@ details[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px; 
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinner-inline { width: 13px; height: 13px; border-color: currentColor; border-top-color: transparent; opacity: 0.8; flex: none; }
-button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progress; }
+button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner-inline) { cursor: progress; }
+/* Labels that take turns in one place (Stack in components.tsx). */
+.stack { display: inline-grid; }
+.stack > * { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.stack-off { visibility: hidden; }
 /* Old data kept on show while the next arrives; dimmed, so nothing moves. */
 .reloading { opacity: 0.5; transition: opacity 0.15s; cursor: progress; }
 
@@ -331,6 +335,9 @@ button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progres
 }
 @keyframes tk-pulse { from { opacity: 1; } to { opacity: 0.2; } }
 @property --p { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+/* A state change in view: the new ticket is stamped on. */
+.tk-changed { animation: tk-change 220ms var(--ease-out); }
+@keyframes tk-change { from { opacity: 0.3; scale: 0.88; } }
 
 /* "Download whole season": the big admission ticket, with a torn-off stub. */
 .ticket {
@@ -382,7 +389,8 @@ button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progres
 .bar > div { height: 100%; background: var(--bar); border-radius: 4px; transition: width 0.6s; }
 /* Busy, with no progress to show. */
 .bar-indeterminate > div { width: 30%; animation: bar-slide 1.4s ease-in-out infinite; }
-@keyframes bar-slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+/* Moved with transform (the bar is 30% wide: -100% to 333% crosses the track), not margin, so it doesn't lay out every frame. */
+@keyframes bar-slide { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
 
 .stuck { color: var(--wanted); }
 .item-status { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
@@ -391,8 +399,12 @@ button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progres
 
 @media (prefers-reduced-motion: reduce) {
   .bar-indeterminate > div { animation: none; width: 100%; opacity: 0.5; }
+  .bar > div { transition: none; }
+  /* Still turning, so busy still reads, but slowly. */
+  .spinner { animation-duration: 2.4s; }
   .tk-searching::after { animation: none; }
   .tk-printing { transition: none; }
+  .tk-changed { animation: fade-in 150ms ease-out; }
   .ticket, .ticket:hover:not(:disabled), .ticket:active:not(:disabled) { transform: none; transition: none; }
   .button { transition: none; }
 }
@@ -468,7 +480,7 @@ table { width: 100%; border-collapse: collapse; }
 .poster-sm.poster-empty { font-size: 18px; }
 .poster-md { width: 64px; flex: none; border-radius: 4px; }
 .poster-md.poster-empty { font-size: 24px; }
-.poster-lg { width: 220px; flex: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
+.poster-lg { width: 220px; flex: none; box-shadow: var(--shadow-poster); }
 .poster-empty { display: grid; place-items: center; color: var(--muted); font: 800 40px var(--display); }
 
 /* Confirmation: asked before anything that can't be undone. */
@@ -487,8 +499,28 @@ table { width: 100%; border-collapse: collapse; }
 .confirm p { margin: 0; color: var(--muted); }
 .confirm .actions { justify-content: flex-end; margin-top: 6px; }
 .confirm[open] { animation: confirm-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.confirm[open]::backdrop { animation: fade-in 180ms var(--ease-out); }
 @keyframes confirm-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
-@media (prefers-reduced-motion: reduce) { .confirm[open] { animation: none; } }
+@keyframes fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .confirm[open] { animation: fade-in 150ms ease-out; } .confirm[open]::backdrop { animation: none; } }
+
+/*
+ * Rows that arrive while a list is on screen (a download starting, one
+ * joining the queue) come in rather than appear. Only in lists marked
+ * data-settled after their first render, so a page doesn't animate in.
+ */
+[data-settled] > * {
+  transition: opacity 200ms var(--ease-out), translate 200ms var(--ease-out);
+  @starting-style { opacity: 0; translate: 0 6px; }
+}
+/* Something the user just opened: a section under its button. */
+.opens {
+  transition: opacity 180ms var(--ease-out), translate 180ms var(--ease-out);
+  @starting-style { opacity: 0; translate: 0 -4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-settled] > *, .opens { transition: opacity 150ms ease-out; translate: none; }
+}
 
 /* Narrow screens */
 

@@ -7,7 +7,10 @@ export function bytes(n: number): string {
 
 export const rate = (n: number) => (n > 0 ? `${bytes(n)}/s` : '')
 
-export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
+/** A count as en-GB writes it: 1,284. */
+export const num = (n: number) => n.toLocaleString('en-GB')
+
+export const plural = (n: number, one: string, many = one + 's') => `${num(n)} ${n === 1 ? one : many}`
 
 export const episodeCode = (season: number, episode: number) =>
   `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`
@@ -37,5 +40,8 @@ export function timeLeft(done: number, total: number, rate: number): string {
   if (minutes < 60) return `${minutes} min left`
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
+  // A stalled trickle would say "472007 h"; past two days, hours stop meaning much.
+  if (h >= 24 * 30) return 'over a month left'
+  if (h >= 48) return `${Math.round(h / 24)} days left`
   return m ? `${h} h ${m} min left` : `${h} h left`
 }

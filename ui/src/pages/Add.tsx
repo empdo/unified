@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, type FindResult, type Kind } from '../api'
-import { Notice, Poster, Spinner } from '../components'
+import { Busy, Notice, Poster, Spinner } from '../components'
 import { useAction, useData, usePageTitle } from '../hooks'
 import { href, navigate } from '../router'
 import { useStatus } from '../status'
@@ -151,7 +151,9 @@ export function Result({ kind, result }: { kind: Kind; result: FindResult }) {
                 </select>
               )}
               <button className="button ink" onClick={add} disabled={action.busy}>
-                {action.busy ? 'Adding…' : 'Add'}
+                <Busy on={action.busy} label="Adding…">
+Add
+</Busy>
               </button>
             </>
           )}

@@ -71,7 +71,9 @@ export default function SubtitlesPage({ id }: { id: number }) {
         {s.missing.length > 0 && (
           <div className="actions">
             <button className="button primary" disabled={action.busy || job.busy || !ready} onClick={() => job.start({ item: id })}>
-              {job.busy ? 'Looking…' : 'Find missing subtitles'}
+              <Busy on={job.busy} label="Looking…">
+Find missing subtitles
+</Busy>
             </button>
           </div>
         )}
