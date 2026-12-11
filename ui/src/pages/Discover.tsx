@@ -8,6 +8,7 @@ import {
   type ListKind,
   type ListWant,
   type MediaSummary,
+  type Profile,
   type WatchList,
 } from '../api'
 import { Busy, Notice, Poster, Spinner, StateBadge } from '../components'
@@ -98,6 +99,7 @@ function Browse({ params }: { params: URLSearchParams }) {
     { keep: true },
   )
   const library = useData(api.library, [])
+  const profiles = useData(api.profiles, []).data ?? []
   const inLibrary = new Map((library.data ?? []).map((m) => [`${m.kind}/${m.tmdbId}`, m]))
   const to = (change: Record<string, string | number>) => {
     const next = new URLSearchParams({ kind, list, page: '1' })
@@ -142,7 +144,7 @@ function Browse({ params }: { params: URLSearchParams }) {
       )}
       <ul className={`disc-grid${results.loading ? ' reloading' : ''}`} aria-busy={results.loading}>
         {results.data?.results.map((r) => (
-          <DiscoverCard key={r.tmdbId} kind={kind} result={r} media={inLibrary.get(`${kind}/${r.tmdbId}`)} />
+          <DiscoverCard key={r.tmdbId} kind={kind} result={r} media={inLibrary.get(`${kind}/${r.tmdbId}`)} profiles={profiles} />
         ))}
       </ul>
       {results.data && pages > 1 && (
@@ -169,15 +171,17 @@ function Browse({ params }: { params: URLSearchParams }) {
 }
 
 /** One title from TMDB: its poster, whether it is in the library, and how to add it. */
-function DiscoverCard({ kind, result, media }: { kind: Kind; result: FindResult; media?: MediaSummary }) {
+function DiscoverCard(props: { kind: Kind; result: FindResult; media?: MediaSummary; profiles: Profile[] }) {
+  const { kind, result, media, profiles } = props
   const action = useAction()
   const [wantAll, setWantAll] = useState(true)
+  const [profile, setProfile] = useState('')
   const libraryId = media?.id ?? result.libraryId
   const known = libraryState(media) ?? (libraryId ? { state: 'imported', label: 'In library' } : undefined)
   const add = async () => {
     let id = 0
     const ok = await action.run(async () => {
-      id = (await api.addMedia(kind, result.tmdbId, kind === 'movie' || wantAll)).id
+      id = (await api.addMedia(kind, result.tmdbId, kind === 'movie' || wantAll, profile)).id
     })
     if (ok) navigate(`/media/${id}`)
   }
@@ -209,6 +213,15 @@ function DiscoverCard({ kind, result, media }: { kind: Kind; result: FindResult;
               >
                 <option value="all">Every episode</option>
                 <option value="none">Choose later</option>
+              </select>
+            )}
+            {profiles.length > 1 && (
+              <select aria-label={`Quality profile for ${result.title}`} value={profile || profiles[0].id} onChange={(e) => setProfile(e.target.value)}>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
               </select>
             )}
             <button className="button ink small" onClick={add} disabled={action.busy} aria-label={`Add ${result.title}`}>

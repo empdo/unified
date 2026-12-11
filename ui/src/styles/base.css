@@ -190,6 +190,7 @@ button.icon:disabled { opacity: 0.35; cursor: default; }
 .pill:hover { border-color: var(--ink); text-decoration: none; }
 .pill[aria-selected="true"], .pill[aria-current="page"], .pill[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .pill .count { font-weight: 500; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.pill[aria-pressed="true"] .count, .pill[aria-current="page"] .count, .pill[aria-selected="true"] .count { opacity: 1; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
