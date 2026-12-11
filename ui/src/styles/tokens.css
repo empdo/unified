@@ -89,10 +89,10 @@
   --link: var(--ink);
 
   /* The ink strip for what is running now. */
-  --strip-bg: #1a1a1a;
+  --strip-bg: #3b1117;
   --strip-text: #f3efe5;
-  --strip-muted: #c9c2b2;
-  --strip-track: #3a3833;
+  --strip-muted: #e2c4c4;
+  --strip-track: #5e2a32;
   /* A stuck download on the strip: ochre that reads on its dark ground. */
   --strip-warn: #f1d58a;
 
@@ -118,7 +118,7 @@
   /* Progress is printed in red. */
   --bar: #c8102e;
   --bar-track: #f1dcd9;
-  --strip-bar: #f0465a;
+  --strip-bar: #ff5f6e;
 
   /*
    * Motion (see DESIGN.md, Motion). Things arrive on --ease-out, things that
@@ -174,10 +174,10 @@
     --accent-text: #ffffff;
     --brand-text: #fffdf7;
 
-    --strip-bg: #2a2620;
+    --strip-bg: #3a1519;
     --strip-text: #efe9dc;
-    --strip-muted: #b3aa98;
-    --strip-track: #45403a;
+    --strip-muted: #dcbcbc;
+    --strip-track: #5a2a30;
     --strip-warn: #f1d58a;
 
     --warn-bg: #3a2f14;
@@ -200,7 +200,7 @@
 
     --bar: #ef4655;
     --bar-track: #3a2a2a;
-    --strip-bar: #ef4655;
+    --strip-bar: #ff5f6e;
 
     color-scheme: dark;
   }

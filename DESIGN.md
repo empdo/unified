@@ -26,10 +26,10 @@ colors:
   torn-wash: "#fbe3e6"
   error-ink: "#8f0c22"
   warn-ink: "#6b4800"
-  strip-ink: "#1a1a1a"
+  strip-ink: "#3b1117"
   strip-paper: "#f3efe5"
-  strip-muted: "#c9c2b2"
-  strip-track: "#3a3833"
+  strip-muted: "#e2c4c4"
+  strip-track: "#5e2a32"
 typography:
   masthead:
     fontFamily: "'Saira Variable', 'Arial Black', system-ui, sans-serif"
@@ -254,7 +254,7 @@ A warm newsprint palette in black ink and one red that marks the brand, where yo
 - **Muted Ink** (#5b564c; dark #a9a08d): secondary text, labels, the unused ticket.
 - **Hairline** (#d8d1c1): every separator: under page heads and section headings, under the tabs, between rows, between the front page and the library. Panels have no border.
 - **Strong Rule** (#8a8270): outlines of buttons, inputs, pills and title cards, held at 3:1 or more against white paper.
-- **The Now strip** (Strip Ink #1a1a1a, Strip Paper #f3efe5, Strip Muted #c9c2b2, Strip Track #3a3833): an inverted slab for what is running; in dark mode it lifts to #2a2620 instead of going darker.
+- **The Now strip** (Strip Oxblood #3b1117, Strip Paper #f3efe5, Strip Muted #e2c4c4, Strip Track #5e2a32, bars #ff5f6e): a deep red slab for what is downloading, the colour of the press stamp darkened to a ground; in dark mode #3a1519.
 
 ### Named Rules
 **The Press-stamp Rule.** Red marks the wordmark, where you are (current tab and settings section), the one main action on a page, what is downloading, and failure. Never links, labels, headings or decoration. Failed tickets are a red outline with a warning mark, so they stay distinct from the red fill of a download.
@@ -348,7 +348,7 @@ Filters are a wrapping row of 40px pills (1.5px outline, 999px radius, 14px/600)
 A library title as a cinema ticket: an 84px stub (72px on phones) holding the poster on a state-tinted ground (booked wash when wanted, downloading wash when downloading, a greyed poster when not wanted), a dashed tear line with notches top and bottom, and a body with the serif title, a 13px meta line and the state ticket. The whole card is the link; a 4px red progress line runs along the bottom while it downloads. Hover inks the border and adds the card lift.
 
 ### The Now strip
-Library opens on what is running. While anything runs it is an ink slab (10px radius, 16px 20px padding): an uppercase "NOW" headline, a tabular summary, the search schedule and a Search button in strip colours, then a grid of items, each with a serif title, percentage, release name, a red progress bar (`--strip-bar`) on the strip track and a meta line (stalled downloads explain why in ochre). When idle it collapses to one line on the page over a hairline.
+Library opens on what is running. While anything runs it is a deep oxblood slab (10px radius, 16px 20px padding): an uppercase "NOW" headline, a tabular summary, the search schedule and a Search button in strip colours, then a grid of items, each with a serif title, percentage, release name, a red progress bar (`--strip-bar`) on the strip track and a meta line (stalled downloads explain why in ochre). When idle it collapses to one line on the page over a hairline.
 
 ### Front page
 The latest arrivals as a front page under the Now strip: a lead story (180px poster, 44px headline, a semi-condensed meta line after it, a serif overview with a drop cap, up to five arrived episodes) beside a column of briefs (small poster, serif headline, meta line), closed by a hairline. On phones the briefs drop under the lead.
