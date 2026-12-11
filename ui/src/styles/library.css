@@ -94,10 +94,67 @@
 .brief .kicker { font-size: 12px; }
 
 /* The library: filters over a grid of tickets. */
-.shelf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 16px; }
-.shelf-controls .pills { flex: 1 1 auto; }
-.shelf-sort { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
-.shelf-sort select { height: 40px; }
+/* The library's filters read like a paper's section index: small capitals,
+   counts beside them, the chosen one marked in red like the current tab.
+   The two choices beside them are plain words with a chevron, not boxes. */
+.shelf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin-bottom: 18px; }
+.shelf-controls .pills { flex: 1 1 auto; gap: 4px 22px; }
+.shelf-controls .pill {
+  min-height: 32px;
+  padding: 0;
+  gap: 5px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: inset 0 -2px 0 transparent;
+  font: 700 semi-condensed 13px/1 var(--narrow);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  transition: color 0.15s, box-shadow 0.15s;
+}
+.shelf-controls .pill:hover { background: none; color: var(--text); }
+.shelf-controls .pill[aria-pressed="true"] { background: none; color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.shelf-controls .pill .count { font: 500 12px/1 var(--sans); letter-spacing: 0; color: var(--muted); opacity: 1; }
+.shelf-controls .pill:focus-visible { outline-offset: 4px; }
+
+.shelf-sort { position: relative; display: flex; align-items: center; gap: 6px; font: 600 semi-condensed 13px var(--narrow); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.shelf-sort select {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 32px;
+  padding: 0 18px 0 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  font: 700 semi-condensed 13px var(--narrow);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text);
+  cursor: pointer;
+}
+.shelf-sort select:hover { color: var(--accent); }
+.shelf-sort select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The chevron, drawn like the disclosures'. */
+.shelf-sort::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -5px;
+  border-right: 1.75px solid var(--text);
+  border-bottom: 1.75px solid var(--text);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .shelf-controls .pill, .shelf-sort select { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shelf-controls .pill { transition: none; }
+}
 
 .tgrid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
 .tgrid-empty { padding: 32px 0; text-align: center; color: var(--muted); }
@@ -189,14 +246,10 @@
   .lead-headline { font-size: 30px; }
   .lead-headline.long { font-size: 22px; }
   .lead-overview { -webkit-line-clamp: 4; font-size: 16px; }
-  .shelf-controls { gap: 10px; }
-  .shelf-controls .pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .shelf-controls { gap: 4px 20px; }
+  .shelf-controls .pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; flex-basis: calc(100% + 32px); }
   .shelf-controls .pills::-webkit-scrollbar { display: none; }
   .shelf-controls .pill { flex: none; }
-  .shelf-controls .pills { flex-basis: calc(100% + 32px); }
-  .shelf-sort { flex: 1 1 0; min-width: 0; }
-  .shelf-sort-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .shelf-sort select { flex: 1; min-width: 0; width: 100%; }
   .setup li { grid-template-columns: auto minmax(0, 1fr); }
   .setup li a { grid-column: 2; justify-self: start; }
   .tgrid { grid-template-columns: 1fr; gap: 10px; }
