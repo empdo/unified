@@ -1,10 +1,21 @@
 import { useState, type FormEvent } from 'react'
-import { api, type BrowseList, type Kind, type ListKind, type ListWant, type WatchList } from '../api'
-import { Busy, Notice, Spinner } from '../components'
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import {
+  api,
+  type BrowseList,
+  type FindResult,
+  type Kind,
+  type ListKind,
+  type ListWant,
+  type MediaSummary,
+  type WatchList,
+} from '../api'
+import { Busy, Notice, Poster, Spinner, StateBadge } from '../components'
+import { useConfirm } from '../confirm'
 import { plural } from '../format'
-import { useAction, useData } from '../hooks'
-import { href } from '../router'
-import { Result } from './Add'
+import { useAction, useData, usePageTitle } from '../hooks'
+import { href, navigate } from '../router'
+import { useStatus } from '../status'
 
 const BROWSE: { key: BrowseList; label: string; show?: string }[] = [
   { key: 'trending', label: 'Trending this week' },
@@ -13,32 +24,81 @@ const BROWSE: { key: BrowseList; label: string; show?: string }[] = [
   { key: 'upcoming', label: 'Coming soon', show: 'On the air' },
 ]
 
+const VIEWS = [
+  { id: 'browse', to: '/discover', label: 'Browse' },
+  { id: 'lists', to: '/discover/lists', label: 'Lists' },
+] as const
+
 export default function DiscoverPage({ view, params }: { view: 'browse' | 'lists'; params: URLSearchParams }) {
+  usePageTitle(view === 'lists' ? 'Lists · Discover' : 'Discover')
   return (
     <>
       <div className="page-head">
-        <h1>Discover</h1>
-        <div className="segmented" role="radiogroup" aria-label="View">
-          <a role="radio" className="segmented-link" aria-checked={view === 'browse'} href={href('/discover')}>
-            Browse
-          </a>
-          <a role="radio" className="segmented-link" aria-checked={view === 'lists'} href={href('/discover/lists')}>
-            Lists
-          </a>
+        <div>
+          <h1>Discover</h1>
+          <p className="muted">
+            {view === 'lists'
+              ? 'Lists you follow add their movies and shows to the library.'
+              : 'What is popular on TMDB. Add a movie or show to the library to start downloading it.'}
+          </p>
         </div>
+        <nav className="pills" aria-label="Discover views">
+          {VIEWS.map((v) => (
+            <a key={v.id} className="pill" href={href(v.to)} aria-current={v.id === view ? 'page' : undefined}>
+              {v.label}
+            </a>
+          ))}
+        </nav>
       </div>
       {view === 'browse' ? <Browse key={`${params.get('kind')}/${params.get('list')}`} params={params} /> : <Lists />}
     </>
   )
 }
 
+/** Discover can't browse without a TMDB key: say so, and where to put it. */
+function NoKey() {
+  return (
+    <div className="empty">
+      <h2>Discover needs a TMDB API key</h2>
+      <p>
+        The lists of what is popular and coming soon come from TMDB, which is free to use with a key of your own. Add
+        the key in Settings and they appear here.
+      </p>
+      <div className="actions">
+        <a className="button primary" href={href('/settings/sources')}>
+          Add a TMDB key
+        </a>
+      </div>
+    </div>
+  )
+}
+
+/** Where a title already is in the library, as a ticket. */
+function libraryState(m: MediaSummary | undefined): { state: string; label: string } | undefined {
+  if (!m) return undefined
+  const c = m.counts
+  if (c.downloading) return { state: 'downloading', label: 'Downloading' }
+  if (c.imported) return { state: 'imported', label: 'In library' }
+  if (c.wanted) return { state: 'wanted', label: 'Wanted' }
+  return { state: 'ignored', label: 'Not wanted' }
+}
+
 function Browse({ params }: { params: URLSearchParams }) {
+  const status = useStatus()
   const kind: Kind = params.get('kind') === 'show' ? 'show' : 'movie'
   const list = (BROWSE.find((b) => b.key === params.get('list'))?.key ?? 'trending') as BrowseList
   const page = Math.max(1, Number(params.get('page')) || 1)
+  const keyMissing = status !== undefined && !status.tmdb
   // Browse is keyed by kind and list, so only the page changes within one
   // instance: the old page stays, dimmed, until the next arrives.
-  const results = useData(() => api.discover(kind, list, page), [kind, list, page], undefined, { keep: true })
+  const results = useData(
+    () => (keyMissing ? Promise.resolve(undefined) : api.discover(kind, list, page)),
+    [kind, list, page, keyMissing],
+    undefined,
+    { keep: true },
+  )
+  const library = useData(api.library, [])
+  const inLibrary = new Map((library.data ?? []).map((m) => [`${m.kind}/${m.tmdbId}`, m]))
   const to = (change: Record<string, string | number>) => {
     const next = new URLSearchParams({ kind, list, page: '1' })
     for (const [k, v] of Object.entries(change)) next.set(k, String(v))
@@ -46,59 +106,120 @@ function Browse({ params }: { params: URLSearchParams }) {
   }
   const pages = Math.min(results.data?.pages ?? 1, 500) // TMDB serves at most 500 pages
 
+  if (keyMissing || (results.error && /tmdb_api_key/i.test(results.error))) return <NoKey />
+
   return (
     <>
       <div className="discover-controls">
-        <div className="segmented" role="radiogroup" aria-label="Kind">
+        <nav className="pills" aria-label="Movies or shows">
           {(['movie', 'show'] as const).map((k) => (
-            <a key={k} role="radio" className="segmented-link" aria-checked={k === kind} href={to({ kind: k })}>
+            <a key={k} className="pill" aria-current={k === kind ? 'page' : undefined} href={to({ kind: k })}>
               {k === 'movie' ? 'Movies' : 'Shows'}
             </a>
           ))}
-        </div>
-        <div className="pills" role="tablist" aria-label="List">
+        </nav>
+        <nav className="pills" aria-label="Which list">
           {BROWSE.map((b) => (
-            <a key={b.key} role="tab" className="pill" aria-selected={b.key === list} href={to({ list: b.key })}>
+            <a key={b.key} className="pill" aria-current={b.key === list ? 'page' : undefined} href={to({ list: b.key })}>
               {(kind === 'show' && b.show) || b.label}
             </a>
           ))}
-        </div>
+        </nav>
       </div>
       {results.error && (
         <Notice kind="error">
-          {results.error}
-          {/tmdb/i.test(results.error) && (
-            <>
-              {' '}
-              Check the TMDB key in <a href={href('/settings')}>Settings</a>.
-            </>
-          )}
+          Couldn't load this list from TMDB: {results.error}. Check that unified is online and that the TMDB key in{' '}
+          <a href={href('/settings/sources')}>Settings</a> is still valid, then{' '}
+          <button type="button" className="link" onClick={results.reload}>
+            try again
+          </button>
+          .
         </Notice>
       )}
       {results.loading && !results.data && <Spinner label="Asking TMDB…" />}
-      <div className={`results${results.loading ? ' reloading' : ''}`} aria-busy={results.loading}>
+      {results.data && results.data.results.length === 0 && (
+        <p className="muted">TMDB has nothing on this list right now.</p>
+      )}
+      <ul className={`disc-grid${results.loading ? ' reloading' : ''}`} aria-busy={results.loading}>
         {results.data?.results.map((r) => (
-          <Result key={r.tmdbId} kind={kind} result={r} />
+          <DiscoverCard key={r.tmdbId} kind={kind} result={r} media={inLibrary.get(`${kind}/${r.tmdbId}`)} />
         ))}
-      </div>
+      </ul>
       {results.data && pages > 1 && (
         <nav className="pager" aria-label="Pages">
-          {page > 1 && (
+          {page > 1 ? (
             <a className="button" href={to({ page: page - 1 })}>
-              ← Previous
+              <ChevronLeft size={16} aria-hidden="true" />
+              Previous
             </a>
-          )}
+          ) : null}
           <span className="muted small">
             Page {page} of {pages}
           </span>
-          {page < pages && (
+          {page < pages ? (
             <a className="button" href={to({ page: page + 1 })}>
-              Next →
+              Next
+              <ChevronRight size={16} aria-hidden="true" />
             </a>
-          )}
+          ) : null}
         </nav>
       )}
     </>
+  )
+}
+
+/** One title from TMDB: its poster, whether it is in the library, and how to add it. */
+function DiscoverCard({ kind, result, media }: { kind: Kind; result: FindResult; media?: MediaSummary }) {
+  const action = useAction()
+  const [wantAll, setWantAll] = useState(true)
+  const libraryId = media?.id ?? result.libraryId
+  const known = libraryState(media) ?? (libraryId ? { state: 'imported', label: 'In library' } : undefined)
+  const add = async () => {
+    let id = 0
+    const ok = await action.run(async () => {
+      id = (await api.addMedia(kind, result.tmdbId, kind === 'movie' || wantAll)).id
+    })
+    if (ok) navigate(`/media/${id}`)
+  }
+  return (
+    <li className="disc-card">
+      <div className="disc-poster">
+        <Poster src={result.poster} title={result.title} size="lg" />
+      </div>
+      <div className="disc-body">
+        <h3 className="disc-title">
+          {libraryId ? (
+            <a className="plain" href={href(`/media/${libraryId}`)}>
+              {result.title}
+            </a>
+          ) : (
+            result.title
+          )}
+        </h3>
+        <p className="disc-meta">{result.year > 0 ? result.year : 'Year unknown'}</p>
+        {known ? (
+          <StateBadge state={known.state} label={known.label} />
+        ) : (
+          <div className="disc-add">
+            {kind === 'show' && (
+              <select
+                aria-label={`What to download of ${result.title}`}
+                value={wantAll ? 'all' : 'none'}
+                onChange={(e) => setWantAll(e.target.value === 'all')}
+              >
+                <option value="all">Every episode</option>
+                <option value="none">Choose later</option>
+              </select>
+            )}
+            <button className="button ink small" onClick={add} disabled={action.busy} aria-label={`Add ${result.title}`}>
+              <Plus size={16} aria-hidden="true" />
+              {action.busy ? 'Adding…' : 'Add'}
+            </button>
+          </div>
+        )}
+        {action.error && <span className="error-text">{action.error}</span>}
+      </div>
+    </li>
   )
 }
 
@@ -142,13 +263,21 @@ function Lists() {
       {!data && !lists.error && <Spinner label="Loading lists…" />}
       {data && (
         <>
-          {data.lists.length > 0 && (
-            <ul className="list">
-              {data.lists.map((l) => (
-                <ListRow key={l.id} list={l} reload={lists.reload} />
-              ))}
-            </ul>
-          )}
+          <section aria-labelledby="following-title">
+            <div className="section-head">
+              <h2 id="following-title">Lists you follow</h2>
+              <span className="count">{data.lists.length}</span>
+            </div>
+            {data.lists.length === 0 ? (
+              <p className="muted">You are not following any lists yet. Follow one below.</p>
+            ) : (
+              <ul className="list">
+                {data.lists.map((l) => (
+                  <ListRow key={l.id} list={l} reload={lists.reload} />
+                ))}
+              </ul>
+            )}
+          </section>
           <AddList trakt={data.trakt} reload={lists.reload} />
         </>
       )}
@@ -165,9 +294,15 @@ function ListRow({ list: l, reload }: { list: WatchList; reload: () => void }) {
       setAdded(r.added)
       if (r.error) throw new Error(r.error)
     }, 'sync').then(reload)
-  const remove = () => {
-    if (confirm(`Stop following ${l.name}? What it added stays in the library.`))
-      action.run(() => api.removeList(l.id), 'remove').then(reload)
+  const confirm = useConfirm()
+  const remove = async () => {
+    const ok = await confirm({
+      title: `Stop following ${l.name || l.source}?`,
+      body: 'It stops adding new movies and shows. What it already added stays in the library.',
+      confirm: 'Stop following',
+      danger: true,
+    })
+    if (ok) action.run(() => api.removeList(l.id), 'remove').then(reload)
   }
   const kind = KINDS.find((k) => k.key === l.kind)?.label ?? l.kind
   const want = WANTS.find((w) => w.key === l.want)?.label ?? l.want
@@ -177,10 +312,11 @@ function ListRow({ list: l, reload }: { list: WatchList; reload: () => void }) {
   return (
     <li className="watchlist">
       <div className="watchlist-body">
-        <span className="watchlist-name">{l.name || l.source}</span>
+        <h3 className="watchlist-name">{l.name || l.source}</h3>
         <span className="small muted">
-          {kind} · {want} · {synced}
+          {kind} · {synced}
         </span>
+        <span className="small muted">{want}</span>
         {l.lastError && <span className="error-text">{l.lastError}</span>}
         {added && (
           <span className="small ok">
@@ -195,7 +331,7 @@ function ListRow({ list: l, reload }: { list: WatchList; reload: () => void }) {
             Sync now
           </Busy>
         </button>
-        <button className="button small danger" disabled={action.busy} onClick={remove}>
+        <button className="button small quiet danger" disabled={action.busy} onClick={remove}>
           <Busy on={action.pending === 'remove'}>Remove</Busy>
         </button>
       </div>
@@ -255,7 +391,7 @@ function AddList({ trakt, reload }: { trakt: boolean; reload: () => void }) {
       </label>
       {needsTrakt && (
         <Notice kind="warn">
-          Trakt lists need a Trakt client ID. Add one in <a href={href('/settings')}>Settings</a>.
+          Trakt lists need a Trakt client ID. Add one in <a href={href('/settings/sources')}>Settings</a>.
         </Notice>
       )}
       {action.error && <Notice kind="error">{action.error}</Notice>}

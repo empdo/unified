@@ -1,7 +1,8 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { api, type CalendarEpisode } from '../api'
 import { Notice, Poster, Spinner } from '../components'
 import { episodeCode } from '../format'
-import { useData } from '../hooks'
+import { useData, usePageTitle } from '../hooks'
 import { ItemStatus } from '../itemstate'
 import { href } from '../router'
 
@@ -30,6 +31,7 @@ const short = (date: string) => new Date(date + 'T00:00:00').toLocaleDateString(
  * a week back, so what aired lately is still in view.
  */
 export default function CalendarPage({ from: start }: { from?: string }) {
+  usePageTitle('Calendar')
   const today = ymd(new Date())
   const from = start && /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : shift(today, -7)
   const to = shift(from, WINDOW - 1)
@@ -47,58 +49,82 @@ export default function CalendarPage({ from: start }: { from?: string }) {
     days.sort((a, b) => a.day.localeCompare(b.day))
   }
 
+  const empty = calendar.data?.length === 0 && !calendar.loading
+  const earlier = href(`/calendar?from=${shift(from, -WINDOW)}`)
+  const later = href(`/calendar?from=${shift(from, WINDOW)}`)
+
   return (
     <>
       <div className="page-head">
-        <h1>Calendar</h1>
-        <div className="actions">
-          <a className="button small" href={href(`/calendar?from=${shift(from, -WINDOW)}`)}>
-            ← Earlier
+        <div>
+          <h1>Calendar</h1>
+          <p className="muted">
+            Episodes of your shows airing {short(from)} to {short(to)}.
+          </p>
+        </div>
+        <nav className="actions" aria-label="Calendar pages">
+          <a className="button" href={earlier}>
+            <ChevronLeft size={16} aria-hidden="true" />
+            Earlier
           </a>
-          <a className="button small" href={href('/calendar')}>
+          <a className="button" href={href('/calendar')} aria-current={start ? undefined : 'page'}>
             Today
           </a>
-          <a className="button small" href={href(`/calendar?from=${shift(from, WINDOW)}`)}>
-            Later →
+          <a className="button" href={later}>
+            Later
+            <ChevronRight size={16} aria-hidden="true" />
           </a>
-        </div>
+        </nav>
       </div>
-      <p className="small muted">
-        Episodes of your shows airing {short(from)} to {short(to)}.
-      </p>
       {calendar.error && <Notice kind="error">{calendar.error}</Notice>}
       {calendar.loading && !calendar.data && <Spinner label="Loading the calendar…" />}
-      {calendar.data && calendar.data.length === 0 && !calendar.loading && (
-        <p className="muted">No episodes air in this time.</p>
+      {empty && (
+        <div className="empty">
+          <h2>Nothing airs in these six weeks</h2>
+          <p>Episodes appear here once a show in your library has an air date. Try a later page, or add a show that is still on the air.</p>
+          <div className="actions">
+            <a className="button ink" href={later}>
+              Look at the next six weeks
+            </a>
+            <a className="button" href={href('/discover')}>
+              Browse Discover
+            </a>
+          </div>
+        </div>
       )}
-      <div className={`calendar${calendar.loading ? ' reloading' : ''}`} aria-busy={calendar.loading}>
-        {days.map((d) => (
-          <section key={d.day} className={`calendar-day${d.day === today ? ' calendar-today' : ''}`}>
-            <h3 className="calendar-date">{d.day === today ? `Today, ${long(d.day)}` : long(d.day)}</h3>
-            {d.episodes.length === 0 ? (
-              <p className="small muted calendar-empty">Nothing airs today.</p>
-            ) : (
-              <ul className="list">
-                {d.episodes.map((e) => (
-                  <li key={e.id} className="calendar-episode">
-                    <Poster src={e.show.poster} title={e.show.title} size="xs" />
-                    <span className="calendar-what">
-                      <a className="calendar-show" href={href(`/media/${e.show.id}`)}>
-                        {e.show.title}
-                      </a>
-                      <span className="small muted">
-                        {episodeCode(e.season, e.episode)}
-                        {e.title && ` · ${e.title}`}
+      {!empty && (
+        <div className={`calendar${calendar.loading ? ' reloading' : ''}`} aria-busy={calendar.loading}>
+          {days.map((d) => (
+            <section key={d.day} className={`calendar-day${d.day === today ? ' calendar-today' : ''}`}>
+              <h2 className="label calendar-date">
+                {d.day === today && <span className="calendar-now">Today</span>}
+                <time dateTime={d.day}>{long(d.day)}</time>
+              </h2>
+              {d.episodes.length === 0 ? (
+                <p className="small muted calendar-empty">Nothing airs today.</p>
+              ) : (
+                <ul className="list">
+                  {d.episodes.map((e) => (
+                    <li key={e.id} className="calendar-episode">
+                      <Poster src={e.show.poster} title={e.show.title} size="xs" />
+                      <span className="calendar-what">
+                        <a className="plain calendar-show" href={href(`/media/${e.show.id}`)}>
+                          {e.show.title}
+                        </a>
+                        <span className="small muted">
+                          {episodeCode(e.season, e.episode)}
+                          {e.title && ` · ${e.title}`}
+                        </span>
                       </span>
-                    </span>
-                    <ItemStatus item={e} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
-      </div>
+                      <ItemStatus item={e} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+        </div>
+      )}
     </>
   )
 }
