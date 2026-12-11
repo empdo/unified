@@ -3,7 +3,7 @@ import { api, type JellyfinCheck, type Naming, type OwnLimits, type RequestLimit
 import { Notice, Spinner } from '../../components'
 import { useAction, useData } from '../../hooks'
 import { whole, type Form, type Update } from './form'
-import { Field, SecretInput, Section } from './shared'
+import { Field, More, SecretInput, Section } from './shared'
 
 /** Everything to do with Jellyfin: the server, file names it matches, and requests from its users. */
 export default function JellyfinTab(props: {
@@ -19,7 +19,8 @@ export default function JellyfinTab(props: {
       <Section title="Jellyfin server" hint="Where unified reaches Jellyfin.">
         <Field
           label="Address"
-          help="Use an address unified reaches directly, such as http://192.168.1.10:8096 or http://jellyfin:8096, rather than a public domain. Empty turns requests off."
+          help="Use an address unified reaches directly, such as http://192.168.1.10:8096, rather than a public domain. Empty turns requests off."
+          more="Another example is http://jellyfin:8096 when both run in containers on one network."
         >
           <input type="url" value={form.jellyfinUrl} onChange={(e) => update({ jellyfinUrl: e.target.value })} />
         </Field>
@@ -27,7 +28,8 @@ export default function JellyfinTab(props: {
 
       <Section
         title="Library updates"
-        hint="With an API key, unified tells Jellyfin about new movies and episodes, subtitles and deleted files, so they show up at once instead of at Jellyfin's next scan."
+        hint="With an API key, unified tells Jellyfin about new movies and episodes, subtitles and deleted files."
+        more="They show up at once instead of at Jellyfin's next scan."
       >
         <Field label="API key" help="Make one in Jellyfin under Dashboard → API Keys. Empty leaves Jellyfin to find changes itself." group>
           <SecretInput label="Jellyfin API key" value={form.jellyfinApiKey} onChange={(v) => update({ jellyfinApiKey: v })} />
@@ -37,11 +39,13 @@ export default function JellyfinTab(props: {
 
       <Section
         title="Play while downloading"
-        hint="What starts downloading shows in Jellyfin at once and can be played there before the download is done, as a .strm file in the library that the real file replaces once it is imported."
+        hint="What starts downloading shows in Jellyfin at once and can be played there before the download is done."
+        more="It appears as a .strm file in the library that the real file replaces once it is imported."
       >
         <Field
           label="unified's address for Jellyfin"
-          help="As Jellyfin and the apps people watch in reach unified, such as http://192.168.1.10:8080: apps often open it themselves, so it must work from them too, not only from Jellyfin's container. Empty turns it off. Changes apply to downloads that start from then on."
+          help="An address Jellyfin and the apps people watch in can reach, such as http://192.168.1.10:8080. Empty turns it off."
+          more="Apps often open it themselves, so it must work from them too, not only from Jellyfin's container. Changes apply to downloads that start from then on."
         >
           <input
             type="url"
@@ -54,7 +58,8 @@ export default function JellyfinTab(props: {
 
       <Section
         title="Folders and file names"
-        hint="Much anime is one long season on TMDB and split into seasons on TheTVDB: Frieren's 29th episode is S01E29 on one and S02E01 on the other. Files must be numbered as your Jellyfin numbers episodes, or it matches them to the wrong ones. Unified shows seasons the TheTVDB way either way."
+        hint="Files must be numbered as your Jellyfin numbers episodes, or it matches them to the wrong ones."
+        more="Much anime is one long season on TMDB and split into seasons on TheTVDB: Frieren's 29th episode is S01E29 on one and S02E01 on the other. Unified shows seasons the TheTVDB way either way."
       >
         <Field
           label="Number episode files as"
@@ -70,10 +75,12 @@ export default function JellyfinTab(props: {
         </Field>
         <p className="small muted">
           Names are patterns of {'{Title}'}, {'{Year}'}, {'{Season}'}, {'{Episode}'} ({'{Season:00}'} for two digits),{' '}
-          {'{EpisodeTitle}'}, {'{Quality}'}, {'{Resolution}'} and {'{Source}'}. Brackets and dashes an empty value leaves
-          are dropped. A show or movie already in a folder stays in it, and a new season follows the style of the show's
-          other season folders.
+          {'{EpisodeTitle}'}, {'{Quality}'}, {'{Resolution}'} and {'{Source}'}.
         </p>
+        <More>
+          Brackets and dashes an empty value leaves are dropped. A show or movie already in a folder stays in it, and
+          a new season follows the style of the show's other season folders.
+        </More>
         <div className="field-row">
           <Field label="Show folder">
             <input value={form.naming.showFolder} onChange={(e) => updateNaming({ showFolder: e.target.value })} />
@@ -100,10 +107,12 @@ export default function JellyfinTab(props: {
         hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
       >
         <p className="small">
-          Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. In
-          the app, enter this server's address where it asks for Seerr. Requests are on while a Jellyfin address is
-          set.
+          Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests.
         </p>
+        <More>
+          In the app, enter this server's address where it asks for Seerr. Requests are on while a Jellyfin address is
+          set.
+        </More>
         <Field label="Movies" group help="How many movies each person may request within this many days. 0 is no limit.">
           <span className="quota-inputs">
             <input

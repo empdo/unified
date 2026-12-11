@@ -1,6 +1,7 @@
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import type { Profile, Quality } from '../../api'
 import { newRowId, type Form, type Keyed, type Update } from './form'
-import { Field, NumberInput, Section } from './shared'
+import { Field, More, NumberInput, Section } from './shared'
 
 const RESOLUTIONS = ['2160p', '1080p', '720p', '576p', '480p']
 
@@ -11,7 +12,8 @@ export default function QualityTab(props: { form: Form; update: Update<Form>; up
     <>
       <Section
         title="Quality profiles"
-        hint="Each movie and show has one, chosen when adding it or on its page. The first is the default. A profile's resolutions are tried in order, so 2160p then 1080p takes 1080p when there is no 2160p."
+        hint="Each movie and show has one, chosen when adding it or on its page. The first is the default."
+        more="A profile's resolutions are tried in order, so 2160p then 1080p takes 1080p when there is no 2160p."
       >
         {form.profiles.map((p, i) => (
           <ProfileEditor
@@ -58,7 +60,8 @@ export default function QualityTab(props: { form: Form; update: Update<Form>; up
         </Field>
         <Field
           label="Preferred release languages"
-          help="Two-letter codes, such as sv. Releases naming one (NORDiC, SWEDiSH, Swesub …) rank just after resolution: they often have subtitles or audio in it."
+          help="Two-letter codes, such as sv."
+          more="Releases naming one (NORDiC, SWEDiSH, Swesub …) rank just after resolution: they often have subtitles or audio in it."
         >
           <input
             value={form.quality.preferLanguages.join(', ')}
@@ -82,7 +85,8 @@ export default function QualityTab(props: { form: Form; update: Update<Form>; up
         </label>
         <Field
           label="Blocked release groups"
-          help="Comma-separated. Their releases are never taken: add groups known for upscales. Releases tagged as upscaled or regraded are never taken either."
+          help="Comma-separated. Their releases are never taken."
+          more="Add groups known for upscales. Releases tagged as upscaled or regraded are never taken either."
         >
           <input
             value={form.quality.blockedGroups.join(', ')}
@@ -102,8 +106,9 @@ export default function QualityTab(props: { form: Form; update: Update<Form>; up
             checked={form.quality.allowUnverified4K}
             onChange={(e) => updateQuality({ allowUnverified4K: e.target.checked })}
           />
-          Take any 2160p release, also without a sign it was made in 4K (a 4K streaming service or UHD BluRay, or a second group with it)
+          Take any 2160p release, also without a sign it was made in 4K
         </label>
+        <More>A sign is a 4K streaming service or UHD BluRay in the name, or a second group with it.</More>
         <Field label="Min seeders">
           <NumberInput
             value={form.quality.minSeeders}
@@ -130,7 +135,7 @@ function ResolutionList({ value, onChange }: { value: string[]; onChange: (v: st
           <span className="res-rank">{i + 1}</span>
           <span className="res-name">{r}</span>
           <button type="button" className="icon" aria-label={`Prefer ${r} more`} disabled={i === 0} onClick={() => move(i, -1)}>
-            ↑
+            <ChevronUp size={18} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -139,7 +144,7 @@ function ResolutionList({ value, onChange }: { value: string[]; onChange: (v: st
             disabled={i === value.length - 1}
             onClick={() => move(i, 1)}
           >
-            ↓
+            <ChevronDown size={18} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -148,7 +153,7 @@ function ResolutionList({ value, onChange }: { value: string[]; onChange: (v: st
             disabled={value.length === 1}
             onClick={() => onChange(value.filter((x) => x !== r))}
           >
-            ×
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
       ))}
@@ -216,11 +221,11 @@ function ProfileEditor(props: {
           />
         </Field>
       </div>
-      <p className="muted small">
-        The sizes per minute scale with the runtime, so a short episode gets a smaller limit than a long one; for a
-        season pack the runtimes of its episodes are added. Where the runtime is known they are used instead of the
-        sizes in GB above, which still apply when it is not.
-      </p>
+      <p className="muted small">The sizes per minute scale with the runtime, so a short episode gets a smaller limit than a long one.</p>
+      <More>
+        For a season pack the runtimes of its episodes are added. Where the runtime is known they are used instead of
+        the sizes in GB above, which still apply when it is not.
+      </More>
       <Field
         label="Upgrade until"
         help="After a less preferred resolution was downloaded, keep looking for this one and replace the file when it comes."

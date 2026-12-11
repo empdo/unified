@@ -11,7 +11,7 @@ export function DiskWarning() {
   return (
     <Notice kind="warn">
       Low on disk space: {bytes(d.available)} free for downloads, less than the {bytes(d.minFree)} to keep free.
-      Nothing new is downloaded until there is more space. Change the limit in <a href={href('/settings')}>Settings</a>.
+      Nothing new is downloaded until there is more space. Change the limit under <a href={href('/settings/downloads')}>Downloads in Settings</a>.
     </Notice>
   )
 }

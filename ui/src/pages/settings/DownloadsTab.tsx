@@ -38,7 +38,8 @@ export default function DownloadsTab(props: { form: Form; update: Update<Form>; 
 
       <Section
         title="Speed and connections"
-        hint="Limits for all torrents together; 0 is no limit. A full upload is what slows the rest of the network down, so an upload limit a bit below your connection's upload speed helps most."
+        hint="Limits for all torrents together; 0 is no limit."
+        more="A full upload is what slows the rest of the network down, so an upload limit a bit below your connection's upload speed helps most."
       >
         <div className="field-row">
           <Field label="Max download (KiB/s)" help="1000 KiB/s is about 8 Mbit/s.">
@@ -105,7 +106,7 @@ export default function DownloadsTab(props: { form: Form; update: Update<Form>; 
         </div>
       </Section>
 
-      <Section title="Storage" hint="Free space where downloads go is checked before anything new is downloaded.">
+      <Section title="Free space" hint="Free space where downloads go is checked before anything new is downloaded.">
         <Field
           label="Keep free (GB)"
           help="Releases that would leave less than this free are not grabbed. 0 turns the check off."
@@ -114,7 +115,8 @@ export default function DownloadsTab(props: { form: Form; update: Update<Form>; 
         </Field>
         <Field
           label="Download folder limit (GB)"
-          help="For downloads on their own disk, such as an SSD with the library on an HDD: finished downloads are copied to the library, seed from the download folder, and their copy there is deleted when they stop seeding. Room for new downloads is made by stopping seeding early, the most uploaded first. 0 is no limit."
+          help="For downloads on their own disk, such as an SSD with the library on an HDD. 0 is no limit."
+          more="Finished downloads are copied to the library, seed from the download folder, and their copy there is deleted when they stop seeding. Room for new downloads is made by stopping seeding early, the most uploaded first."
         >
           <NumberInput
             value={form.downloadFolder.maxGB}
