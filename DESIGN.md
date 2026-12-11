@@ -11,6 +11,9 @@ colors:
   strong-rule: "#8a8270"
   press-red: "#c8102e"
   press-red-deep: "#a50e26"
+  downloading-red: "#a50e26"
+  downloading-wash: "#fbe3e6"
+  downloading-fill: "#f4b9c1"
   second-ink: "#233e66"
   second-ink-wash: "#e4e9f1"
   second-ink-fill: "#c3d0e4"
@@ -156,8 +159,8 @@ components:
     rounded: "{rounded.ticket}"
     height: "24px"
   ticket-printing:
-    backgroundColor: "{colors.second-ink-wash}"
-    textColor: "{colors.second-ink}"
+    backgroundColor: "{colors.downloading-wash}"
+    textColor: "{colors.downloading-red}"
     typography: "{typography.ticket}"
     rounded: "{rounded.ticket}"
     height: "24px"
@@ -212,29 +215,30 @@ components:
 
 **Creative North Star: "The Evening Paper"**
 
-unified reads like an evening paper about your own screen. The masthead carries a red wordmark block and a dateline that reports what the machine is doing today ("Friday 11 December · 3 arrived today · 3 downloading"); under it, five section tabs set in the paper's column-label voice. Pages open on a title over a double rule, sections sit under a single ink rule, and lists are sheets of white paper laid on newsprint. Nothing floats on cards-in-cards; structure comes from rules, the way a broadsheet divides its columns.
+unified reads like an evening paper about your own screen. The masthead carries a red wordmark block and a dateline that reports what the machine is doing today ("Friday 11 December · 3 arrived today · 3 downloading"); under it, five section tabs set in the paper's column-label voice. Pages open on a title over a soft hairline, sections sit under hairlines too, and lists are sheets of white paper laid on newsprint. Nothing floats on cards-in-cards, and nothing is divided by a heavy rule: structure comes from hairlines, tone and space.
 
-The second idea is the cinema ticket. Every movie, episode, download and history entry shows its state as a small admission ticket with notches cut in both ends, and the ticket's condition is the state: booked (wanted) is a dashed ochre outline, printing (downloading) fills with blue ink from left to right as bytes arrive, punched (in library) is solid ink with a hole through it, unused (not wanted) is faded, torn (failed) is red. The ticket always says the state in words as well. A title in the library is itself a larger ticket, its poster on a stub torn off along a dashed line.
+The second idea is the cinema ticket. Every movie, episode, download and history entry shows its state as a small admission ticket with notches cut in both ends, and the ticket's condition is the state: booked (wanted) is a dashed ochre outline, printing (downloading) fills with red ink from left to right as bytes arrive, punched (in library) is solid ink with a hole through it, unused (not wanted) is faded, torn (failed) is red. The ticket always says the state in words as well. A title in the library is itself a larger ticket, its poster on a stub torn off along a dashed line.
 
 The system refuses the *arr admin panel: grey cards, a coloured pill per status, a sidebar, and red sprinkled over every button. It is an operating tool for one owner on desktop and phone equally, so the paper metaphor stops where it would slow a task down: no decorative flourish carries no state.
 
 **Key Characteristics:**
-- Newsprint ground, white-paper surfaces, black ink type and rules; double rules close a page head and the front page.
-- Red is the press stamp and is rationed to three jobs.
-- A second ink, blue-black, prints everything in progress.
+- Newsprint ground, white-paper surfaces, black ink type; only soft hairlines separate things, never heavy or double rules (the owner's rule).
+- Red is the press stamp: the wordmark, the current tab, the main action, and everything downloading.
+- The library lists what is already downloaded first.
 - The ticket is the only state vocabulary; there are no other coloured status pills.
 - Saira heavy for headlines, Saira semi-condensed capitals for labels and datelines, Source Serif for titles and prose.
 - Flat paper: depth comes from rules and tone, with shadows only on posters and things that float.
 
 ## Colors
 
-A warm newsprint palette in black ink, one rationed red, and a blue-black second ink for work in progress; every value has a dark-mode counterpart in `ui/src/styles/tokens.css`.
+A warm newsprint palette in black ink and one red that marks the brand, where you are, the main action and what is downloading; every value has a dark-mode counterpart in `ui/src/styles/tokens.css`.
 
 ### Primary
-- **Press-stamp Red** (#c8102e; hover Press-red Deep #a50e26; dark mode #d92c3f): the wordmark block, the one main action on a page (`.button.primary`), and failure or a VPN alarm. Text on it is white.
+- **Press-stamp Red** (#c8102e; hover Press-red Deep #a50e26; dark mode #d92c3f): the wordmark block, the mark under the current tab and settings section, the one main action on a page (`.button.primary`), everything downloading (the printing ticket, progress bars, the running count), and failure or a VPN alarm. Text on it is white.
 
 ### Secondary
-- **Second Ink** (#233e66; dark #a9c4f6): everything in progress. The printing ticket's text, the progress bar (`--bar`), the running-downloads count beside the Activity tab, and the live transfer rates in the masthead. Its wash (#e4e9f1) is the bar track and the printing ticket's unprinted part; its fill (#c3d0e4) is the printed part.
+- **Downloading Red** (`--downloading` #a50e26, wash #fbe3e6, fill #f4b9c1; dark #ff8a93 / #3d1a1d / #6e2631; bars `--bar` #c8102e on `--bar-track` #f1dcd9, on the ink strip `--strip-bar` #f0465a): everything downloading. The printing ticket, progress bars, the running count beside Activity, and the download rate in the masthead (the upload rate is muted).
+- **Second Ink** (#233e66; dark #a9c4f6): info notices only.
 
 ### Tertiary (state inks)
 - **Booked Ochre** (#7a5200 on Booked Wash #fbf0d6): wanted and searching, the "stuck" note on a stalled download, the VPN-off dot.
@@ -248,14 +252,14 @@ A warm newsprint palette in black ink, one rationed red, and a blue-black second
 - **Sheet Grey** (#ebe5d8; dark #2a2620): hover fill, poster placeholder, ticket stub, queued ticket, selected rows.
 - **Ink** (#1a1a1a; dark #efe9dc): text, rules, links, the active tab and pill, the punched ticket, checkbox accents.
 - **Muted Ink** (#5b564c; dark #a9a08d): secondary text, labels, the unused ticket.
-- **Hairline** (#d8d1c1): dividers between rows and panel borders.
+- **Hairline** (#d8d1c1): every separator: under page heads and section headings, under the tabs, between rows, between the front page and the library. Panels have no border.
 - **Strong Rule** (#8a8270): outlines of buttons, inputs, pills and title cards, held at 3:1 or more against white paper.
 - **The Now strip** (Strip Ink #1a1a1a, Strip Paper #f3efe5, Strip Muted #c9c2b2, Strip Track #3a3833): an inverted slab for what is running; in dark mode it lifts to #2a2620 instead of going darker.
 
 ### Named Rules
-**The Press-stamp Rule.** Red has three jobs: the wordmark, the one main action on a page, and failure. Never links, labels, headings, counts, progress or decoration. Audit: on any page, every red pixel is one of those three.
+**The Press-stamp Rule.** Red marks the wordmark, where you are (current tab and settings section), the one main action on a page, what is downloading, and failure. Never links, labels, headings or decoration. Failed tickets are a red outline with a warning mark, so they stay distinct from the red fill of a download.
 
-**The Second Ink Rule.** Anything in progress is printed in blue-black, and nothing else is: a blue element means bytes are moving or a search is running.
+**The Hairline Rule.** Separate content with soft hairlines (`--line`), tone or space; never with ink, double or heavy rules. In dark mode an ink rule turns into a stark white line, which the owner explicitly rejected.
 
 **The Ink Link Rule.** Links are ink, underlined at 1px with the underline at 40% until hover; title and card links (`a.plain`) carry no underline until hovered.
 
@@ -273,7 +277,7 @@ Both families ship as variable fonts from `@fontsource-variable` (Saira with its
 - **Masthead** (800, 34px, line-height 1, -0.03em; 26px on phones): the "unified" wordmark only, white on red.
 - **Lead headline** (800, 44px/1.02, -0.015em; 30px on phones): the front-page lead story on Library, the only display size above h1.
 - **Display / h1** (800, 32px/1.1, -0.015em; 26px on phones; 40px in a media hero): the page title, one per page, inside `.page-head`.
-- **Headline / h2** (800, 22px/1.15, -0.01em; 20px on phones): a section, over a 1px ink rule (`.section-head` or `section > h2`).
+- **Headline / h2** (800, 22px/1.15, -0.01em; 20px on phones): a section, over a hairline (`.section-head` or `section > h2`).
 - **Title / h3** (Source Serif 700, 18px/1.25): a card or item title. Inside a `.panel` or the confirm dialog, a heading of either level renders as this serif card heading (19 to 20px).
 - **Body** (400, 15px/1.5): interface text; 14px in rows, buttons and pills; 13px for meta lines.
 - **Prose** (Source Serif 400, 17px/1.55, max 62 to 70ch): overviews and the lead story, which opens on a Saira drop cap.
@@ -289,7 +293,7 @@ Both families ship as variable fonts from `@fontsource-variable` (Saira with its
 - **Container:** masthead and `main` share a 1280px max width with 24px gutters (16px on phones). Settings narrows to a 200px nav column beside a 760px content column (1040px total).
 - **Breakpoint:** one, at 720px. At or below it the five tabs move to a fixed bottom bar, search collapses to an icon, the dateline only shows when it carries news (on its own line), and multi-column grids fall to one column.
 - **The tab bar:** `--tabbar` is 0 on desktop and `60px + env(safe-area-inset-bottom)` on phones. `main` pads its bottom by it, and anything sticky at the bottom sits at `bottom: var(--tabbar)`.
-- **Grids:** title cards `repeat(auto-fill, minmax(330px, 1fr))` with 14px gaps; Now items `minmax(260px, 1fr)`; Discover posters `minmax(160px, 1fr)`; the front page `2fr / 1fr` with a 1px rule between lead and briefs; media hero `220px` poster column.
+- **Grids:** title cards `repeat(auto-fill, minmax(330px, 1fr))` with 14px gaps; Now items `minmax(260px, 1fr)`; Discover posters `minmax(160px, 1fr)`; the front page `2fr / 1fr` with a hairline between lead and briefs; media hero `220px` poster column.
 - **Spacing rhythm:** 4, 8, 12, 16, 24, 32px, with 14px and 18px used inside headings and panels. Sections sit 32px apart (24px on phones); a page head leaves 24px (18px on phones).
 - **Rows wrap, never squeeze:** list rows `flex-wrap`; a long release name takes `flex: 1 1 16rem; min-width: 0` and side facts drop below.
 - **Measure:** prose holds to 62 to 70ch.
@@ -297,7 +301,7 @@ Both families ship as variable fonts from `@fontsource-variable` (Saira with its
 
 ## Elevation & Depth
 
-The paper is flat. Structure comes from rules (a 3px double ink rule under every page head and the front page, a 1px ink rule under section headings and tabs, hairlines between rows) and from tone (newsprint ground, white-paper sheets, sheet-grey fills). Shadows appear only where something is a physical object lying on the paper (a poster) or floats above it (menus, the confirm dialog).
+The paper is flat. Structure comes from hairlines (under page heads, section headings, the tabs and the front page, and between rows) and from tone (newsprint ground, white-paper sheets, sheet-grey fills). Shadows appear only where something is a physical object lying on the paper (a poster) or floats above it (menus, the confirm dialog).
 
 **Shadow Vocabulary:**
 - **Lead poster** (`0 6px 20px rgb(0 0 0 / 0.18)`): the front-page lead poster and the media hero poster.
@@ -307,7 +311,7 @@ The paper is flat. Structure comes from rules (a 3px double ink rule under every
 - **Dialog** (`0 18px 48px rgb(0 0 0 / 0.28)`): the confirm dialog, over a `rgb(22 20 15 / 0.45)` backdrop.
 
 ### Named Rules
-**The Flat Paper Rule.** Panels, lists, tables and the Now strip carry no shadow; if a surface needs separating, it gets a rule or a tone step, not a lift.
+**The Flat Paper Rule.** Panels, lists, tables and the Now strip carry no shadow; if a surface needs separating, it gets a hairline or a tone step, not a lift.
 
 ## Shapes
 
@@ -338,22 +342,22 @@ Filters are a wrapping row of 40px pills (1.5px outline, 999px radius, 14px/600)
 44px, 8px radius, 1.5px Strong Rule border on White Paper, red caret; hover and focus ink the border. Field labels are 13px/600 above the control. Checkboxes and radios take the ink accent.
 
 ### The state ticket (signature)
-`<StateBadge state label percent>`: 24px high, 12px semi-condensed capitals at 0.06em, tabular numbers, notched ends. States: `wanted` booked, `searching` booked with a pulsing dot, `queued` dashed grey, `downloading` printing (pass `percent` and the blue ink fills to it, animated over 0.6s), `imported`/`done` punched, `ignored` unused, `failed` torn. The label always names the state.
+`<StateBadge state label percent>`: 24px high, 12px semi-condensed capitals at 0.06em, tabular numbers, notched ends. States: `wanted` booked, `searching` booked with a pulsing dot, `queued` dashed grey, `downloading` printing (pass `percent` and the red ink fills to it, animated over 0.6s), `imported`/`done` punched, `ignored` unused, `failed` torn (red outline with a warning icon). The label always names the state.
 
 ### Title card (signature)
-A library title as a cinema ticket: an 84px stub (72px on phones) holding the poster on a state-tinted ground (booked wash when wanted, second-ink wash when downloading, a greyed poster when not wanted), a dashed tear line with notches top and bottom, and a body with the serif title, a 13px meta line and the state ticket. The whole card is the link; a 4px second-ink progress line runs along the bottom while it downloads. Hover inks the border and adds the card lift.
+A library title as a cinema ticket: an 84px stub (72px on phones) holding the poster on a state-tinted ground (booked wash when wanted, downloading wash when downloading, a greyed poster when not wanted), a dashed tear line with notches top and bottom, and a body with the serif title, a 13px meta line and the state ticket. The whole card is the link; a 4px red progress line runs along the bottom while it downloads. Hover inks the border and adds the card lift.
 
 ### The Now strip
-Library opens on what is running. While anything runs it is an ink slab (10px radius, 16px 20px padding): an uppercase "NOW" headline, a tabular summary, the search schedule and a Search button in strip colours, then a grid of items, each with a serif title, percentage, release name, a paper-white progress bar on the strip track and a meta line (stalled downloads explain why in ochre). When idle it collapses to one line on the page over an ink rule.
+Library opens on what is running. While anything runs it is an ink slab (10px radius, 16px 20px padding): an uppercase "NOW" headline, a tabular summary, the search schedule and a Search button in strip colours, then a grid of items, each with a serif title, percentage, release name, a red progress bar (`--strip-bar`) on the strip track and a meta line (stalled downloads explain why in ochre). When idle it collapses to one line on the page over a hairline.
 
 ### Front page
-The latest arrivals as a front page under the Now strip: a lead story (180px poster, 44px headline, a semi-condensed meta line after it, a serif overview with a drop cap, up to five arrived episodes) beside a column of briefs (small poster, serif headline, meta line), closed by a double rule. On phones the briefs drop under the lead.
+The latest arrivals as a front page under the Now strip: a lead story (180px poster, 44px headline, a semi-condensed meta line after it, a serif overview with a drop cap, up to five arrived episodes) beside a column of briefs (small poster, serif headline, meta line), closed by a hairline. On phones the briefs drop under the lead.
 
 ### Panels, lists and tables
-Panels are white-paper sheets (1px Hairline, 10px radius, 18px 20px padding, 14px gap) whose heading is always the serif card heading. Lists are one sheet with hairline-divided rows (10px 16px). Release tables put semi-condensed muted column labels over a 2px ink rule, 10px 12px cells, the grabbed row in Ledger Wash, rejected rows muted.
+Panels are white-paper sheets with no border (10px radius, 18px 20px padding, 14px gap) whose heading is always the serif card heading. Lists are one sheet with hairline-divided rows (10px 16px). Release tables put semi-condensed muted column labels over a hairline, 10px 12px cells, the grabbed row in Ledger Wash, rejected rows muted.
 
 ### Navigation
-Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search (ink-bordered input with a `/` hint and a results menu) and, at the right end of the tabs, the transfer rates in second ink and the VPN status. Tabs: semi-condensed 16px capitals, muted until current, the current one underlined with a 4px ink bar. On phones the tabs become a fixed bottom bar of five icon-over-label buttons with a 3px ink bar above the current one; the running count sits on the Activity icon.
+Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search (ink-bordered input with a `/` hint and a results menu) and, at the right end of the tabs, the download rate in red (upload muted) and the VPN status. Tabs: semi-condensed 16px capitals, muted until current, the current one underlined with a 4px red bar, the line under the tab row a hairline. On phones the tabs become a fixed bottom bar of five icon-over-label buttons with a 3px red bar above the current one; the running count sits on the Activity icon.
 
 ### Notices and feedback
 `<Notice kind>` in info (second-ink wash), warn and error tints with a faint border; errors use `role="alert"`, others `role="status"`. Spinners are 16px ink rings; while data reloads, old content dims to 50% rather than moving. Empty states teach: a centred h2 naming what is missing, a sentence on how to get it, and the action.
@@ -369,8 +373,8 @@ Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search
 ### Do:
 - **Do** show every movie, episode, download and history state with `<StateBadge>`, and let its label say the state in words.
 - **Do** keep red to the wordmark, a single `.button.primary` per page, and failure.
-- **Do** print progress in the second ink (`--bar` #233e66 on `--bar-track` #e4e9f1) and give every `ProgressBar` a `label`.
-- **Do** open each page with `.page-head`: one h1, an optional one-line muted facts paragraph, actions at the right, a 3px double ink rule beneath.
+- **Do** print progress in red (`--bar` #c8102e on `--bar-track` #f1dcd9) and give every `ProgressBar` a `label`.
+- **Do** open each page with `.page-head`: one h1, an optional one-line muted facts paragraph, actions at the right, a hairline beneath.
 - **Do** ask before anything that cannot be undone with `useConfirm()`, naming the object in the title and the cost in the body.
 - **Do** keep every touch target at least 44px under `pointer: coarse`, and keep bottom-sticky elements at `bottom: var(--tabbar)`.
 - **Do** keep motion to 150 to 250ms for state changes and feedback (progress fills follow data over 600ms), and give every animation a `prefers-reduced-motion: reduce` fallback.
@@ -384,5 +388,5 @@ Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search
 - **Don't** use `window.confirm`, or a confirm button labelled "OK".
 - **Don't** use emoji or unicode glyphs as icons; use lucide-react beside a text label.
 - **Don't** use `role="tab"` for filters; pills take `aria-pressed` or `aria-current`.
-- **Don't** shadow panels, lists, tables or the Now strip; separate them with rules and tone.
+- **Don't** shadow panels, lists, tables or the Now strip; separate them with hairlines and tone.
 - **Don't** hard-code colours in area stylesheets.
