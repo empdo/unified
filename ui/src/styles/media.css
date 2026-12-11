@@ -1,7 +1,7 @@
 /* Media pages: movie and show pages, seasons and episodes, releases, add, subtitles. */
 
 /* The title: poster beside the title, its facts, overview, state and actions,
-   over a double rule like every page head. */
+   over a hairline like every page head. */
 
 .hero {
   display: grid;
@@ -12,7 +12,7 @@
   align-items: start;
   margin: 12px 0 28px;
   padding-bottom: 24px;
-  border-bottom: 3px double var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .hero > .poster { grid-area: poster; }
 .hero-head { grid-area: head; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 4px; }
@@ -72,7 +72,7 @@
   justify-content: space-between;
   gap: 12px 24px;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .season-title { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .season-title h2 { margin-bottom: 2px; }

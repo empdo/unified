@@ -5,7 +5,7 @@
 .activity-summary .vpn-none { color: var(--warn-text); font-weight: 600; }
 .activity-search .error-text { max-width: 32ch; }
 
-/* The views, as pills under the double rule; the view's content keeps its distance. */
+/* The views, as pills under the head; the view's content keeps its distance. */
 .activity-views { margin: 0 0 24px; }
 .activity-views .count-pending { min-width: 2ch; }
 .activity-view > :first-child { margin-top: 0; }

@@ -257,11 +257,17 @@ function shelfState(m: MediaSummary, downloads: Progress[]): ShelfState {
 
 const FILTERS: { id: ShelfState | 'all'; label: string }[] = [
   { id: 'all', label: 'All' },
+  { id: 'imported', label: 'In library' },
   { id: 'downloading', label: 'Downloading' },
   { id: 'wanted', label: 'Wanted' },
-  { id: 'imported', label: 'In library' },
   { id: 'ignored', label: 'Not wanted' },
 ]
+
+/** Where a title goes on the shelf: anything already downloaded first (a show with some episodes in counts), then downloading, wanted, not wanted. */
+function shelfRank(t: { media: MediaSummary; state: ShelfState }): number {
+  if (t.media.counts.imported) return 0
+  return { downloading: 1, wanted: 2, imported: 0, ignored: 3 }[t.state]
+}
 
 const KINDS = [
   { id: 'all', label: 'Movies and shows' },
@@ -296,12 +302,16 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
   const count = (id: ShelfState | 'all') => ofKind.filter((t) => id === 'all' || t.state === id).length
   const shown = ofKind
     .filter((t) => filter === 'all' || t.state === filter)
-    .sort((a, b) =>
-      sort === 'title'
-        ? a.media.title.localeCompare(b.media.title)
-        : sort === 'year'
-          ? b.media.year - a.media.year || a.media.title.localeCompare(b.media.title)
-          : 0,
+    // What can be watched comes first, then what is on its way, then the rest;
+    // the chosen order applies within each.
+    .sort(
+      (a, b) =>
+        shelfRank(a) - shelfRank(b) ||
+        (sort === 'title'
+          ? a.media.title.localeCompare(b.media.title)
+          : sort === 'year'
+            ? b.media.year - a.media.year || a.media.title.localeCompare(b.media.title)
+            : 0),
     )
 
   return (

@@ -167,7 +167,7 @@ button.icon:disabled { opacity: 0.35; cursor: default; }
   min-height: 41px;
   cursor: pointer;
 }
-.segmented button + button { border-left: 1px solid var(--line-strong); }
+.segmented button + button { border-left: 1px solid var(--line); }
 .segmented button[aria-checked="true"], .segmented button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 
 /* Filters: a row of pills. Use aria-pressed on buttons, aria-current on links. */
@@ -217,7 +217,8 @@ details[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px; 
 
 .panel {
   background: var(--surface);
-  border: 1px solid var(--line);
+  /* A sheet on the newsprint: its own colour sets it apart, no frame. */
+  border: none;
   border-radius: var(--radius);
   padding: 18px 20px;
   display: flex;
@@ -324,7 +325,8 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
 }
 .tk-punched { --hole: #0000; color: var(--bg); background: var(--ink); border-color: var(--ink); padding-left: calc(var(--notch) + 16px); }
 .tk-unused { color: var(--ignored); background: transparent; border-color: var(--line-strong); }
-.tk-torn { color: var(--failed); background: var(--error-bg); border-color: color-mix(in srgb, var(--failed) 55%, transparent); }
+.tk-torn { color: var(--failed); background: transparent; border-color: var(--failed); }
+.tk svg { flex: none; margin-left: -2px; }
 .tk-queued { color: var(--muted); background: var(--surface-2); border-color: var(--line-strong); border-style: dashed; }
 /* Looking for a release: the booked ticket, its edge marching. */
 .tk-searching { color: var(--wanted); background: var(--wanted-bg); border: 1.5px dashed var(--wanted); }
@@ -411,7 +413,7 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
 
 /* Page layout */
 
-/* The page's title, its facts, and its actions, over a double rule. */
+/* The page's title, its facts, and its actions, over a hairline. */
 .page-head {
   display: flex;
   flex-wrap: wrap;
@@ -420,7 +422,7 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
   gap: 12px 16px;
   margin-bottom: 24px;
   padding-bottom: 12px;
-  border-bottom: 3px double var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .page-head > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .page-head p { margin: 0; }
@@ -428,7 +430,7 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
 .back:hover { color: var(--text); }
 main > p:first-child { margin-top: 0; }
 section { margin: 32px 0; }
-section > h2 { margin-bottom: 14px; padding-bottom: 6px; border-bottom: 1px solid var(--ink); }
+section > h2 { margin-bottom: 14px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 
 .section-head {
   display: flex;
@@ -437,7 +439,7 @@ section > h2 { margin-bottom: 14px; padding-bottom: 6px; border-bottom: 1px soli
   gap: 6px 12px;
   padding-bottom: 6px;
   margin-bottom: 14px;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .section-head h2 { margin: 0; padding: 0; border: none; }
 .section-head .count { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -452,7 +454,7 @@ section > h2 { margin-bottom: 14px; padding-bottom: 6px; border-bottom: 1px soli
 
 table { width: 100%; border-collapse: collapse; }
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.releases th { font: 700 semi-condensed 13px var(--narrow); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); text-align: left; padding: 10px 12px; border-bottom: 2px solid var(--ink); white-space: nowrap; }
+.releases th { font: 700 semi-condensed 13px var(--narrow); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .releases th.right { text-align: right; }
 .releases td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 14px; }
 .releases tr:last-child td { border-bottom: none; }

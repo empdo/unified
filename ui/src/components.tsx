@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Progress } from './api'
 import { bytes, num, plural, rate, stateLabel } from './format'
@@ -62,6 +63,7 @@ export function StateBadge({ state, label, percent }: { state: string; label?: s
   }
   return (
     <span key={ticket} className={`tk tk-${ticket}${changed.current ? ' tk-changed' : ''}`} style={style}>
+      {ticket === 'torn' && <TriangleAlert size={12} strokeWidth={2.5} aria-hidden="true" />}
       {label ?? stateLabel(state)}
     </span>
   )

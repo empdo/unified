@@ -2,7 +2,7 @@
 
 /* Discover: one row of filters under the page head, then a grid of posters. */
 .discover-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 20px; }
-.discover-controls .pills + .pills { padding-left: 24px; border-left: 1px solid var(--line-strong); }
+.discover-controls .pills + .pills { padding-left: 24px; border-left: 1px solid var(--line); }
 .pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 28px 0; }
 .pager .button { gap: 6px; }
 
@@ -28,8 +28,8 @@
 .calendar { display: flex; flex-direction: column; gap: 4px; }
 .calendar-day { margin: 20px 0 0; }
 .calendar section > h2.calendar-date,
-.calendar-date { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 8px; padding: 0 0 6px; border-bottom: 1px solid var(--line-strong); }
-.calendar-today .calendar-date { border-bottom: 3px double var(--ink); color: var(--text); }
+.calendar-date { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 8px; padding: 0 0 6px; border-bottom: 1px solid var(--line); }
+.calendar-today .calendar-date { border-bottom: 1px solid var(--line); color: var(--text); }
 .calendar-now { font-weight: 800; color: var(--bg); background: var(--ink); padding: 1px 8px; border-radius: 3px; }
 .calendar-empty { margin: 0; }
 .list li.calendar-episode { justify-content: flex-start; flex-wrap: wrap; align-items: flex-start; }

@@ -1,14 +1,14 @@
 /*
- * The evening paper. Newsprint ground, white paper, black ink. Red is the
- * press stamp: the wordmark, the one main action on a page, and failure;
- * nothing else. A second ink, blue-black, prints what is in progress.
+ * The evening paper. Newsprint ground, white paper, black ink, soft
+ * hairlines between things (never heavy rules). Red is the press stamp: the
+ * wordmark, the current tab, the main action, and what is downloading.
  *
  * An item's state is a cinema ticket (see .tk in base.css):
  *   booked   wanted        dashed ochre outline
- *   printing downloading   blue ink filling up
+ *   printing downloading   red ink filling up
  *   punched  in library    solid ink, a hole punched through
  *   unused   not wanted    faded grey
- *   torn     failed        red
+ *   torn     failed        red outline with a warning mark
  */
 
 /*
@@ -106,18 +106,19 @@
   /* Ticket states. */
   --wanted: #7a5200;
   --wanted-bg: #fbf0d6;
-  --downloading: #233e66;
-  --downloading-bg: #e4e9f1;
-  --downloading-fill: #c3d0e4;
+  --downloading: #a50e26;
+  --downloading-bg: #fbe3e6;
+  --downloading-fill: #f4b9c1;
   --imported: #2b6436;
   --imported-bg: #e3efe3;
   --ignored: #5b564c;
   --ignored-bg: #ebe7de;
   --failed: #b00d26;
 
-  /* Progress is printed in the second ink. */
-  --bar: #233e66;
-  --bar-track: #e4e9f1;
+  /* Progress is printed in red. */
+  --bar: #c8102e;
+  --bar-track: #f1dcd9;
+  --strip-bar: #f0465a;
 
   /* Motion: a quick exponential ease-out, for state changes and feedback only. */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -175,17 +176,18 @@
 
     --wanted: #e8b25a;
     --wanted-bg: #3a2f14;
-    --downloading: #a9c4f6;
-    --downloading-bg: #1c2638;
-    --downloading-fill: #2d4166;
+    --downloading: #ff8a93;
+    --downloading-bg: #3d1a1d;
+    --downloading-fill: #6e2631;
     --imported: #74c98a;
     --imported-bg: #1c3222;
     --ignored: #a9a08d;
     --ignored-bg: #2a2620;
     --failed: #ff7b84;
 
-    --bar: #7ea3ea;
-    --bar-track: #2a3448;
+    --bar: #ef4655;
+    --bar-track: #3a2a2a;
+    --strip-bar: #ef4655;
 
     color-scheme: dark;
   }

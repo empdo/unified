@@ -42,7 +42,7 @@
 .now-title strong { font: 700 15px var(--sans); font-variant-numeric: tabular-nums; }
 .now-release { font-size: 12px; color: var(--strip-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .now .bar { background: var(--strip-track); }
-.now .bar > div { background: var(--strip-text); }
+.now .bar > div { background: var(--strip-bar); }
 .now-meta { font-size: 13px; color: var(--strip-muted); font-variant-numeric: tabular-nums; }
 .now-meta.stuck { color: var(--strip-warn); }
 .now-more { align-self: center; color: var(--strip-text); font-weight: 600; font-size: 14px; }
@@ -53,7 +53,7 @@
   color: var(--text);
   padding: 0 0 12px;
   border-radius: 0;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .now.idle .now-summary, .now.idle .now-search .small { color: var(--muted); }
 .now.idle .button { border-color: var(--line-strong); color: var(--text); }
@@ -66,7 +66,7 @@
   gap: 0 28px;
   margin: 0 0 32px;
   padding-bottom: 28px;
-  border-bottom: 3px double var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .lead { display: flex; gap: 22px; align-items: flex-start; min-width: 0; }
 .poster-lead { width: 180px; flex: none; box-shadow: var(--shadow-poster); }
@@ -85,7 +85,7 @@
 .lead-overview::first-letter { float: left; font: 800 3.1em/0.85 var(--display); padding: 4px 8px 0 0; color: var(--ink); }
 .arrived { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font: 15px var(--serif); }
 .arrived li::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 7px 2px 0; background: currentColor; vertical-align: middle; }
-.briefs { display: flex; flex-direction: column; border-left: 1px solid var(--line-strong); padding-left: 24px; }
+.briefs { display: flex; flex-direction: column; border-left: 1px solid var(--line); padding-left: 24px; }
 .brief { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
 .brief:first-child { border-top: none; padding-top: 0; }
 .brief:hover .brief-headline { text-decoration: underline; }
@@ -183,7 +183,7 @@
   .now-search { margin-left: 0; width: 100%; justify-content: space-between; }
   .now.idle { padding: 0 0 12px; }
   .front { grid-template-columns: 1fr; margin-bottom: 24px; }
-  .briefs { border-left: none; padding-left: 0; border-top: 1px solid var(--line-strong); margin-top: 18px; padding-top: 12px; }
+  .briefs { border-left: none; padding-left: 0; border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; }
   .lead { gap: 14px; }
   .poster-lead { width: 104px; }
   .lead-headline { font-size: 30px; }
