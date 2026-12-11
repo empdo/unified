@@ -20,7 +20,6 @@ import MediaPage from './pages/Media'
 import Add from './pages/Add'
 import ReleasesPage from './pages/Releases'
 import ActivityPage from './pages/Activity'
-import StoragePage from './pages/Storage'
 import SettingsPage from './pages/Settings'
 import ScanPage from './pages/Scan'
 import DiscoverPage from './pages/Discover'
@@ -91,7 +90,7 @@ export default function App() {
       page = <ActivityPage view={route.parts[1]} params={route.params} />
       break
     case 'settings':
-      page = route.parts[1] === 'storage' ? <StoragePage /> : <SettingsPage tab={route.parts[1]} />
+      page = <SettingsPage tab={route.parts[1]} />
       break
     case 'calendar':
       page = <CalendarPage from={route.params.get('from') ?? undefined} />
