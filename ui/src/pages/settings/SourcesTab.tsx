@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Indexer } from '../../api'
+import { Busy } from '../../components'
 import { useAction } from '../../hooks'
 import { newRowId, unkeyRows, type Form, type Keyed, type Update } from './form'
 import { Field, NumberInput, SecretInput, Section } from './shared'
@@ -9,7 +10,7 @@ export default function SourcesTab({ form, update }: { form: Form; update: Updat
   return (
     <>
       <Section title="Indexers" hint="Torznab indexers, for example one per site in Prowlarr: http://host:9696/<id>/api">
-        {form.indexers.length === 0 && <p className="muted">No indexers yet.</p>}
+        {form.indexers.length === 0 && <p className="muted">No indexers yet. Without one, nothing can be searched for.</p>}
         {form.indexers.map((ix) => (
           <IndexerRow
             key={ix.rowId}
@@ -19,7 +20,7 @@ export default function SourcesTab({ form, update }: { form: Form; update: Updat
           />
         ))}
         <button
-          className="button"
+          className={form.indexers.length === 0 ? 'button primary' : 'button'}
           onClick={() => update({ indexers: [...form.indexers, { name: '', url: '', apiKey: '', timeoutSeconds: 0, seedRatio: null, minSeedHours: null, rowId: newRowId() }] })}
         >
           Add indexer
@@ -32,9 +33,10 @@ export default function SourcesTab({ form, update }: { form: Form; update: Updat
         </Field>
         <Field
           label="Trakt client ID"
-          help={
+          help="Only for importing Trakt watchlists and lists on the Discover page."
+          more={
             <>
-              Only for importing Trakt watchlists and lists on the Discover page. Create a free API app at{' '}
+              Create a free API app at{' '}
               <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">
                 trakt.tv/oauth/applications
               </a>{' '}
@@ -76,7 +78,8 @@ function IndexerRow(props: { indexer: Keyed<Indexer>; onChange: (ix: Keyed<Index
           />
         </Field>
       </div>
-      <Field label="Timeout (seconds)" help="How long to wait for an answer. 0 is the default, 90: enough for sites behind FlareSolverr, whose first search can take a minute.">
+      <Field label="Timeout (seconds)" help="How long to wait for an answer. 0 is the default, 90 seconds."
+        more="That is enough for sites behind FlareSolverr, whose first search can take a minute.">
         <NumberInput
           value={indexer.timeoutSeconds ?? 0}
           step={10}
@@ -84,10 +87,12 @@ function IndexerRow(props: { indexer: Keyed<Indexer>; onChange: (ix: Keyed<Index
         />
       </Field>
       <div className="field-row">
-        <Field label="Seed ratio" help="For private trackers: replaces the global seed ratio for downloads from this indexer. Empty uses the global one; 0 sets no ratio, so only the minimum hours count.">
+        <Field label="Seed ratio" help="For private trackers: replaces the global seed ratio for downloads from this indexer."
+          more="Empty uses the global one; 0 sets no ratio, so only the minimum hours count.">
           <OptionalNumber value={indexer.seedRatio} onChange={(seedRatio) => onChange({ ...indexer, seedRatio })} />
         </Field>
-        <Field label="Minimum seed hours" help="Replaces the global minimum. A download is never stopped before this long, then stops once its ratio is reached. With the ratio at 0 it stops when the hours are up. Empty uses the global one.">
+        <Field label="Minimum seed hours" help="Replaces the global minimum. A download is never stopped before this long."
+          more="After that it stops once its ratio is reached. With the ratio at 0 it stops when the hours are up. Empty uses the global one.">
           <OptionalNumber value={indexer.minSeedHours} step={1} onChange={(minSeedHours) => onChange({ ...indexer, minSeedHours })} />
         </Field>
       </div>
@@ -96,9 +101,11 @@ function IndexerRow(props: { indexer: Keyed<Indexer>; onChange: (ix: Keyed<Index
       </Field>
       <div className="actions">
         <button className="button small" onClick={run} disabled={test.busy || !indexer.url}>
-          {test.busy ? 'Testing…' : 'Test'}
+          <Busy on={test.busy} label="Testing…">
+Test
+</Busy>
         </button>
-        <button className="button small danger" onClick={onRemove}>
+        <button className="button small danger" onClick={onRemove} aria-label={`Remove indexer ${indexer.name || ''}`.trim()}>
           Remove
         </button>
         {result?.ok && <span className="ok">Works</span>}

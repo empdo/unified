@@ -1,0 +1,372 @@
+/* Media pages: movie and show pages, seasons and episodes, releases, add, subtitles. */
+
+/* The title: poster beside the title, its facts, overview, state and actions,
+   over a hairline like every page head. */
+
+.hero {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "poster head" "poster body";
+  gap: 12px 28px;
+  align-items: start;
+  margin: 12px 0 28px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.hero > .hero-poster { grid-area: poster; min-width: 0; transform-origin: 30% 90%; }
+
+/*
+ * A title's page coming in (data-enter, Media.tsx): the poster is laid down
+ * on the page as the title and then its facts and actions rise beside it;
+ * the season's head and its episodes follow as one wave. Picking another
+ * season deals only its episodes again (.stagger on .episodes).
+ */
+.media-page[data-enter] .hero-poster.enter { animation: lay-poster 480ms var(--ease-out) backwards; }
+.media-page[data-enter] .hero-head { --d0: 50ms; --rise: 12px; }
+.media-page[data-enter] .hero-body { --d0: 110ms; --rise: 8px; }
+/* The season, head and sheet, comes in as one piece; its episodes are printed onto the sheet quickly, top down. */
+.season { animation: rise var(--dur-enter) var(--ease-out) backwards; --rise: 6px; }
+.episodes.stagger > * { --rise: 3px; animation-duration: 260ms; animation-delay: calc(60ms + var(--d, 0ms) * 0.5); }
+.media-page[data-enter] .season, .media-page[data-enter] .season-pills { animation: rise var(--dur-enter) var(--ease-out) 130ms backwards; --rise: 6px; }
+.media-page[data-enter] .episodes.stagger > * { animation-delay: calc(190ms + var(--d, 0ms) * 0.5); }
+@media (prefers-reduced-motion: reduce) {
+  .media-page[data-enter] .hero-poster.enter, .season,
+  .media-page[data-enter] .season, .media-page[data-enter] .season-pills { animation: fade-in 200ms ease-out backwards; }
+  .episodes.stagger > *, .media-page[data-enter] .episodes.stagger > * { animation: none; }
+}
+.hero-head { grid-area: head; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 4px; }
+.hero h1 { font-size: 40px; overflow-wrap: anywhere; }
+.hero h1.long { font-size: 32px; }
+.hero-facts {
+  margin: 0;
+  font: 700 semi-condensed 14px/1.3 var(--narrow);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hero-body { grid-area: body; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.hero-body > * { max-width: 100%; }
+.overview-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.overview { margin: 0; max-width: 68ch; font: 17px/1.55 var(--serif); }
+.overview-more { font-weight: 600; min-height: 32px; }
+/* Clamped on phones only; the button shows only when it is. */
+.overview-clamp { overflow: hidden; }
+.hero-actions { width: 100%; }
+.hero-actions .remove-button { margin-left: auto; }
+.hero-actions .remove-button:first-child { margin-left: 0; }
+.hero-actions .error-text { flex-basis: 100%; }
+
+.movie-status { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.movie-state { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.movie-state .item-status { max-width: 52ch; }
+.path { color: var(--muted); }
+
+.profile-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.profile-select label { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.profile-label { font: 700 semi-condensed 13px var(--narrow); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.profile-select select { max-width: 100%; }
+
+/* Removing a movie or show */
+
+.remove-panel { max-width: 640px; border-color: var(--line-strong); }
+.remove-options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.remove-option { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.remove-option .button { flex: none; min-width: 220px; }
+.remove-option p { flex: 1 1 240px; margin: 0; font-size: 14px; color: var(--muted); }
+
+/* Seasons and episodes */
+
+.media-seasons { display: flex; flex-direction: column; gap: 18px; margin-top: 0; }
+.season-pills { align-items: center; }
+.season-pills.compact { gap: 6px; }
+.season-pills.compact .pill { min-width: 44px; justify-content: center; padding: 0 12px; font-variant-numeric: tabular-nums; }
+.season-pills-label { margin-right: 4px; }
+.season { display: flex; flex-direction: column; gap: 12px; }
+/* A season is a section: its title, then its actions on a row of their own
+   (always, so every season looks the same whatever actions it has), over a hairline. */
+.season-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.season-title { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.season-title h2 { margin-bottom: 2px; }
+.season-summary, .season-numbering { margin: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.season-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* The ticket is the season's one main action; it gets room from the rest. */
+.season-actions .ticket { margin-right: 6px; }
+
+.episodes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.episode {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 104px 250px 156px;
+  grid-template-areas: "code title date status actions";
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 56px;
+  padding: 8px 12px 8px 16px;
+  border-top: 1px solid var(--line);
+}
+.episode:first-child { border-top: none; }
+.ep-code { grid-area: code; font: 700 semi-condensed 15px var(--narrow); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ep-code[title] { text-decoration: underline dotted color-mix(in srgb, currentColor 50%, transparent); text-underline-offset: 0.25em; cursor: help; }
+.ep-title { grid-area: title; min-width: 0; display: flex; flex-direction: column; }
+.ep-name { font: 600 16px/1.3 var(--serif); overflow-wrap: anywhere; }
+.ep-when { display: none; font-size: 13px; color: var(--muted); }
+/* Dates fit on one line; "Date not announced" wraps rather than running into the state. */
+.ep-date { grid-area: date; font-size: 13px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ep-status { grid-area: status; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 10px; }
+.ep-status .item-status { flex: 1 1 140px; }
+.ep-status .sub-chips { padding-top: 3px; }
+.ep-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+
+/* A few less used actions behind a button. */
+.more { position: relative; display: inline-flex; }
+.more-button.quiet { padding: 0 8px; min-width: 36px; }
+.more-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(340px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  box-shadow: var(--shadow-menu);
+}
+/* Opens from its button's corner. Closing is instant. */
+.more-list:not([hidden]) {
+  transform-origin: top right;
+  transition: opacity 160ms var(--ease-out), scale 160ms var(--ease-out);
+  @starting-style { opacity: 0; scale: 0.96; }
+}
+.more-list[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .more-list:not([hidden]) { transition: opacity 120ms ease-out; scale: none; }
+}
+.more-list > a, .more-list > button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.more-list > a:hover, .more-list > button:hover:not(:disabled) { background: var(--surface-2); }
+.more-list > :focus-visible { outline-offset: -2px; }
+.more-list > button:disabled { color: var(--muted); cursor: default; }
+/* Destructive items are ink at rest, like .button.danger; red shows on intent. */
+.more-list > .danger:hover:not(:disabled), .more-list > .danger:focus-visible { color: var(--failed); }
+/* What destroys something stands apart from the rest. */
+.more-list > :not(.danger) + .danger { margin-top: 5px; position: relative; }
+.more-list > :not(.danger) + .danger::before { content: ""; position: absolute; left: 6px; right: 6px; top: -3px; border-top: 1px solid var(--line); }
+.more-list > .danger:hover:not(:disabled) { background: var(--error-bg); }
+
+/* Releases */
+
+.releases-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 12px; }
+.releases-tools .count { margin: 0; font-size: 14px; color: var(--muted); flex: 1 1 20rem; max-width: 70ch; }
+.releases-sort { display: none; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.releases-sort select { height: 40px; }
+.releases-tools .pill { flex: none; white-space: nowrap; }
+.release-table td.cell-grab { vertical-align: middle; }
+.release-table th.sortable { padding: 0; }
+.release-table th.sortable button {
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  justify-content: flex-end;
+}
+.release-table th.sortable button:hover { color: var(--text); }
+.release-table th[aria-sort] button { color: var(--text); }
+.release-table tr.pick td { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+.pick-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  padding: 1px 7px 1px 5px;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  font: 700 semi-condensed 11px/1.4 var(--narrow);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink);
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.release-table .release-name { font-size: 14px; }
+.release-table tr.pick .release-name { font-weight: 600; }
+.grabbed-label { display: inline-flex; align-items: center; gap: 4px; }
+.verdict-ok { font-size: 13px; font-weight: 600; }
+.verdict-no { font-size: 13px; }
+.release-table td.cell-grab { text-align: right; }
+
+/* Add */
+
+.add-kinds { margin: -8px 0 20px; }
+.results { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.result {
+  align-items: flex-start;
+  display: flex;
+  gap: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 14px;
+  min-width: 0;
+}
+.result .poster { width: 92px; flex: none; box-shadow: var(--shadow-poster-sm); }
+.result-body { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; gap: 8px; min-width: 0; flex: 1; }
+.result h2 { font: 700 19px/1.25 var(--serif); letter-spacing: 0; overflow-wrap: anywhere; }
+.result h2 a { color: inherit; }
+.result-year { margin: -6px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.result .overview { font-size: 15px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.result .actions { margin-top: auto; }
+.result select { height: 40px; max-width: 100%; }
+.result .notice { margin: 0; }
+
+/* Subtitles */
+
+.sub-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+.movie-status .sub-chips, .subs-progress { margin: 0; }
+.subs-progress { display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
+.sub-chip {
+  font: 700 semi-condensed 11px/1 var(--narrow); letter-spacing: 0.04em;
+  padding: 3px 5px; border-radius: 4px;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong);
+}
+.sub-chip.inside { background: transparent; border-style: dashed; }
+.sub-chip.missing { background: transparent; color: var(--muted); border-color: var(--line); text-decoration: line-through; }
+.chip-good { background: var(--imported-bg); color: var(--imported); }
+.subs-file-path { margin: 0 0 20px; }
+.subs-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.subs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.subs-row:first-child { border-top: none; }
+.subs-what { flex: 1 1 0; min-width: 0; }
+.subs-what strong { font: 700 16px var(--serif); }
+.subs-file { overflow-wrap: anywhere; }
+.subs-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 14px; }
+.subs-missing p { margin: 0; }
+.subs-intro { margin: 0 0 12px; max-width: 70ch; }
+.subs-langs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.subs-langs .pill:disabled { color: var(--muted); border-color: var(--line); cursor: default; }
+.subs-other { display: flex; gap: 6px; align-items: center; }
+.subs-other input { width: 7.5em; height: 40px; }
+.subs-none { padding: 18px 0; color: var(--muted); margin: 0; }
+
+@media (max-width: 720px) {
+  /* The poster sits beside the title, small, so the episodes start high. */
+  .hero {
+    grid-template-columns: 84px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas: "poster head" "body body";
+    gap: 14px;
+    margin: 8px 0 20px;
+    padding-bottom: 18px;
+  }
+  .hero .poster-lg { width: 84px; box-shadow: var(--shadow-poster-sm); }
+  .hero .poster-lg.poster-empty { font-size: 28px; }
+  .hero-head { align-self: center; padding-top: 0; }
+  .hero h1 { font-size: 26px; }
+  .hero h1.long { font-size: 21px; }
+  .hero-facts { font-size: 13px; }
+  .hero-body { gap: 12px; }
+  .overview { font-size: 16px; }
+  .overview-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  .profile-select { width: 100%; }
+  .profile-select label { width: 100%; }
+  .profile-select select { flex: 1; min-width: 0; }
+  .remove-option .button { min-width: 0; flex: 1 1 100%; }
+
+  .season-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .season-pills::-webkit-scrollbar { display: none; }
+  .season-pills .pill { flex: none; }
+  .season-actions { width: 100%; }
+
+  /* An episode: code and title on the first line; state and actions on the next. */
+  .episode {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "code title title" "status status actions";
+    align-items: start;
+    gap: 8px 10px;
+    padding: 12px 12px 10px;
+  }
+  .ep-code { padding-top: 2px; }
+  .ep-when { display: block; }
+  .ep-date { display: none; }
+  .ep-status { align-self: center; justify-content: flex-start; }
+  .ep-status .item-status { flex: 0 1 auto; }
+  .ep-actions { align-self: center; }
+
+  .releases-sort { display: flex; }
+  /* On a phone each release is a block: its name, then its numbers and Grab. */
+  .release-table thead { display: none; }
+  .release-table, .release-table tbody { display: block; }
+  .release-table tr {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "name name name name" "size seeds verdict grab";
+    align-items: center;
+    gap: 6px 14px;
+    padding: 12px 14px;
+    border-top: 1px solid var(--line);
+  }
+  .release-table tr:first-child { border-top: none; }
+  .release-table td { display: block; padding: 0; border: none; }
+  .release-table td.cell-name { grid-area: name; }
+  .release-table td.cell-size { grid-area: size; }
+  .release-table td.cell-seeds { grid-area: seeds; }
+  .release-table td.cell-verdict { grid-area: verdict; min-width: 0; }
+  .release-table td.cell-grab { grid-area: grab; }
+  .release-table td.cell-seeds::after { content: " seeds"; color: var(--muted); }
+  .release-table td.cell-downloads::after { content: " downloads"; color: var(--muted); }
+  .release-table td.cell-downloads.none::after { content: none; }
+  .release-table tr.pick td, .release-table tr.grabbed td { background: none; }
+  .release-table tr.pick { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+  .release-table tr.grabbed { background: var(--imported-bg); }
+  .subs-results tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "name name name" "downloads . grab"; }
+  .subs-results td.cell-downloads { grid-area: downloads; }
+
+  .results { grid-template-columns: 1fr; }
+  .result { padding: 12px; gap: 12px; }
+  .result .poster { width: 68px; }
+  .result .actions { width: 100%; }
+  .result select { flex: 1 1 8rem; }
+}

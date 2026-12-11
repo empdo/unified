@@ -1,0 +1,207 @@
+/*
+ * The evening paper. Newsprint ground, white paper, black ink, soft
+ * hairlines between things (never heavy rules). Red is the press stamp: the
+ * wordmark, the current tab, the main action, and what is downloading.
+ *
+ * An item's state is a cinema ticket (see .tk in base.css):
+ *   booked   wanted        dashed ochre outline
+ *   printing downloading   red ink filling up
+ *   punched  in library    solid ink, a hole punched through
+ *   unused   not wanted    faded grey
+ *   torn     failed        red outline with a warning mark
+ */
+
+/*
+ * Fallbacks with the web fonts' metrics, so text set in Arial or Times while
+ * Saira and Source Serif load takes the same room, and nothing moves when they
+ * swap in. Generated from the font files (Liberation is metric-compatible with
+ * Arial and Times New Roman): size-adjust from the letter-weighted average
+ * advance, the overrides from the hhea metrics, per weight and width.
+ */
+@font-face {
+  font-family: 'Saira Fallback';
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans');
+  font-weight: 100 599;
+  font-stretch: 100%;
+  size-adjust: 104.76%;
+  ascent-override: 108.34%;
+  descent-override: 41.91%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Saira Fallback';
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold');
+  font-weight: 600 900;
+  font-stretch: 100%;
+  size-adjust: 99.48%;
+  ascent-override: 114.09%;
+  descent-override: 44.13%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Saira Fallback';
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold');
+  font-weight: 100 900;
+  font-stretch: 87.5%;
+  size-adjust: 87.26%;
+  ascent-override: 130.07%;
+  descent-override: 50.31%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Source Serif Fallback';
+  src: local('Times New Roman'), local('TimesNewRomanPSMT'), local('Liberation Serif'), local('LiberationSerif');
+  font-weight: 100 599;
+  size-adjust: 119.51%;
+  ascent-override: 86.69%;
+  descent-override: 28.03%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Source Serif Fallback';
+  src: local('Times New Roman Bold'), local('TimesNewRomanPS-BoldMT'), local('Liberation Serif Bold'), local('LiberationSerif-Bold');
+  font-weight: 600 900;
+  size-adjust: 115.82%;
+  ascent-override: 89.45%;
+  descent-override: 28.92%;
+  line-gap-override: 0%;
+}
+
+:root {
+  --bg: #f3efe5;
+  --surface: #fffdf7;
+  --surface-2: #ebe5d8;
+  --text: #1a1a1a;
+  --ink: #1a1a1a;
+  --muted: #5b564c;
+  /* Dividers between rows. */
+  --line: #d8d1c1;
+  /* Outlines of inputs and buttons: 3:1 or more against the surface. */
+  --line-strong: #8a8270;
+
+  /* The press stamp. */
+  --accent: #c8102e;
+  --accent-hover: #a50e26;
+  --accent-text: #ffffff;
+  --brand-text: #fffdf7;
+
+  /* Links are ink, underlined. */
+  --link: var(--ink);
+
+  /* The ink strip for what is running now. */
+  --strip-bg: #3b1117;
+  --strip-text: #f3efe5;
+  --strip-muted: #e2c4c4;
+  --strip-track: #5e2a32;
+  /* A stuck download on the strip: ochre that reads on its dark ground. */
+  --strip-warn: #f1d58a;
+
+  --warn-bg: #fbf0d6;
+  --warn-text: #6b4800;
+  --error-bg: #fbe3e6;
+  --error-text: #8f0c22;
+  --info-bg: #e4e9f1;
+  --info-text: #233e66;
+
+  /* Ticket states. */
+  --wanted: #7a5200;
+  --wanted-bg: #fbf0d6;
+  --downloading: #a50e26;
+  --downloading-bg: #fbe3e6;
+  --downloading-fill: #f4b9c1;
+  --imported: #2b6436;
+  --imported-bg: #e3efe3;
+  --ignored: #5b564c;
+  --ignored-bg: #ebe7de;
+  --failed: #b00d26;
+
+  /* Progress is printed in red. */
+  --bar: #c8102e;
+  --bar-track: #f1dcd9;
+  --strip-bar: #ff5f6e;
+
+  /*
+   * Motion (see DESIGN.md, Motion). Things arrive on --ease-out, things that
+   * move across the page (the tab marker, cards re-sorting) on --ease-in-out,
+   * stamps and punches land on --ease-stamp, which overshoots a little.
+   */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-stamp: cubic-bezier(0.2, 1.6, 0.4, 1);
+  /* Press feedback; hover and colour; menus and small things arriving; a
+     page's pieces arriving; a ticket stamped or punched. */
+  --dur-press: 120ms;
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+  --dur-enter: 360ms;
+  --dur-stamp: 420ms;
+
+  /* Shadows: one strength for posters (large, small) and one for menus. */
+  --shadow-poster: 0 6px 20px rgb(0 0 0 / 0.18);
+  --shadow-poster-sm: 0 2px 6px rgb(0 0 0 / 0.18);
+  --shadow-menu: 0 10px 28px rgb(0 0 0 / 0.18);
+
+  --radius: 10px;
+  --radius-sm: 6px;
+
+  /* Saira, heavy: each use sets weight 800. */
+  --display: 'Saira Variable', 'Saira Fallback', 'Arial Black', system-ui, sans-serif;
+  /* Saira at a narrower width; each use sets font-stretch: semi-condensed. */
+  --narrow: 'Saira Variable', 'Saira Fallback', 'Arial Narrow', system-ui, sans-serif;
+  --sans: 'Saira Variable', 'Saira Fallback', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --serif: 'Source Serif 4 Variable', 'Source Serif Fallback', Georgia, 'Times New Roman', serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Height of the phone tab bar, kept clear at the bottom of the page. */
+  --tabbar: 0px;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16140f;
+    --surface: #1f1c17;
+    --surface-2: #2a2620;
+    --text: #efe9dc;
+    --ink: #efe9dc;
+    --muted: #a9a08d;
+    --line: #36312a;
+    --line-strong: #776e5e;
+
+    --accent: #d92c3f;
+    --accent-hover: #e5484d;
+    --accent-text: #ffffff;
+    --brand-text: #fffdf7;
+
+    --strip-bg: #3a1519;
+    --strip-text: #efe9dc;
+    --strip-muted: #dcbcbc;
+    --strip-track: #5a2a30;
+    --strip-warn: #f1d58a;
+
+    --warn-bg: #3a2f14;
+    --warn-text: #f1d58a;
+    --error-bg: #3d1a1a;
+    --error-text: #ff9a9f;
+    --info-bg: #1c2638;
+    --info-text: #a9c4f6;
+
+    --wanted: #e8b25a;
+    --wanted-bg: #3a2f14;
+    --downloading: #ff8a93;
+    --downloading-bg: #3d1a1d;
+    --downloading-fill: #6e2631;
+    --imported: #74c98a;
+    --imported-bg: #1c3222;
+    --ignored: #a9a08d;
+    --ignored-bg: #2a2620;
+    --failed: #ff7b84;
+
+    --bar: #ef4655;
+    --bar-track: #3a2a2a;
+    --strip-bar: #ff5f6e;
+
+    color-scheme: dark;
+  }
+}

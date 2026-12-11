@@ -104,3 +104,23 @@ export function useAction() {
   }, [])
   return { busy: pending !== undefined, pending, error, run }
 }
+
+/**
+ * False on the first render, true from just after it. A list marked with it
+ * (data-settled) animates rows that arrive later, not the rows it opened with.
+ */
+export function useSettled() {
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setSettled(true))
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  return settled
+}
+
+/** Names the browser tab after the page: "Dexter · unified". */
+export function usePageTitle(title: string | undefined) {
+  useEffect(() => {
+    document.title = title ? `${title} · unified` : 'unified'
+  }, [title])
+}

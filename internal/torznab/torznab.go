@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -219,7 +220,7 @@ func parse(ix config.Indexer, body []byte) ([]Release, error) {
 
 	var out []Release
 	for _, it := range f.Items {
-		r := Release{Indexer: ix.Name, Title: it.Title, Size: it.Size, Seeders: -1}
+		r := Release{Indexer: ix.Name, Title: cleanTitle(it.Title), Size: it.Size, Seeders: -1}
 		r.Link = it.Enclosure.URL
 		if r.Link == "" {
 			r.Link = it.Link
@@ -248,6 +249,12 @@ func parse(ix config.Indexer, body []byte) ([]Release, error) {
 		}
 	}
 	return out, nil
+}
+
+// cleanTitle decodes the HTML entities some indexers leave in a release's
+// title ("Subs KINGDOM&nbsp;") and collapses its runs of white space.
+func cleanTitle(title string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(title)), " ")
 }
 
 // Test checks that the indexer answers Torznab requests with this API key,

@@ -1,9 +1,18 @@
 import type { ReactNode } from 'react'
 import type { Item, Progress } from './api'
 import { ProgressBar, StateBadge, stuckReason } from './components'
-import { airDate, rate, timeLeft } from './format'
+import { airDate, plural, rate, timeLeft } from './format'
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+/** When it was last searched for: "Last searched 12:37", or "Last searched 9 Dec, 12:37" before today. */
+function searched(iso: string): string {
+  const d = new Date(iso)
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  if (d.toDateString() === new Date().toDateString()) return `Last searched ${time}`
+  return `Last searched ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${time}`
+}
+
+/** A search's note as a sentence: "No indexers are set up." */
+const sentence = (note: string) => (/[.!?]$/.test(note) ? note : note + '.')
 
 /**
  * An episode's or movie's state, with what is happening to it: the search
@@ -24,7 +33,7 @@ export function ItemStatus({ item, download: p }: { item: Item; download?: Progr
   if (!p.hasInfo) {
     return (
       <Status title={p.name} badge={<StateBadge state="searching" label="Finding peers…" />}>
-        Getting the torrent from {p.peers > 0 ? `${p.peers} peers` : 'peers'}
+        Getting the torrent from {p.peers > 0 ? plural(p.peers, 'peer') : 'peers'}
       </Status>
     )
   }
@@ -48,10 +57,14 @@ export function ItemStatus({ item, download: p }: { item: Item; download?: Progr
 function UpgradeStatus({ item }: { item: Item }) {
   const s = item.search
   const how =
-    s?.state === 'searching' ? 'searching…' : s?.state === 'notFound' ? `${s.note ?? 'nothing better yet'} · ${time(s.at)}` : 'waiting to search'
+    s?.state === 'searching'
+      ? 'Searching…'
+      : s?.state === 'notFound'
+        ? `${sentence(s.note ?? 'Nothing better found yet')} ${searched(s.at)}.`
+        : 'Waiting to search.'
   return (
     <Status title={s?.note} badge={<StateBadge state="imported" />}>
-      Better quality wanted: {how}
+      Better quality wanted. {how}
     </Status>
   )
 }
@@ -68,7 +81,7 @@ function WantedStatus({ item }: { item: Item }) {
   if (s?.state === 'notFound') {
     return (
       <Status title={s.note} badge={<StateBadge state="wanted" />}>
-        {s.note ?? 'Nothing found'} · {time(s.at)}
+        {sentence(s.note ?? 'Nothing found')} {searched(s.at)}.
       </Status>
     )
   }

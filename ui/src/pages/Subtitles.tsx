@@ -1,13 +1,16 @@
 import { useState, type FormEvent } from 'react'
+import { Check, ChevronLeft } from 'lucide-react'
 import { api, type SubtitleResult } from '../api'
 import { Busy, Notice, Spinner } from '../components'
-import { useAction, useData } from '../hooks'
+import { useConfirm } from '../confirm'
+import { useAction, useData, usePageTitle } from '../hooks'
 import { href } from '../router'
 import { languageName, SubtitleProgress, trackKind, useSubtitleJob } from '../subtitles'
 
 export default function SubtitlesPage({ id }: { id: number }) {
   const info = useData(() => api.itemSubtitles(id), [id])
   const action = useAction()
+  const confirm = useConfirm()
   const [lang, setLang] = useState<string>()
   const [other, setOther] = useState('')
   const [saved, setSaved] = useState<string[]>([])
@@ -16,14 +19,27 @@ export default function SubtitlesPage({ id }: { id: number }) {
     () => (lang ? api.searchSubtitles(id, lang) : Promise.resolve(undefined)),
     [id, lang],
   )
+  const mediaId = info.data?.mediaId
+  const media = useData(() => (mediaId ? api.media(mediaId) : Promise.resolve(undefined)), [mediaId])
+  usePageTitle(info.data ? `Subtitles · ${info.data.title}` : 'Subtitles')
 
   if (info.error && !info.data) return <Notice kind="error">{info.error}</Notice>
   if (!info.data) return <Spinner label="Loading…" />
   const s = info.data
   const ready = s.providers.length > 0 && !s.fileGone
 
-  const remove = async (file: string) => {
-    if (!confirm(`Delete ${file}?`)) return
+  const remove = async (file: string, language: string) => {
+    const ok = await confirm({
+      title: `Delete the ${languageName(language)} subtitle?`,
+      body: (
+        <>
+          <code>{file}</code> is deleted. This can't be undone.
+        </>
+      ),
+      confirm: 'Delete subtitle',
+      danger: true,
+    })
+    if (!ok) return
     if (await action.run(() => api.deleteSubtitle(id, file), file)) info.reload()
   }
   const download = async (r: SubtitleResult) => {
@@ -41,40 +57,60 @@ export default function SubtitlesPage({ id }: { id: number }) {
 
   return (
     <>
-      <p>
-        <a className="back" href={href(`/media/${s.mediaId}`)}>
-          ← Back
-        </a>
-      </p>
       <div className="page-head">
-        <h1>Subtitles for {s.title}</h1>
+        <div>
+          <a className="back" href={href(`/media/${s.mediaId}`)}>
+            <ChevronLeft size={16} aria-hidden="true" />
+            Back to {media.data?.title ?? 'the title'}
+          </a>
+          <h1>Subtitles · {s.title}</h1>
+          <p className="muted">
+            <code>{s.file}</code>
+          </p>
+        </div>
+        {s.missing.length > 0 && (
+          <div className="actions">
+            <button className="button primary" disabled={action.busy || job.busy || !ready} onClick={() => job.start({ item: id })}>
+              <Busy on={job.busy} label="Looking…">
+Find missing subtitles
+</Busy>
+            </button>
+          </div>
+        )}
       </div>
-      <p className="muted small">
-        <code>{s.file}</code>
-      </p>
       {s.fileGone && (
         <Notice kind="error">
           The video is no longer at <code>{s.fileGone}</code>. It may have been moved or renamed outside unified. Use
-          “Find files already on disk” on the Library page, or download it again.
+          “Import files already on disk” on the Library page, or download it again.
         </Notice>
       )}
-      {!ready && (
+      {s.providers.length === 0 && (
         <Notice kind="warn">
-          No subtitle site is set up. Add an OpenSubtitles.com or Subdl key in <a href={href('/settings')}>Settings</a>.
+          No subtitle site is set up. Add an OpenSubtitles.com or Subdl key in{' '}
+          <a href={href('/settings/subtitles')}>Settings → Subtitles</a>.
         </Notice>
       )}
       {s.languages.length === 0 && (
         <Notice>
           No subtitle languages are chosen, so none are looked for by themselves. Choose them in{' '}
-          <a href={href('/settings')}>Settings</a>.
+          <a href={href('/settings/subtitles')}>Settings → Subtitles</a>.
         </Notice>
       )}
       {action.error && <Notice kind="error">{action.error}</Notice>}
 
-      <section className="subs-section">
-        <h2>Has</h2>
+      <section aria-labelledby="has-title">
+        <div className="section-head">
+          <h2 id="has-title">Subtitles it has</h2>
+          {s.missing.length > 0 && (
+            <span className="count">Missing: {s.missing.map(languageName).join(', ')}</span>
+          )}
+        </div>
         {s.tracks.length === 0 ? (
-          <p className="muted">No subtitles yet.</p>
+          <p className="subs-none">
+            {s.missing.length > 0
+              ? `None yet. ${s.missing.map(languageName).join(' and ')} ${s.missing.length === 1 ? 'is' : 'are'} wanted.`
+              : 'None yet.'}
+          </p>
         ) : (
           <ul className="subs-list">
             {s.tracks.map((t, i) => (
@@ -82,10 +118,10 @@ export default function SubtitlesPage({ id }: { id: number }) {
                 <span className="sub-chip">{(t.language || '?').toUpperCase()}</span>
                 <span className="subs-what">
                   <strong>{languageName(t.language)}</strong> <span className="muted small">{trackKind(t)}</span>
-                  {t.file && <div className="small muted subs-file">{t.file}</div>}
+                  {t.file && <span className="small muted subs-file"> · {t.file}</span>}
                 </span>
                 {t.file && (
-                  <button className="button small danger" disabled={action.busy} onClick={() => remove(t.file!)}>
+                  <button className="button small danger" disabled={action.busy} onClick={() => remove(t.file!, t.language)}>
                     <Busy on={action.pending === t.file} label="Deleting…">
                       Delete
                     </Busy>
@@ -95,44 +131,33 @@ export default function SubtitlesPage({ id }: { id: number }) {
             ))}
           </ul>
         )}
-        <SubtitleProgress job={job.job} message={job.message} error={job.error} />
-        {s.missing.length > 0 && (
-          <div className="subs-missing">
-            <p>
-              Missing: <strong>{s.missing.map(languageName).join(', ')}</strong>
-            </p>
-            <button className="button primary" disabled={action.busy || job.busy || !ready} onClick={() => job.start({ item: id })}>
-              {job.busy ? 'Looking…' : 'Find missing'}
-            </button>
-          </div>
-        )}
+        <div className="subs-missing">
+          <SubtitleProgress job={job.job} message={job.message} error={job.error} />
+        </div>
       </section>
 
-      <section className="subs-section">
-        <h2>Search</h2>
-        <p className="muted small">
+      <section aria-labelledby="search-title">
+        <div className="section-head">
+          <h2 id="search-title">Search the subtitle sites</h2>
+        </div>
+        <p className="muted small subs-intro">
           Pick a subtitle yourself. One you download replaces a file of the same language and kind.
         </p>
         <div className="subs-langs">
-          {s.languages.map((l) => (
-            <button
-              key={l}
-              type="button"
-              className="pill"
-              aria-pressed={lang === l}
-              aria-selected={lang === l}
-              disabled={!ready}
-              onClick={() => setLang(l)}
-            >
-              {languageName(l)}
-            </button>
-          ))}
+          <div className="pills" role="group" aria-label="Language">
+            {s.languages.map((l) => (
+              <button key={l} type="button" className="pill" aria-pressed={lang === l} disabled={!ready} onClick={() => setLang(l)}>
+                {languageName(l)}
+              </button>
+            ))}
+          </div>
           <form className="subs-other" onSubmit={searchOther}>
             <input
               aria-label="Another language, as a two-letter code"
               placeholder="Other: de"
               maxLength={2}
               value={other}
+              disabled={!ready}
               onChange={(e) => setOther(e.target.value)}
             />
             <button className="button small" disabled={!ready || !/^[a-zA-Z]{2}$/.test(other.trim())}>
@@ -140,6 +165,11 @@ export default function SubtitlesPage({ id }: { id: number }) {
             </button>
           </form>
         </div>
+        {!ready && !lang && (
+          <p className="subs-none">
+            {s.fileGone ? 'Searching needs the video, which is missing.' : 'Searching needs a subtitle site; set one up first.'}
+          </p>
+        )}
         {lang && search.loading && <Spinner label={`Searching for ${languageName(lang)} subtitles…`} />}
         {search.error && <Notice kind="error">{search.error}</Notice>}
         {search.data?.errors.map((e) => (
@@ -148,16 +178,18 @@ export default function SubtitlesPage({ id }: { id: number }) {
           </Notice>
         ))}
         {search.data && !search.loading && search.data.results.length === 0 && (
-          <p className="muted">No {languageName(lang!)} subtitles found.</p>
+          <p className="subs-none">No {languageName(lang!)} subtitles found. Try another language, or look again later.</p>
         )}
         {search.data && search.data.results.length > 0 && (
           <div className="table-wrap">
-            <table className="releases">
+            <table className="releases release-table subs-results">
               <thead>
                 <tr>
                   <th>Subtitle</th>
                   <th className="right">Downloads</th>
-                  <th />
+                  <th>
+                    <span className="visually-hidden">Download</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -165,7 +197,7 @@ export default function SubtitlesPage({ id }: { id: number }) {
                   const key = r.provider + r.id
                   return (
                     <tr key={key} className={r.score < 0 ? 'rejected' : ''}>
-                      <td>
+                      <td className="cell-name">
                         <div className="release-name">{r.release || <span className="muted">No release name</span>}</div>
                         <div className="chips">
                           {r.hashMatch && <span className="chip chip-good">Made for this file</span>}
@@ -175,10 +207,13 @@ export default function SubtitlesPage({ id }: { id: number }) {
                           <span className="muted small">{r.provider}</span>
                         </div>
                       </td>
-                      <td className="right">{r.downloads > 0 ? r.downloads.toLocaleString() : '–'}</td>
-                      <td>
+                      <td className={r.downloads > 0 ? 'right num cell-downloads' : 'right num cell-downloads none'}>{r.downloads > 0 ? r.downloads.toLocaleString('en-GB') : '–'}</td>
+                      <td className="cell-grab">
                         {saved.includes(key) ? (
-                          <span className="grabbed-label">✓ Saved</span>
+                          <span className="grabbed-label">
+                            <Check size={16} aria-hidden="true" />
+                            Saved
+                          </span>
                         ) : (
                           <button className="button small" disabled={action.busy} onClick={() => download(r)}>
                             <Busy on={action.pending === key} label="Downloading…">

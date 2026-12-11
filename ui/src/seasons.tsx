@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Ellipsis } from 'lucide-react'
 import { api, type Item, type MediaDetail, type Progress } from './api'
 import { Busy, Notice } from './components'
-import { airDate, episodeCode, plural } from './format'
+import { useConfirm } from './confirm'
+import { airDate, episodeCode, num, plural } from './format'
 import { ItemStatus } from './itemstate'
 import { useAction } from './hooks'
 import { href } from './router'
 import { SubtitleChips } from './subtitles'
-import { UpgradeButton } from './upgrade'
+import { useUpgrade } from './upgrade'
 
 type Season = MediaDetail['seasons'][number]
 
@@ -19,7 +21,19 @@ function defaultSeason(seasons: Season[]): Season {
   return active.at(-1) ?? regular.at(-1) ?? seasons[0]
 }
 
-/** Season tabs plus the chosen season's episodes. */
+/**
+ * Where TMDB's numbering of a season differs from the library's (TheTVDB's),
+ * said once: "TMDB counts these as S01E29–S01E38".
+ */
+function tmdbNote(episodes: Item[]): string | undefined {
+  const codes = episodes.flatMap((e) => (e.tmdb ? [e.tmdb] : []))
+  if (codes.length === 0) return undefined
+  const range = codes.length === 1 ? codes[0] : `${codes[0]}–${codes.at(-1)}`
+  if (codes.length === episodes.length) return `TMDB counts ${codes.length === 1 ? 'it' : 'these'} as ${range}`
+  return `TMDB counts ${codes.length} of these as ${range}`
+}
+
+/** Season buttons plus the chosen season's episodes. */
 export function ShowSeasons(props: {
   media: MediaDetail
   downloads: Progress[]
@@ -32,20 +46,27 @@ export function ShowSeasons(props: {
   if (media.seasons.length === 0) return <p className="muted">TMDB lists no episodes for this show yet.</p>
   const current = media.seasons.find((s) => s.number === picked) ?? defaultSeason(media.seasons)
 
+  // Many seasons go by number alone, after one label, so they fit on a line or two.
+  const compact = media.seasons.length > 6
   return (
     <>
       {media.seasons.length > 1 && (
-        <div className="pills" role="tablist" aria-label="Season">
+        <div className={compact ? 'pills season-pills compact' : 'pills season-pills'} role="group" aria-label="Season">
+          {compact && (
+            <span className="label season-pills-label" aria-hidden="true">
+              Season
+            </span>
+          )}
           {media.seasons.map((s) => (
             <button
               key={s.number}
               type="button"
-              role="tab"
               className="pill"
-              aria-selected={s.number === current.number}
+              aria-pressed={s.number === current.number}
+              aria-label={compact ? seasonName(s.number) : undefined}
               onClick={() => setPicked(s.number)}
             >
-              {seasonName(s.number)}
+              {compact && s.number > 0 ? s.number : seasonName(s.number)}
             </button>
           ))}
         </div>
@@ -74,20 +95,26 @@ function SeasonPanel(props: {
   const { media, season, downloads, reload, findSubtitles, subtitlesBusy } = props
   const lackingSubs = season.episodes.filter((e) => (e.subtitles?.missing.length ?? 0) > 0).length
   const action = useAction()
+  const confirm = useConfirm()
+  const upgrade = useUpgrade(media, reload, season.number)
   const count = (state: string) => season.episodes.filter((e) => e.state === state).length
   const total = season.episodes.length
   const imported = count('imported')
   const downloading = count('downloading')
   const wanted = count('wanted')
   const ignored = count('ignored')
+  const name = seasonName(season.number)
+  const numbering = tmdbNote(season.episodes)
 
   const summary =
     total > 0 && imported === total
-      ? 'The whole season is in your library'
+      ? total === 1
+        ? 'The episode is in your library'
+        : `All ${plural(total, 'episode')} in your library`
       : [
-          `${imported} of ${plural(total, 'episode')} in library`,
-          downloading > 0 && `${downloading} downloading`,
-          wanted > 0 && `${wanted} wanted`,
+          `${num(imported)} of ${plural(total, 'episode')} in library`,
+          downloading > 0 && `${num(downloading)} downloading`,
+          wanted > 0 && `${num(wanted)} wanted`,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -98,54 +125,84 @@ function SeasonPanel(props: {
   const doing = (key: string) => action.pending === key
 
   const onDisk = imported + downloading
-  const deleteSeason = () => {
+  const deleteSeason = async () => {
     const what = [imported > 0 && plural(imported, 'episode file'), downloading > 0 && plural(downloading, 'download')]
       .filter(Boolean)
       .join(' and ')
-    if (!confirm(`Delete ${what} of ${seasonName(season.number)}? The episodes won't be downloaded again unless you ask for them.`)) return
-    action.run(() => api.deleteSeasonFiles(media.id, season.number), 'delete').then(reload)
+    const ok = await confirm({
+      title: `Delete ${what} of ${name}?`,
+      body: `The episodes won't be downloaded again unless you ask for them. This can't be undone.`,
+      confirm: 'Delete files',
+      danger: true,
+    })
+    if (ok) action.run(() => api.deleteSeasonFiles(media.id, season.number), 'delete').then(reload)
   }
-  const cancelSeason = () => {
+  const cancelSeason = async () => {
     const rest = wanted > 0 ? ` and stop wanting its other ${plural(wanted, 'missing episode')}` : ''
-    if (!confirm(`Cancel the ${plural(downloading, 'downloading episode')} of ${seasonName(season.number)}${rest}? What was downloaded so far is deleted; episodes in your library stay.`)) return
-    action.run(() => api.cancelSeason(media.id, season.number), 'cancel').then(reload)
+    const ok = await confirm({
+      title: `Cancel the ${plural(downloading, 'download')} of ${name}?`,
+      body: `This stops ${downloading === 1 ? 'it' : 'them'}${rest}. What was downloaded so far is deleted; episodes in your library stay.`,
+      confirm: 'Cancel downloads',
+      cancel: 'Keep downloading',
+      danger: true,
+    })
+    if (ok) action.run(() => api.cancelSeason(media.id, season.number), 'cancel').then(reload)
   }
-  const deleteEpisode = (e: Item) => {
-    const what = e.state === 'downloading' ? 'Stop downloading' : 'Delete the file of'
-    if (!confirm(`${what} ${episodeCode(e.season, e.episode)}? It won't be downloaded again unless you ask for it.`)) return
-    action.run(() => api.deleteItemFiles(e.id), `ep${e.id}`).then(reload)
+  const deleteEpisode = async (e: Item) => {
+    const code = episodeCode(e.season, e.episode)
+    const cancel = e.state === 'downloading'
+    const ok = await confirm({
+      title: cancel ? `Stop downloading ${code}?` : `Delete the file of ${code}?`,
+      body: cancel
+        ? `What was downloaded so far is deleted. It won't be downloaded again unless you ask for it.`
+        : `${e.path ? e.path + '. ' : ''}It won't be downloaded again unless you ask for it. This can't be undone.`,
+      confirm: cancel ? 'Stop downloading' : 'Delete file',
+      cancel: cancel ? 'Keep downloading' : undefined,
+      danger: true,
+    })
+    if (ok) action.run(() => api.deleteItemFiles(e.id), `ep${e.id}`).then(reload)
   }
+
+  const more: ReactNode[] = []
+  if (upgrade.count > 0) {
+    more.push(
+      <button key="upgrade" type="button" onClick={upgrade.go}>
+        {upgrade.label}
+      </button>,
+    )
+  }
+  if (findSubtitles && lackingSubs > 0) {
+    more.push(
+      <button key="subs" type="button" disabled={subtitlesBusy} onClick={() => findSubtitles(season.number)}>
+        Find subtitles for {plural(lackingSubs, 'episode')}
+      </button>,
+    )
+  }
+  if (downloading > 0) {
+    more.push(
+      <button key="cancel" type="button" className="danger" onClick={cancelSeason}>
+        Cancel downloads
+      </button>,
+    )
+  }
+  if (onDisk > 0) {
+    more.push(
+      <button key="delete" type="button" className="danger" onClick={deleteSeason}>
+        Delete season files
+      </button>,
+    )
+  }
+  const menuBusy = ['cancel', 'delete'].some(doing) || upgrade.busy
 
   return (
     <div className="season">
       <div className="season-head">
         <div className="season-title">
-          <h3>{seasonName(season.number)}</h3>
-          <p className="muted small">{summary}</p>
+          <h2>{name}</h2>
+          <p className="season-summary">{summary}</p>
+          {numbering && <p className="season-numbering">{numbering}</p>}
         </div>
-        <div className="actions">
-          <a className="button" href={href(`/releases?media=${media.id}&season=${season.number}`)}>
-            Season releases
-          </a>
-          {(media.upgradable[season.number] ?? 0) > 0 && <UpgradeButton media={media} reload={reload} season={season.number} />}
-          {findSubtitles && lackingSubs > 0 && (
-            <button className="button" disabled={subtitlesBusy} onClick={() => findSubtitles(season.number)}>
-              Find subtitles ({plural(lackingSubs, 'episode')})
-            </button>
-          )}
-          {downloading > 0 ? (
-            <button className="button" disabled={action.busy} aria-busy={doing('cancel')} onClick={cancelSeason}>
-              <Busy on={doing('cancel')} label="Cancelling…">
-                Cancel downloads
-              </Busy>
-            </button>
-          ) : (
-            wanted > 0 && (
-              <button className="button" disabled={action.busy} aria-busy={doing('stop')} onClick={() => setSeason(false)}>
-                <Busy on={doing('stop')}>Stop wanting season</Busy>
-              </button>
-            )
-          )}
+        <div className="season-actions">
           {ignored > 0 && (
             <button className="ticket" disabled={action.busy} aria-busy={doing('want')} onClick={() => setSeason(true)}>
               <span className="ticket-stub" aria-hidden="true">
@@ -158,62 +215,177 @@ function SeasonPanel(props: {
               </span>
             </button>
           )}
-          {onDisk > 0 && (
-            <button className="button danger" disabled={action.busy} aria-busy={doing('delete')} onClick={deleteSeason}>
-              <Busy on={doing('delete')} label="Deleting…">
-                Delete season files
-              </Busy>
+          {wanted > 0 && downloading === 0 && (
+            <button className="button" disabled={action.busy} aria-busy={doing('stop')} onClick={() => setSeason(false)}>
+              <Busy on={doing('stop')}>Stop wanting season</Busy>
             </button>
+          )}
+          <a className="button" href={href(`/releases?media=${media.id}&season=${season.number}`)}>
+            Season releases
+          </a>
+          {more.length > 0 && (
+            <MoreMenu label={`More for ${name}`} text="More" busy={menuBusy}>
+              {more}
+            </MoreMenu>
           )}
         </div>
       </div>
-      {action.error && <Notice kind="error">{action.error}</Notice>}
-      <ul className="episodes">
-        {season.episodes.map((e) => (
-          <li key={e.id} className="episode">
-            <span className="ep-code" title={e.tmdb ? `${e.tmdb} on TMDB` : undefined}>
-              {episodeCode(e.season, e.episode)}
-              {e.tmdb && <span className="ep-tmdb">TMDB {e.tmdb}</span>}
-            </span>
-            <span className="ep-title">{e.title || <span className="muted">Title not announced</span>}</span>
-            <span className="ep-date">{airDate(e.airDate) || 'Date TBA'}</span>
-            <span className="ep-state">
-              <ItemStatus item={e} download={downloads.find((p) => p.id === e.downloadId)} />
-            </span>
-            <span className="ep-subs">
-              <SubtitleChips subtitles={e.subtitles} />
-            </span>
-            <span className="ep-actions">
-              {e.state === 'ignored' && (
-                <button className="button small" disabled={action.busy} onClick={() => setEpisode(e, true)}>
-                  <Busy on={doing(`ep${e.id}`)}>Download</Busy>
-                </button>
-              )}
-              {e.state === 'wanted' && (
-                <button className="button small" disabled={action.busy} onClick={() => setEpisode(e, false)}>
-                  <Busy on={doing(`ep${e.id}`)}>{e.path ? 'Keep this file' : 'Stop wanting'}</Busy>
-                </button>
-              )}
-              {(e.state === 'imported' || e.state === 'downloading') && (
-                <button className="button small danger" disabled={action.busy} onClick={() => deleteEpisode(e)}>
-                  <Busy on={doing(`ep${e.id}`)} label={e.state === 'downloading' ? 'Cancelling…' : 'Deleting…'}>
-                    {e.state === 'downloading' ? 'Cancel' : 'Delete'}
-                  </Busy>
-                </button>
-              )}
-              {e.subtitles && (
-                <a className="link" href={href(`/subtitles/${e.id}`)}>
-                  Subtitles
-                </a>
-              )}
-              <a className="link" href={href(`/releases?media=${media.id}&season=${e.season}&episode=${e.episode}`)}>
-                Releases
-              </a>
-            </span>
-          </li>
-        ))}
+      {(action.error || upgrade.error) && <Notice kind="error">{action.error ?? upgrade.error}</Notice>}
+      <ul className="episodes stagger">
+        {season.episodes.map((e) => {
+          const code = episodeCode(e.season, e.episode)
+          const date = airDate(e.airDate) || 'Date not announced'
+          return (
+            <li key={e.id} className="episode">
+              <span className="ep-code" title={e.tmdb ? `${e.tmdb} on TMDB` : undefined}>
+                {code}
+              </span>
+              <span className="ep-title">
+                <span className="ep-name">{e.title || <span className="muted">Title not announced</span>}</span>
+                <span className="ep-when" aria-hidden="true">
+                  {date}
+                </span>
+              </span>
+              <span className="ep-date">{date}</span>
+              <span className="ep-status">
+                <ItemStatus item={e} download={downloads.find((p) => p.id === e.downloadId)} />
+                <SubtitleChips subtitles={e.subtitles} />
+              </span>
+              <span className="ep-actions">
+                {e.state === 'ignored' && (
+                  <button className="button quiet small" disabled={action.busy} onClick={() => setEpisode(e, true)}>
+                    <Busy on={doing(`ep${e.id}`)}>Download</Busy>
+                  </button>
+                )}
+                {e.state === 'wanted' && (
+                  <button className="button quiet small" disabled={action.busy} onClick={() => setEpisode(e, false)}>
+                    <Busy on={doing(`ep${e.id}`)}>{e.path ? 'Keep this file' : 'Stop wanting'}</Busy>
+                  </button>
+                )}
+                <MoreMenu label={`More for ${code}`} busy={(e.state === 'imported' || e.state === 'downloading') && doing(`ep${e.id}`)}>
+                  <a href={href(`/releases?media=${media.id}&season=${e.season}&episode=${e.episode}`)}>Releases</a>
+                  {e.subtitles && <a href={href(`/subtitles/${e.id}`)}>Subtitles</a>}
+                  {(e.state === 'imported' || e.state === 'downloading') && (
+                    <button type="button" className="danger" disabled={action.busy} onClick={() => deleteEpisode(e)}>
+                      {e.state === 'downloading' ? 'Stop downloading' : 'Delete file'}
+                    </button>
+                  )}
+                </MoreMenu>
+              </span>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
 }
 
+/**
+ * A button that opens a short list of less used actions under it. It closes
+ * on Escape (focus goes back to the button), a click outside, tabbing away,
+ * or once an action is picked. Opened from the keyboard, the first action has
+ * the focus, and arrow keys move between them.
+ */
+export function MoreMenu(props: { label: string; text?: string; busy?: boolean; children: ReactNode }) {
+  const { label, text, busy, children } = props
+  const [open, setOpen] = useState(false)
+  // How far to move the list right so it stays on the screen.
+  const [shift, setShift] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const id = useId()
+
+  const items = () => [...(list.current?.querySelectorAll<HTMLElement>('a, button:not(:disabled)') ?? [])]
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      button.current?.focus()
+    }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  // It hangs from the button's right edge, unless that runs off the screen.
+  useLayoutEffect(() => {
+    if (!open) {
+      setShift(0)
+      return
+    }
+    const r = list.current?.getBoundingClientRect()
+    if (r && r.left < 8) setShift(8 - r.left)
+  }, [open])
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+    const all = items()
+    if (all.length === 0) return
+    e.preventDefault()
+    const at = all.indexOf(document.activeElement as HTMLElement)
+    const next =
+      e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : e.key === 'ArrowDown' ? (at + 1) % all.length : (at - 1 + all.length) % all.length
+    all[next].focus()
+  }
+
+  /** Opens it; from the keyboard, with the first action focused. */
+  const show = (focusFirst: boolean) => {
+    setOpen(true)
+    if (focusFirst) requestAnimationFrame(() => items()[0]?.focus())
+  }
+
+  return (
+    <div
+      className="more"
+      ref={root}
+      onKeyDown={open ? onKeyDown : undefined}
+      onBlur={(e) => {
+        // Tabbing out closes it; a click elsewhere is handled above.
+        if (e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) setOpen(false)
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className={text ? 'button more-button' : 'button quiet small more-button'}
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={label}
+        onClick={(e) => (open ? setOpen(false) : show(e.detail === 0))}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' && !open) {
+            e.preventDefault()
+            show(true)
+          }
+        }}
+      >
+        {busy ? <span className="spinner spinner-inline" aria-hidden="true" /> : <Ellipsis size={18} aria-hidden="true" />}
+        {text}
+      </button>
+      <div
+        ref={list}
+        id={id}
+        className="more-list"
+        style={shift ? { transform: `translateX(${shift}px)` } : undefined}
+        hidden={!open}
+        onClick={(e) => {
+          if (!(e.target as Element).closest('a, button')) return
+          // Back on the button, so a dialog the action opens returns the focus there.
+          setOpen(false)
+          button.current?.focus()
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
