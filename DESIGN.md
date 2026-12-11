@@ -302,7 +302,7 @@ The paper is flat. Structure comes from rules (a 3px double ink rule under every
 **Shadow Vocabulary:**
 - **Lead poster** (`0 6px 20px rgb(0 0 0 / 0.18)`): the front-page lead poster and the media hero poster.
 - **Small poster** (`0 2px 6px rgb(0 0 0 / 0.2)`): posters on ticket stubs and in add results.
-- **Card lift** (`0 4px 14px rgb(0 0 0 / 0.08)`): a title card on hover only.
+- **Card lift** (`filter: drop-shadow(0 8px 12px rgb(0 0 0 / 0.12))` with a 3px rise): a title card under a fine pointer only.
 - **Floating menu** (`0 10px 28px rgb(0 0 0 / 0.18)`): search results and the More menu, always with a 1.5px ink border.
 - **Dialog** (`0 18px 48px rgb(0 0 0 / 0.28)`): the confirm dialog, over a `rgb(22 20 15 / 0.45)` backdrop.
 
@@ -338,7 +338,7 @@ Filters are a wrapping row of 40px pills (1.5px outline, 999px radius, 14px/600)
 44px, 8px radius, 1.5px Strong Rule border on White Paper, red caret; hover and focus ink the border. Field labels are 13px/600 above the control. Checkboxes and radios take the ink accent.
 
 ### The state ticket (signature)
-`<StateBadge state label percent>`: 24px high, 12px semi-condensed capitals at 0.06em, tabular numbers, notched ends. States: `wanted` booked, `searching` booked with a pulsing dot, `queued` dashed grey, `downloading` printing (pass `percent` and the blue ink fills to it, animated over 0.6s), `imported`/`done` punched, `ignored` unused, `failed` torn. The label always names the state.
+`<StateBadge state label percent>`: 24px high, 12px semi-condensed capitals at 0.06em, tabular numbers, notched ends. States: `wanted` booked, `searching` booked with a pulsing dot, `queued` dashed grey, `downloading` printing (pass `percent` and the ink fills to it, animated over 0.6s), `imported`/`done` punched, `ignored` unused, `failed` torn. The label always names the state. A ticket whose state changes while in view arrives in its own way (see Motion).
 
 ### Title card (signature)
 A library title as a cinema ticket: an 84px stub (72px on phones) holding the poster on a state-tinted ground (booked wash when wanted, second-ink wash when downloading, a greyed poster when not wanted), a dashed tear line with notches top and bottom, and a body with the serif title, a 13px meta line and the state ticket. The whole card is the link; a 4px second-ink progress line runs along the bottom while it downloads. Hover inks the border and adds the card lift.
@@ -353,7 +353,7 @@ The latest arrivals as a front page under the Now strip: a lead story (180px pos
 Panels are white-paper sheets (1px Hairline, 10px radius, 18px 20px padding, 14px gap) whose heading is always the serif card heading. Lists are one sheet with hairline-divided rows (10px 16px). Release tables put semi-condensed muted column labels over a 2px ink rule, 10px 12px cells, the grabbed row in Ledger Wash, rejected rows muted.
 
 ### Navigation
-Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search (ink-bordered input with a `/` hint and a results menu) and, at the right end of the tabs, the transfer rates in second ink and the VPN status. Tabs: semi-condensed 16px capitals, muted until current, the current one underlined with a 4px ink bar. On phones the tabs become a fixed bottom bar of five icon-over-label buttons with a 3px ink bar above the current one; the running count sits on the Activity icon.
+Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search (ink-bordered input with a `/` hint and a results menu) and, at the right end of the tabs, the transfer rates in second ink and the VPN status. Tabs: semi-condensed 16px capitals, muted until current, the current one underlined with a 4px red mark. On phones the tabs become a fixed bottom bar of five icon-over-label buttons with a 3px red mark above the current one; the running count sits on the Activity icon. The mark is one element for the whole row that slides to the tab that becomes current (see Motion).
 
 ### Notices and feedback
 `<Notice kind>` in info (second-ink wash), warn and error tints with a faint border; errors use `role="alert"`, others `role="status"`. Spinners are 16px ink rings; while data reloads, old content dims to 50% rather than moving. Empty states teach: a centred h2 naming what is missing, a sentence on how to get it, and the action.
@@ -364,6 +364,35 @@ Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search
 ### Disclosures
 `<summary>` uses the app's own chevron (a 6px rotated corner that turns 90 degrees over 150ms), never the browser triangle. Menus (More) are ink-bordered white sheets whose destructive items sit below a hairline in Torn Red.
 
+## Motion
+
+The paper is alive: pages come in, tickets are printed, punched and torn in front of you, and everything you press gives a little under the finger. Motion carries state or feedback, and it never stands between the owner and the next click: nothing blocks input, anything on a frequent path settles within about 400ms, and what the keyboard does is instant.
+
+### Tokens (`tokens.css`)
+- **`--ease-out`** `cubic-bezier(0.23, 1, 0.32, 1)`: things arriving and responding (entrances, presses, menus, progress).
+- **`--ease-in-out`** `cubic-bezier(0.77, 0, 0.175, 1)`: things travelling across the page (the tab mark, tickets re-sorting).
+- **`--ease-stamp`** `cubic-bezier(0.2, 1.6, 0.4, 1)`: stamps and punches, which overshoot and land.
+- **`--dur-press`** 120ms (press feedback), **`--dur-fast`** 160ms (hover and colour), **`--dur-base`** 220ms (menus, notices, the dialog, the page fade), **`--dur-enter`** 360ms (a piece of a page coming in), **`--dur-stamp`** 420ms (a ticket stamped or punched). Progress follows data over 600ms.
+
+### What moves, and why
+- **Between pages.** A new path comes in through a view transition (`router.ts`, where the browser has them): the old page fades out in 70ms, the new one fades in over 220ms, and only the page fades; its own pieces bring the movement. The masthead holds still. Filters (query changes) never transition the page.
+- **The tab mark.** One red mark slides to the tab that becomes current over 280ms on `--ease-in-out` (`useTabMarker` in `App.tsx`; a `scaleX` on desktop, where tabs differ in width, a translate on the phone's equal tabs). It is placed without sliding on load and when fonts or the window change the tabs' size. On phones the new tab's icon pops (`--ease-stamp`), and an icon gives (scale 0.86) under the thumb.
+- **A page's pieces coming in**, the first time a view shows its data: a rise (fade and a 3 to 16px lift on `--ease-out`, `--dur-enter`) with gaps that shrink down the group (45, 40, 35… ms, capped at 256ms) so it reads as one wave. Library: Now strip, then the lead poster laid down on the page (a slide and a 4° turn that flattens, 460ms), its story, the briefs, the shelf head and the tickets. A title's page: poster laid down, title, facts and actions, then the season. Activity: the machinery line, downloads, queue, seeds. History days, calendar days, Discover posters, settings sections and storage folders come in the same way, as do empty states.
+- **Two ways in.** `.stagger` animates children as they are inserted, for lists that never reorder by themselves (so "Show older" days and a new page of posters come in too). `data-enter` (from `useEntrance`) is on for 1.2s after a view first shows its content; `.enter` and `.enter-each` inside it animate only then, for views that the 3 to 10 second status poll re-renders and reorders, which must not come in again.
+- **Picking a season** brings in the season as one piece and prints its episodes onto the sheet quickly (260ms each, gaps halved).
+- **Filtering or sorting the shelf** (`useFlip`): tickets that stay glide to their new places (380ms, `--ease-in-out`), those that join rise in a few at a time, those that leave go at once. Only cards on screen move, and a second change mid-glide starts from where the cards are.
+- **Tickets changing state in view.** Booked and others are stamped on (a scale from 0.88, 220ms). Punched (in library) thumps down from 1.18 and a 5° tilt as its hole is punched through (the mask hole grows from nothing, overshoots and settles, `--dur-stamp`); the title card around it gives a small bump, and a "New" stamp is pressed on the stub. Printing (downloading) prints from empty to its percentage. Torn (failed) shudders.
+- **Progress.** Bars, the title card's progress line and the printing ticket are full-width fills slid or scaled with `transform` (600ms `--ease-out`), and fill from empty when they first show. While bytes move a sheen runs along the bar (1.8s loop). Numbers that change while on screen count to their new value (`CountUp`: pill counts, section counts, the dateline, the Now strip's percentages) in tabular figures; screen readers get only the final value. The Activity count badge pops when it changes.
+- **Feedback.** Buttons scale to 0.97 under a press (`--dur-press`), pills to 0.95, icon buttons to 0.92; colours change over `--dur-fast`. A pill just chosen settles in from 0.94. On a fine pointer a title card lifts 3px with a drop-shadow and its poster tips 2.5°, front-page and Discover posters lift, and the wordmark tips 2°.
+- **Things that open.** The search menu drops 4px into place in 140ms (fast, as it opens with the field, by key as often as not); the More menu grows from its button's corner (160ms); the confirm dialog rises from 10px and 0.96 over 220ms with its backdrop fading, and closes at once; the phone's search field drops in; notices and the offline bar slide down 4px. A spinner only shows after 200ms, so a quick load shows none.
+- **Alive while something happens.** The searching ticket's dot pulses, the download arrow beside the rates drips, the VPN-down dot rings out, the save bar rises from the bottom edge.
+
+### Reduced motion
+Under `prefers-reduced-motion: reduce` there is no view transition, no slide, lift, tilt, scale or glide, and no stagger: groups fade in together (200ms), state changes fade (150ms), the tab mark and progress jump, numbers change at once, and loops (sheen, drip, alarm ring, searching dot) stop. The spinner still turns, slowly.
+
+### Performance
+Everything moves on `transform`, the individual transform properties, `opacity`, or a compositor-friendly `filter` (the card's drop-shadow). The two exceptions are small and rare: the punched ticket's hole (a mask radius on a 24px element, 420ms) and colour transitions. Delays live on each element (`--d`, `--d0`), never on a parent driving its children, and count-ups write to the DOM directly, not through React state.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -373,7 +402,8 @@ Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search
 - **Do** open each page with `.page-head`: one h1, an optional one-line muted facts paragraph, actions at the right, a 3px double ink rule beneath.
 - **Do** ask before anything that cannot be undone with `useConfirm()`, naming the object in the title and the cost in the body.
 - **Do** keep every touch target at least 44px under `pointer: coarse`, and keep bottom-sticky elements at `bottom: var(--tabbar)`.
-- **Do** keep motion to 150 to 250ms for state changes and feedback (progress fills follow data over 600ms), and give every animation a `prefers-reduced-motion: reduce` fallback.
+- **Do** move things with the Motion tokens (`--ease-*`, `--dur-*`) on `transform`, the individual `translate`/`scale`/`rotate` properties and `opacity`; keep anything on a frequent path at or under 400ms, and give every animation a `prefers-reduced-motion: reduce` fallback (a fade, or nothing).
+- **Do** bring a list in with `.stagger` when it never reorders by itself, and with `data-enter` + `.enter`/`.enter-each` (`useEntrance`) when the polled status reorders it.
 - **Do** take every colour from `tokens.css`, so dark mode follows from the tokens.
 
 ### Don't:
@@ -386,3 +416,5 @@ Masthead: wordmark, dateline (today's date and news; a VPN alarm in red), search
 - **Don't** use `role="tab"` for filters; pills take `aria-pressed` or `aria-current`.
 - **Don't** shadow panels, lists, tables or the Now strip; separate them with rules and tone.
 - **Don't** hard-code colours in area stylesheets.
+- **Don't** animate what the keyboard does (arrow keys in the search menu, `/`, Escape), let anything entering block a click, or let data that polls in re-run an entrance.
+- **Don't** animate `width`, `height`, `top`, `left`, margins or padding; progress fills are full-width layers slid with `transform`.
