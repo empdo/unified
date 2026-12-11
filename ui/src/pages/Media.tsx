@@ -5,6 +5,7 @@ import { Busy, Notice, Poster, Spinner } from '../components'
 import { useConfirm } from '../confirm'
 import { plural } from '../format'
 import { useAction, useData, usePageTitle } from '../hooks'
+import { useEntrance } from '../motion'
 import { href, navigate } from '../router'
 import { ItemStatus } from '../itemstate'
 import { ShowSeasons } from '../seasons'
@@ -22,6 +23,9 @@ export default function MediaPage({ id }: { id: number }) {
   const downloads = useActiveByMedia().get(id) ?? []
   const subs = useSubtitleJob(media.data ? id : undefined, media.data?.subtitleJob, media.reload)
   usePageTitle(media.data?.title)
+  const ready = !!media.data && !!status && !(profiles.loading && !profiles.data && !profiles.error)
+  // Another title (a link from its page to another) comes in like a new page.
+  const entering = useEntrance(ready && id)
 
   if (media.error && !media.data) return <Notice kind="error">{media.error}</Notice>
   // With the status too: a running download's progress and ticket are part of the first layout.
@@ -30,18 +34,20 @@ export default function MediaPage({ id }: { id: number }) {
   const movie = m.movie
 
   return (
-    <>
+    <div className="media-page" data-enter={entering || undefined}>
       <a className="back" href={href('/')}>
         <ChevronLeft size={16} aria-hidden="true" />
         Back to Library
       </a>
       <header className="hero">
-        <Poster src={m.poster} title={m.title} size="lg" />
-        <div className="hero-head">
+        <div className="hero-poster enter">
+          <Poster src={m.poster} title={m.title} size="lg" />
+        </div>
+        <div className="hero-head enter">
           <h1 className={m.title.length > 60 ? 'long' : undefined}>{m.title}</h1>
           <p className="hero-facts">{facts(m)}</p>
         </div>
-        <div className="hero-body">
+        <div className="hero-body enter">
           {m.overview && <Overview text={m.overview} />}
           {movie && <MovieStatus item={movie} download={downloads.find((p) => p.id === movie.downloadId) ?? downloads[0]} />}
           <ProfileSelect media={m} profiles={profiles.data ?? []} reload={media.reload} />
@@ -73,7 +79,7 @@ export default function MediaPage({ id }: { id: number }) {
         </section>
       )}
       <MediaHistory media={m.id} title={m.title} />
-    </>
+    </div>
   )
 }
 

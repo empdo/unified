@@ -50,6 +50,8 @@ code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+/* A number that counts (CountUp in motion.tsx): holds its hidden final figure. */
+.countup { position: relative; }
 
 /* Controls */
 
@@ -89,12 +91,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
   justify-content: center;
   gap: 8px;
   text-decoration: none;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease, scale var(--dur-press) var(--ease-out);
   touch-action: manipulation;
   user-select: none;
 }
 .button:hover:not(:disabled) { background: var(--surface-2); border-color: var(--ink); text-decoration: none; }
-.button:active:not(:disabled) { transform: translateY(1px); }
+/* Pressed: the button gives a little under the finger, and springs back on release. */
+.button:active:not(:disabled) { scale: 0.97; }
 .button svg { flex: none; }
 /* The one main action on a page. */
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
@@ -145,8 +148,10 @@ button.icon {
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
+  transition: border-color var(--dur-fast) ease, scale var(--dur-press) var(--ease-out);
 }
 button.icon:hover:not(:disabled) { border-color: var(--ink); }
+button.icon:active:not(:disabled) { scale: 0.92; }
 button.icon:disabled { opacity: 0.35; cursor: default; }
 
 .segmented {
@@ -166,6 +171,7 @@ button.icon:disabled { opacity: 0.35; cursor: default; }
   padding: 0 14px;
   min-height: 41px;
   cursor: pointer;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 .segmented button + button { border-left: 1px solid var(--line); }
 .segmented button[aria-checked="true"], .segmented button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
@@ -188,8 +194,13 @@ button.icon:disabled { opacity: 0.35; cursor: default; }
   gap: 8px;
   text-decoration: none;
   touch-action: manipulation;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease, scale var(--dur-press) var(--ease-out);
 }
 .pill:hover { border-color: var(--ink); text-decoration: none; }
+.pill:active { scale: 0.95; }
+/* The pill just chosen fills with ink and settles. */
+.pill[aria-pressed="true"], .pill[aria-current="page"] { animation: pill-pick var(--dur-base) var(--ease-out); }
+@keyframes pill-pick { from { scale: 0.94; } }
 .pill[aria-selected="true"], .pill[aria-current="page"], .pill[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .pill .count { font-weight: 500; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .pill[aria-pressed="true"] .count, .pill[aria-current="page"] .count, .pill[aria-selected="true"] .count { opacity: 1; }
@@ -241,7 +252,8 @@ details[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px; 
 
 /* Feedback */
 
-.notice { padding: 12px 16px; border-radius: var(--radius); margin: 0 0 16px; font-size: 14px; border: 1px solid transparent; }
+.notice { padding: 12px 16px; border-radius: var(--radius); margin: 0 0 16px; font-size: 14px; border: 1px solid transparent; animation: notice-in var(--dur-base) var(--ease-out); }
+@keyframes notice-in { from { opacity: 0; translate: 0 -4px; } }
 .notice-info { background: var(--info-bg); color: var(--info-text); }
 .notice-warn { background: var(--warn-bg); color: var(--warn-text); border-color: color-mix(in srgb, var(--warn-text) 20%, transparent); }
 .notice-error { background: var(--error-bg); color: var(--error-text); border-color: color-mix(in srgb, var(--error-text) 25%, transparent); }
@@ -250,6 +262,8 @@ details[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px; 
 .notice > :last-child { margin-bottom: 0; }
 
 .spinner-row { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 24px 0; }
+/* A quick load shows no spinner at all: it fades in only once the wait is noticeable. */
+.spinner-row { animation: fade-in var(--dur-base) ease-out 200ms backwards; }
 .spinner {
   width: 16px;
   height: 16px;
@@ -288,9 +302,9 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
  */
 .tk {
   --notch: 5px;
+  --hole-r: 3.5px;
   /* Opaque: no hole. The punched ticket sets it clear. */
   --hole: #000;
-  --p: 0%;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -308,20 +322,30 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
   -webkit-mask:
     radial-gradient(circle var(--notch) at 0 50%, #0000 96%, #000),
     radial-gradient(circle var(--notch) at 100% 50%, #0000 96%, #000),
-    radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%, var(--hole) 96%, #000);
+    radial-gradient(circle var(--hole-r) at calc(var(--notch) + 7px) 50%, var(--hole) 96%, #000);
   -webkit-mask-composite: source-in, source-in;
   mask:
     radial-gradient(circle var(--notch) at 0 50%, #0000 96%, #000),
     radial-gradient(circle var(--notch) at 100% 50%, #0000 96%, #000),
-    radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%, var(--hole) 96%, #000);
+    radial-gradient(circle var(--hole-r) at calc(var(--notch) + 7px) 50%, var(--hole) 96%, #000);
   mask-composite: intersect;
 }
 .tk-booked { color: var(--wanted); background: var(--wanted-bg); border-color: var(--wanted); border-style: dashed; }
 .tk-printing {
   color: var(--downloading);
-  background: linear-gradient(to right, var(--downloading-fill) var(--p), var(--downloading-bg) var(--p));
+  background: var(--downloading-bg);
   border-color: color-mix(in srgb, var(--downloading) 45%, transparent);
-  transition: --p 0.6s;
+}
+/* The ink printed so far: a layer under the words, scaled to --f (0 to 1), so it moves on the compositor. */
+.tk-printing::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--downloading-fill);
+  transform-origin: left center;
+  transform: scaleX(var(--f, 0));
+  transition: transform 0.6s var(--ease-out);
 }
 .tk-punched { --hole: #0000; color: var(--bg); background: var(--ink); border-color: var(--ink); padding-left: calc(var(--notch) + 16px); }
 .tk-unused { color: var(--ignored); background: transparent; border-color: var(--line-strong); }
@@ -336,10 +360,30 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
   animation: tk-pulse 0.9s ease-in-out infinite alternate;
 }
 @keyframes tk-pulse { from { opacity: 1; } to { opacity: 0.2; } }
-@property --p { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
-/* A state change in view: the new ticket is stamped on. */
-.tk-changed { animation: tk-change 220ms var(--ease-out); }
+@property --hole-r { syntax: '<length>'; inherits: false; initial-value: 3.5px; }
+/*
+ * A state change in view (tk-changed): the new ticket is stamped on. Each
+ * condition arrives its own way: a punched ticket thumps down as its hole is
+ * punched through, a printing one prints from empty, a torn one shudders.
+ */
+.tk-changed { animation: tk-change var(--dur-base) var(--ease-out); }
 @keyframes tk-change { from { opacity: 0.3; scale: 0.88; } }
+.tk-changed.tk-punched { animation: tk-punch var(--dur-stamp) var(--ease-stamp); }
+@keyframes tk-punch {
+  0% { opacity: 0.4; scale: 1.18; rotate: -5deg; --hole-r: 0px; }
+  55% { --hole-r: 0px; }
+  70% { --hole-r: 4.5px; }
+  100% { --hole-r: 3.5px; }
+}
+.tk-changed.tk-printing::before { animation: tk-print 0.6s var(--ease-out); }
+@keyframes tk-print { from { transform: scaleX(0); } }
+.tk-changed.tk-torn { animation: tk-tear 360ms var(--ease-out); }
+@keyframes tk-tear {
+  0% { opacity: 0.4; translate: 0 0; }
+  20% { opacity: 1; translate: -3px 0; rotate: -2deg; }
+  45% { translate: 3px 0; rotate: 1.5deg; }
+  70% { translate: -1.5px 0; rotate: 0deg; }
+}
 
 /* "Download whole season": the big admission ticket, with a torn-off stub. */
 .ticket {
@@ -386,11 +430,27 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
 /* The mask clips anything outside the ticket, so the focus ring goes inside. */
 .ticket:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-text), inset 0 0 0 4px var(--accent); }
 
-/* Progress, printed in the second ink. */
+/*
+ * Progress, printed in red. The fill is full width, slid in from the left as
+ * far as it got (transform, so it runs on the compositor), and fills from
+ * empty when it first shows.
+ */
 .bar { height: 8px; background: var(--bar-track); border-radius: 4px; overflow: hidden; }
-.bar > div { height: 100%; background: var(--bar); border-radius: 4px; transition: width 0.6s; }
+.bar > div {
+  position: relative; height: 100%; background: var(--bar); border-radius: 4px; overflow: hidden;
+  transform: translateX(calc(var(--p, 0%) - 100%));
+  transition: transform 0.6s var(--ease-out);
+  @starting-style { transform: translateX(-100%); }
+}
+/* Bytes moving: a sheen runs along the printed part. */
+.bar-live > div::after {
+  content: ""; position: absolute; inset: 0; width: 45%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.32), transparent);
+  animation: sheen 1.8s var(--ease-in-out) infinite;
+}
+@keyframes sheen { from { translate: -100% 0; } to { translate: 230% 0; } }
 /* Busy, with no progress to show. */
-.bar-indeterminate > div { width: 30%; animation: bar-slide 1.4s ease-in-out infinite; }
+.bar-indeterminate > div { width: 30%; transform: none; transition: none; animation: bar-slide 1.4s ease-in-out infinite; }
 /* Moved with transform (the bar is 30% wide: -100% to 333% crosses the track), not margin, so it doesn't lay out every frame. */
 @keyframes bar-slide { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
 
@@ -405,10 +465,16 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
   /* Still turning, so busy still reads, but slowly. */
   .spinner { animation-duration: 2.4s; }
   .tk-searching::after { animation: none; }
-  .tk-printing { transition: none; }
-  .tk-changed { animation: fade-in 150ms ease-out; }
+  .tk-printing::before { transition: none; }
+  .tk-changed, .tk-changed.tk-punched, .tk-changed.tk-torn { animation: fade-in 150ms ease-out; }
+  .tk-changed.tk-printing::before { animation: none; }
+  .bar-live > div::after { animation: none; display: none; }
   .ticket, .ticket:hover:not(:disabled), .ticket:active:not(:disabled) { transform: none; transition: none; }
-  .button { transition: none; }
+  .button, .pill, button.icon, .segmented button { transition: none; }
+  .button:active:not(:disabled), .pill:active, button.icon:active:not(:disabled) { scale: none; }
+  .pill[aria-pressed="true"], .pill[aria-current="page"] { animation: none; }
+  .notice { animation: fade-in 150ms ease-out; }
+  .spinner-row { animation: fade-in 150ms ease-out 200ms backwards; }
 }
 
 /* Page layout */
@@ -500,9 +566,10 @@ table { width: 100%; border-collapse: collapse; }
 .confirm h2 { font: 700 20px/1.25 var(--serif); letter-spacing: 0; border: none; padding: 0; margin: 0; }
 .confirm p { margin: 0; color: var(--muted); }
 .confirm .actions { justify-content: flex-end; margin-top: 6px; }
-.confirm[open] { animation: confirm-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1); }
-.confirm[open]::backdrop { animation: fade-in 180ms var(--ease-out); }
-@keyframes confirm-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+.confirm[open] { animation: confirm-in var(--dur-base) var(--ease-out); }
+.confirm[open]::backdrop { animation: fade-in var(--dur-base) var(--ease-out); }
+/* Rises into the middle of the screen; closing is instant, as the answer is already given. */
+@keyframes confirm-in { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
 @keyframes fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .confirm[open] { animation: fade-in 150ms ease-out; } .confirm[open]::backdrop { animation: none; } }
 
@@ -515,6 +582,42 @@ table { width: 100%; border-collapse: collapse; }
   transition: opacity 200ms var(--ease-out), translate 200ms var(--ease-out);
   @starting-style { opacity: 0; translate: 0 6px; }
 }
+/*
+ * A page's pieces coming in. Two ways in, one motion (rise: a fade and a
+ * short lift on --ease-out), with gaps that shrink down the group so it
+ * reads as one wave rather than a queue, capped so the 20th item doesn't wait:
+ *   .stagger         its children come in when they are inserted: lists that
+ *                    don't reorder by themselves (days, episodes, posters,
+ *                    settings sections). Appended items come in too.
+ *   [data-enter]     only during a view's first moment (useEntrance in
+ *                    motion.tsx), for views the polled status reorders, which
+ *                    must not come in again every few seconds: .enter on a
+ *                    piece, .enter-each on a list whose items come in in turn.
+ * Each item may set --rise (distance) and --d0 (where its group starts).
+ */
+@keyframes rise { from { opacity: 0; translate: 0 var(--rise, 10px); } }
+/* A poster laid down on the paper: it slides in, turning flat as it lands. */
+@keyframes lay-poster { from { opacity: 0; translate: -18px 6px; rotate: -4deg; } }
+.stagger > *, [data-enter] .enter-each > *, [data-enter] .enter {
+  animation: rise var(--dur-enter) var(--ease-out) backwards;
+  animation-delay: calc(var(--d0, 0ms) + var(--d, 0ms));
+}
+.stagger > :nth-child(2), [data-enter] .enter-each > :nth-child(2) { --d: 45ms; }
+.stagger > :nth-child(3), [data-enter] .enter-each > :nth-child(3) { --d: 85ms; }
+.stagger > :nth-child(4), [data-enter] .enter-each > :nth-child(4) { --d: 120ms; }
+.stagger > :nth-child(5), [data-enter] .enter-each > :nth-child(5) { --d: 150ms; }
+.stagger > :nth-child(6), [data-enter] .enter-each > :nth-child(6) { --d: 175ms; }
+.stagger > :nth-child(7), [data-enter] .enter-each > :nth-child(7) { --d: 195ms; }
+.stagger > :nth-child(8), [data-enter] .enter-each > :nth-child(8) { --d: 212ms; }
+.stagger > :nth-child(9), [data-enter] .enter-each > :nth-child(9) { --d: 226ms; }
+.stagger > :nth-child(10), [data-enter] .enter-each > :nth-child(10) { --d: 238ms; }
+.stagger > :nth-child(11), [data-enter] .enter-each > :nth-child(11) { --d: 248ms; }
+.stagger > :nth-child(n + 12), [data-enter] .enter-each > :nth-child(n + 12) { --d: 256ms; }
+/* An empty state is rare and teaches: its heading, sentence and actions come in one after another. */
+.empty > * { animation: rise var(--dur-enter) var(--ease-out) backwards; }
+.empty > :nth-child(2) { animation-delay: 60ms; }
+.empty > :nth-child(3) { animation-delay: 110ms; }
+
 /* Something the user just opened: a section under its button. */
 .opens {
   transition: opacity 180ms var(--ease-out), translate 180ms var(--ease-out);
@@ -522,6 +625,8 @@ table { width: 100%; border-collapse: collapse; }
 }
 @media (prefers-reduced-motion: reduce) {
   [data-settled] > *, .opens { transition: opacity 150ms ease-out; translate: none; }
+  /* The group comes in together, faded, without moving. */
+  .stagger > *, [data-enter] .enter-each > *, [data-enter] .enter, .empty > * { animation: fade-in 200ms ease-out backwards; animation-delay: 0ms; }
 }
 
 /* Narrow screens */

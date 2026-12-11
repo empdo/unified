@@ -5,6 +5,7 @@ import { Busy, Notice, ProgressBar, RatioRing, Spinner, Stack, StateBadge, stuck
 import { useConfirm } from '../confirm'
 import { bytes, num, plural, rate, timeLeft } from '../format'
 import { useAction, useData, usePageTitle, useSettled, type Data } from '../hooks'
+import { CountUp, useEntrance } from '../motion'
 import { href } from '../router'
 import { useStatus } from '../status'
 import { failureWords, tidy } from './History'
@@ -20,6 +21,8 @@ export default function NowView() {
   // The download whose play links are open.
   const [playing, setPlaying] = useState<number | null>(null)
   const settled = useSettled()
+  // What runs comes in as the view opens; the status polled in after that changes in place.
+  const entering = useEntrance(!!status)
   if (!status) return <Spinner label="Loading…" />
   const s = status.status
   const title = (p: Progress) => titles.get(p.mediaId) ?? tidy(p.name)
@@ -46,7 +49,7 @@ export default function NowView() {
   const idle = s.active.length === 0 && s.queued.length === 0 && s.seeding.length === 0 && !s.search.current
 
   return (
-    <>
+    <div className="activity-now" data-enter={entering || undefined}>
       {s.vpnError ? (
         <Notice kind="error">
           The VPN is down: {s.vpnError}. Torrents are stopped until it is back, so nothing leaks outside it.
@@ -82,11 +85,15 @@ export default function NowView() {
         <section aria-labelledby="downloading-title">
           <div className="section-head">
             <h2 id="downloading-title">Downloading</h2>
-            {s.active.length > 0 && <span className="count">{s.active.length}</span>}
+            {s.active.length > 0 && (
+              <span className="count">
+                <CountUp value={s.active.length} />
+              </span>
+            )}
           </div>
           {s.active.length === 0 && !s.search.current && <p className="muted">Nothing is downloading right now.</p>}
           {(s.active.length > 0 || s.search.current) && (
-            <ul className="downloads" data-settled={settled || undefined}>
+            <ul className="downloads enter-each" data-settled={settled || undefined}>
               {s.search.current && (
                 <li className="dl">
                   <div className="dl-head">
@@ -142,7 +149,7 @@ export default function NowView() {
                         <div />
                       </div>
                     ) : (
-                      <ProgressBar percent={p.hasInfo ? p.percent : 0} label={`${title(p)} downloaded`} />
+                      <ProgressBar percent={p.hasInfo ? p.percent : 0} live={p.rate > 0} label={`${title(p)} downloaded`} />
                     )}
                     <p className="dl-meta">{progressWords(p)}</p>
                     {stuck && <p className="dl-stuck">{stuck}</p>}
@@ -159,14 +166,16 @@ export default function NowView() {
         <section aria-labelledby="queued-title">
           <div className="section-head">
             <h2 id="queued-title">Queued</h2>
-            <span className="count">{s.queued.length}</span>
+            <span className="count">
+              <CountUp value={s.queued.length} />
+            </span>
           </div>
           <p className="section-intro">
             {s.limits.maxDownloads > 0
               ? `${s.limits.maxDownloads === 1 ? 'One download runs' : `${num(s.limits.maxDownloads)} downloads run`} at a time; these start in this order as others finish.`
               : 'These start in this order.'}
           </p>
-          <ol className="list rows" data-settled={settled || undefined}>
+          <ol className="list rows enter-each" data-settled={settled || undefined}>
             {s.queued.map((p, i) => (
               <li key={p.id} className="row queue-row">
                 <span className="row-pos" aria-hidden="true">
@@ -193,7 +202,9 @@ export default function NowView() {
         <section aria-labelledby="seeding-title">
           <div className="section-head">
             <h2 id="seeding-title">Seeding</h2>
-            <span className="count">{s.seeding.length}</span>
+            <span className="count">
+              <CountUp value={s.seeding.length} />
+            </span>
           </div>
           <p className="section-intro">
             {status.seedRatio > 0
@@ -201,7 +212,7 @@ export default function NowView() {
               : 'These seed for as long as unified runs, and again after a restart. Set a seed ratio in the settings to stop sooner.'}
             {s.limits.maxSeeds > 0 && ` ${s.limits.maxSeeds === 1 ? 'One download seeds' : `${num(s.limits.maxSeeds)} downloads seed`} at a time; the rest wait their turn.`}
           </p>
-          <ul className="list rows">
+          <ul className="list rows enter-each">
             {s.seeding.map((p) => (
               <li key={p.id} className="row seed">
                 <RatioRing ratio={p.ratio} target={status.seedRatio} paused={p.paused || !p.hasInfo} />
@@ -219,7 +230,7 @@ export default function NowView() {
       )}
 
       <Retired />
-    </>
+    </div>
   )
 }
 
@@ -273,7 +284,7 @@ function Wire() {
       ? `${limits.alt ? 'Alternative speed limits' : 'Speed limits'}: ${limit(limits.download)} down, ${limit(limits.upload)} up`
       : 'No speed limits'
   return (
-    <p className="wire">
+    <p className="wire enter">
       {vpn && !vpnError && (
         <span className="wire-vpn">
           <ShieldCheck size={16} aria-hidden="true" />

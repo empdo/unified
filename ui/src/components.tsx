@@ -51,7 +51,8 @@ const TICKETS: Record<string, string> = {
  * state, so the colour is never the only cue.
  */
 export function StateBadge({ state, label, percent }: { state: string; label?: string; percent?: number }) {
-  const style = percent !== undefined ? ({ '--p': `${Math.max(0, Math.min(100, percent))}%` } as CSSProperties) : undefined
+  // How much of the printing ticket is inked, 0 to 1 (see .tk-printing::before).
+  const style = percent !== undefined ? ({ '--f': Math.max(0, Math.min(100, percent)) / 100 } as CSSProperties) : undefined
   const ticket = TICKETS[state] ?? 'unused'
   // A ticket whose state changes while in view is printed anew (tk-changed);
   // one that shows up with the page is not.
@@ -69,17 +70,19 @@ export function StateBadge({ state, label, percent }: { state: string; label?: s
   )
 }
 
-export function ProgressBar({ percent, label }: { percent: number; label?: string }) {
+/** A progress bar; live while bytes are moving, which runs a sheen along it. */
+export function ProgressBar({ percent, label, live }: { percent: number; label?: string; live?: boolean }) {
+  const p = Math.max(0, Math.min(100, percent))
   return (
     <div
-      className="bar"
+      className={live ? 'bar bar-live' : 'bar'}
       role="progressbar"
       aria-label={label ?? 'Downloaded'}
       aria-valuenow={Math.round(percent)}
       aria-valuemin={0}
       aria-valuemax={100}
     >
-      <div style={{ width: `${percent}%` }} />
+      <div style={{ '--p': `${p}%` } as CSSProperties} />
     </div>
   )
 }

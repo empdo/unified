@@ -175,9 +175,17 @@
   background: var(--surface);
   border: 1px solid var(--line-strong);
   border-radius: 6px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  /* The lift's shadow is a drop-shadow filter (from none: no filter at rest), which the compositor can move. */
+  transition: border-color var(--dur-fast) ease, translate var(--dur-base) var(--ease-out), scale var(--dur-press) var(--ease-out), filter var(--dur-base) var(--ease-out);
 }
-.tcard:hover { border-color: var(--ink); box-shadow: 0 4px 14px rgb(0 0 0 / 0.08); }
+.tcard:hover { border-color: var(--ink); }
+/* A ticket picked up off the table: it lifts towards the pointer, its poster tips on the stub. */
+@media (hover: hover) and (pointer: fine) {
+  .tcard:hover { translate: 0 -3px; filter: drop-shadow(0 8px 12px rgb(0 0 0 / 0.12)); }
+  .tcard:hover .tcard-stub .poster { rotate: -2.5deg; scale: 1.05; }
+}
+.tcard:active:not(:has(.button:active)) { scale: 0.985; translate: 0 0; }
+.tcard-stub .poster { transition: rotate var(--dur-enter) var(--ease-out), scale var(--dur-enter) var(--ease-out); }
 .tcard::before,
 .tcard::after {
   content: "";
@@ -221,7 +229,12 @@
 .tcard-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; position: relative; z-index: 2; }
 .tcard .button { position: relative; z-index: 2; }
 .tcard-progress { position: absolute; left: var(--stub); right: 0; bottom: 0; height: 4px; overflow: hidden; border-radius: 0 0 6px 0; }
-.tcard-progress span { display: block; height: 100%; background: var(--bar); transition: width 0.6s ease; }
+.tcard-progress span {
+  display: block; height: 100%; background: var(--bar);
+  transform: translateX(calc(var(--p, 0%) - 100%));
+  transition: transform 0.6s var(--ease-out);
+  @starting-style { transform: translateX(-100%); }
+}
 /* Arrived this week: stamped on the stub. */
 .stamp-new {
   position: absolute; top: 6px; left: 4px; z-index: 2;
@@ -230,9 +243,41 @@
   border: 2px solid currentColor; border-radius: 3px; padding: 0 5px;
   transform: rotate(-6deg);
 }
+/* Arrived while in view: the stamp is pressed on. */
+.stamp-now { animation: stamp-on var(--dur-stamp) var(--ease-stamp) backwards; }
+@keyframes stamp-on { from { opacity: 0; transform: rotate(-14deg) scale(2); } }
+
+/*
+ * The library coming in, the first time it shows (data-enter, set by
+ * useEntrance in Library.tsx). The Now strip leads; the lead poster is laid
+ * down on the page as its story rises beside it; the briefs follow; the
+ * shelf's head and then its tickets come in as one wave.
+ */
+.library[data-enter] .now { --rise: 10px; }
+.library[data-enter] .lead-poster.enter { animation: lay-poster 460ms var(--ease-out) 30ms backwards; }
+.lead-poster { display: block; transform-origin: 30% 90%; }
+.library[data-enter] .lead-body { --d0: 90ms; --rise: 14px; }
+.library[data-enter] .briefs > * { --d0: 150ms; --rise: 8px; }
+.library[data-enter] .shelf-head { --d0: 140ms; --rise: 6px; }
+.library[data-enter] .tgrid > * { --d0: 190ms; --rise: 14px; }
+
+/* The front page's posters lift a little under the pointer, like the tickets. */
+.lead-poster .poster, .brief .poster { transition: translate var(--dur-base) var(--ease-out), rotate var(--dur-base) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) {
+  .lead-poster:hover .poster { translate: 0 -3px; rotate: -1deg; }
+  .brief:hover .poster { translate: 0 -2px; rotate: -2deg; }
+}
+
+/* Idle to busy: the Now strip inks in rather than switching. */
+.now { transition: background-color var(--dur-enter) ease, color var(--dur-enter) ease; }
 
 @media (prefers-reduced-motion: reduce) {
-  .tcard, .tcard::before, .tcard::after, .tcard-progress span { transition: none; }
+  .tcard, .tcard::before, .tcard::after, .tcard-progress span, .tcard-stub .poster, .now,
+  .lead-poster .poster, .brief .poster { transition: none; }
+  .tcard:hover, .tcard:active:not(:has(.button:active)) { translate: none; scale: none; }
+  .tcard:hover .tcard-stub .poster, .lead-poster:hover .poster, .brief:hover .poster { rotate: none; scale: none; translate: none; }
+  .stamp-now { animation: fade-in 150ms ease-out backwards; }
+  .library[data-enter] .lead-poster.enter { animation: fade-in 200ms ease-out backwards; }
 }
 
 @media (max-width: 720px) {

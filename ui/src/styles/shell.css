@@ -13,6 +13,10 @@
   text-decoration: none;
 }
 .brand:hover { text-decoration: none; background: var(--accent-hover); }
+/* The wordmark is a stamp: it tips when the pointer is on it, and gives under a press. */
+.brand { transition: background-color var(--dur-fast) ease, rotate var(--dur-base) var(--ease-out), scale var(--dur-press) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .brand:hover { rotate: -2deg; } }
+.brand:active { scale: 0.96; }
 
 /* Today's date and today's news. */
 .dateline {
@@ -56,6 +60,9 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow-menu);
 }
+/* Drops from the field, quickly: it opens on every visit to the field, by key as often as not. */
+.search-menu { transform-origin: top center; animation: menu-drop 140ms var(--ease-out); }
+@keyframes menu-drop { from { opacity: 0; translate: 0 -4px; scale: 0.985; } }
 .search-menu li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; min-height: 44px; border-radius: 6px; cursor: pointer; }
 .search-menu li[aria-selected="true"] { background: var(--surface-2); }
 .search-menu .search-title { flex: 1; min-width: 0; font: 700 15px/1.25 var(--serif); }
@@ -67,6 +74,7 @@
 
 /* Tabs: five, in the paper's section-heading voice. */
 .tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px 28px;
@@ -88,6 +96,28 @@
 }
 .tab:hover { color: var(--text); text-decoration: none; }
 .tab[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
+.tab { transition: color var(--dur-fast) ease; }
+/*
+ * One red mark for all the tabs, slid to the current one (useTabMarker in
+ * App.tsx) rather than drawn under each. Until the script has placed it, each
+ * tab draws its own.
+ */
+.tab-marker {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 100px;
+  height: 4px;
+  background: var(--accent);
+  transform-origin: left center;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 280ms var(--ease-in-out);
+}
+.tabs.has-marker .tab[aria-current="page"] { border-bottom-color: transparent; }
+/* A count beside a tab pops when it changes (it is keyed by the number). */
+.tab-count { animation: count-pop var(--dur-stamp) var(--ease-stamp); }
+@keyframes count-pop { from { scale: 0.6; opacity: 0; } }
 .tab svg { display: none; }
 /* A count beside a tab: running downloads. */
 .tab-count {
@@ -138,9 +168,34 @@
 .vpn-pending .dot { background: var(--line); }
 .vpn-pending .vpn-label { visibility: hidden; }
 .vpn-down .dot { background: var(--failed); box-shadow: 0 0 0 3px color-mix(in srgb, var(--failed) 25%, transparent); }
+/* The alarm rings out from the dot while the VPN is down. */
+.vpn-down .dot { position: relative; }
+.vpn-down .dot::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--failed);
+  animation: alarm-ring 1.6s var(--ease-out) infinite;
+}
+@keyframes alarm-ring { from { opacity: 0.6; scale: 1; } to { opacity: 0; scale: 3; } }
+/* Bytes coming in: the arrow beside the rate drips, slowly. */
+.rates .moving-down svg, .wire-rates.moving .lucide-arrow-down { animation: drip 1.6s var(--ease-in-out) infinite; }
+@keyframes drip { 0%, 100% { translate: 0 -1px; } 50% { translate: 0 2px; } }
 
 /* The server can't be reached: a red bar across the top. */
-.offline { max-width: 1280px; margin: 12px auto 0; background: var(--error-bg); color: var(--error-text); padding: 10px 24px; font-size: 14px; }
+.offline { max-width: 1280px; margin: 12px auto 0; background: var(--error-bg); color: var(--error-text); padding: 10px 24px; font-size: 14px; animation: notice-in var(--dur-base) var(--ease-out); }
+
+/*
+ * A new page comes in through a view transition (router.ts): the page under
+ * the masthead fades out quickly as the new one fades in; its own pieces
+ * then come in (data-enter, base.css), so the page itself only fades. The
+ * masthead holds still and its red mark slides.
+ */
+.page-turn main { view-transition-name: page; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(page) { animation-duration: 0s; }
+::view-transition-old(page) { animation: vt-out 70ms ease-out both; }
+::view-transition-new(page) { animation: vt-in var(--dur-base) var(--ease-out) both; }
+::view-transition-image-pair(page) { isolation: auto; }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; } }
 
 main { max-width: 1280px; margin: 0 auto; padding: 24px 24px calc(64px + var(--tabbar)); }
 
@@ -197,8 +252,18 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px 24px calc(64px + var(--t
     -webkit-touch-callout: none;
     user-select: none;
   }
-  .tab svg { display: block; }
+  .tab svg { display: block; transition: scale var(--dur-press) var(--ease-out); }
+  .tab:active svg { scale: 0.86; }
+  /* The tab that becomes current lifts its icon, the way a key springs back. */
+  .tab[aria-current="page"] svg { animation: tab-pop var(--dur-stamp) var(--ease-stamp); }
+  @keyframes tab-pop { 40% { scale: 1.16; translate: 0 -2px; } }
   .tab[aria-current="page"] { color: var(--text); }
+  /* The bar sits over the page during a view transition, not under it. */
+  .page-turn .tabs { view-transition-name: tabbar; }
+  .tab-marker { top: -1px; bottom: auto; height: 3px; border-radius: 0 0 3px 3px; }
+  .tabs.has-marker .tab[aria-current="page"]::before { content: none; }
+  .masthead.searching .search { animation: search-open var(--dur-base) var(--ease-out); }
+  @keyframes search-open { from { opacity: 0; translate: 0 -6px; } }
   .tab[aria-current="page"]::before {
     content: "";
     position: absolute;
@@ -220,4 +285,17 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px 24px calc(64px + var(--t
 @media (max-width: 720px) {
   .masthead-status { display: flex; align-items: center; gap: 10px; margin-left: auto; }
   .search-toggle { margin-left: 0; }
+}
+
+::view-transition-group(tabbar) { animation: none; }
+::view-transition-old(tabbar) { display: none; }
+::view-transition-new(tabbar) { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .brand, .tab, .tab svg { transition: none; }
+  .brand:hover, .brand:active, .tab:active svg { rotate: none; scale: none; }
+  .tab-marker { transition: none; }
+  .tab-count, .tab[aria-current="page"] svg { animation: fade-in 150ms ease-out; }
+  .search-menu, .offline, .masthead.searching .search { animation: fade-in 120ms ease-out; }
+  .vpn-down .dot::after, .rates .moving-down svg, .wire-rates.moving .lucide-arrow-down { animation: none; }
 }

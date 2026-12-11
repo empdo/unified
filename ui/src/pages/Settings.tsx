@@ -245,7 +245,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
           })}
         </nav>
         </div>
-        <div className="settings-content">
+        <div className="settings-content stagger">
           {tab.id === 'sources' && <SourcesTab form={form} update={update} />}
           {tab.id === 'quality' && <QualityTab form={form} update={update} updateQuality={updateQuality} />}
           {tab.id === 'downloads' && <DownloadsTab form={form} update={update} updateTransfer={updateTransfer} />}

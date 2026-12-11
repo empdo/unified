@@ -142,7 +142,7 @@ function Browse({ params }: { params: URLSearchParams }) {
       {results.data && results.data.results.length === 0 && (
         <p className="muted">TMDB has nothing on this list right now.</p>
       )}
-      <ul className={`disc-grid${results.loading ? ' reloading' : ''}`} aria-busy={results.loading}>
+      <ul className={`disc-grid stagger${results.loading ? ' reloading' : ''}`} aria-busy={results.loading}>
         {results.data?.results.map((r) => (
           <DiscoverCard key={r.tmdbId} kind={kind} result={r} media={inLibrary.get(`${kind}/${r.tmdbId}`)} profiles={profiles} />
         ))}

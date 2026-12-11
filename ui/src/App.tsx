@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import {
   Activity as ActivityIcon,
   ArrowDown,
@@ -28,6 +28,7 @@ import DiscoverPage from './pages/Discover'
 import CalendarPage from './pages/Calendar'
 import SubtitlesPage from './pages/Subtitles'
 import { num, rate } from './format'
+import { CountUp } from './motion'
 
 const TABS = [
   { to: '/', label: 'Library', icon: LibraryIcon },
@@ -113,6 +114,8 @@ export default function App() {
   const active = status.data?.status.active.length ?? 0
   const lowSpace = status.data?.status.disk.low ?? false
   const current = TAB_OF[section ?? '']
+  const tabs = useRef<HTMLElement>(null)
+  useTabMarker(tabs, current)
   return (
     <ConfirmProvider>
       <StatusContext.Provider value={status.data}>
@@ -142,13 +145,14 @@ export default function App() {
               </button>
             </div>
           </div>
-          <nav className="tabs" aria-label="Sections">
+          <nav className="tabs" aria-label="Sections" ref={tabs}>
+            <span className="tab-marker" aria-hidden="true" />
             {TABS.map(({ to, label, icon: Icon }) => (
               <a key={to} className="tab" href={href(to)} aria-current={current === to ? 'page' : undefined}>
                 <Icon size={22} strokeWidth={1.75} aria-hidden="true" />
                 {label}
                 {to === '/activity' && active > 0 && (
-                  <span className="tab-count" aria-label={`, ${active} downloading`}>
+                  <span key={active} className="tab-count" aria-label={`, ${active} downloading`}>
                     {active}
                   </span>
                 )}
@@ -170,6 +174,52 @@ export default function App() {
       </StatusContext.Provider>
     </ConfirmProvider>
   )
+}
+
+/**
+ * The red mark under the current tab (over it, on the phone's tab bar), one
+ * element that slides to the tab that becomes current instead of a mark on
+ * each tab. It is placed without moving when the page first shows and when
+ * the tabs change size (fonts loading, the window resized).
+ */
+function useTabMarker(nav: RefObject<HTMLElement | null>, current: string | undefined) {
+  const placed = useRef(false)
+  useLayoutEffect(() => {
+    const el = nav.current
+    const marker = el?.querySelector<HTMLElement>('.tab-marker')
+    if (!el || !marker) return
+    const place = (slide: boolean) => {
+      const tab = el.querySelector<HTMLElement>('.tab[aria-current="page"]')
+      if (!tab) {
+        marker.style.opacity = '0'
+        return
+      }
+      const phone = matchMedia('(max-width: 720px)').matches
+      // Desktop tabs differ in width: the 100px mark is scaled to the tab. The
+      // phone's tabs are all one width, so its rounded mark keeps its shape.
+      const x = tab.offsetLeft + (phone ? tab.offsetWidth * 0.22 : 0)
+      const w = phone ? tab.offsetWidth * 0.56 : tab.offsetWidth
+      if (!slide) marker.style.transition = 'none'
+      marker.style.width = phone ? `${w}px` : '100px'
+      marker.style.transform = phone ? `translateX(${x}px)` : `translateX(${x}px) scaleX(${w / 100})`
+      marker.style.opacity = '1'
+      if (!slide) {
+        void marker.offsetWidth
+        marker.style.transition = ''
+      }
+    }
+    place(placed.current)
+    placed.current = true
+    el.classList.add('has-marker')
+    // The observer reports each tab once on observing; that first report must not stop the slide.
+    let first = true
+    const ro = new ResizeObserver(() => {
+      if (!first) place(false)
+      first = false
+    })
+    el.querySelectorAll('.tab').forEach((t) => ro.observe(t))
+    return () => ro.disconnect()
+  }, [current])
 }
 
 function NotFound() {
@@ -364,13 +414,17 @@ function Dateline({ downloading }: { downloading: number }) {
       {arrived > 0 && (
         <>
           {' · '}
-          <a href={href('/activity/history?show=downloads')}>{num(arrived)} arrived today</a>
+          <a href={href('/activity/history?show=downloads')}>
+            <CountUp value={arrived} format={num} /> arrived today
+          </a>
         </>
       )}
       {downloading > 0 && (
         <>
           {' · '}
-          <a href={href('/activity')}>{num(downloading)} downloading</a>
+          <a href={href('/activity')}>
+            <CountUp value={downloading} format={num} /> downloading
+          </a>
         </>
       )}
       {status?.status.vpnError && (

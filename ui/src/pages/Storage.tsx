@@ -65,7 +65,7 @@ Measure again
               />
             </div>
           ) : null}
-          <div className="folders">
+          <div className="folders stagger">
             {r.folders.map((f) => (
               <Folder key={f.label} folder={f} />
             ))}

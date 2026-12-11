@@ -14,7 +14,27 @@
   padding-bottom: 24px;
   border-bottom: 1px solid var(--line);
 }
-.hero > .poster { grid-area: poster; }
+.hero > .hero-poster { grid-area: poster; min-width: 0; transform-origin: 30% 90%; }
+
+/*
+ * A title's page coming in (data-enter, Media.tsx): the poster is laid down
+ * on the page as the title and then its facts and actions rise beside it;
+ * the season's head and its episodes follow as one wave. Picking another
+ * season deals only its episodes again (.stagger on .episodes).
+ */
+.media-page[data-enter] .hero-poster.enter { animation: lay-poster 480ms var(--ease-out) backwards; }
+.media-page[data-enter] .hero-head { --d0: 50ms; --rise: 12px; }
+.media-page[data-enter] .hero-body { --d0: 110ms; --rise: 8px; }
+/* The season, head and sheet, comes in as one piece; its episodes are printed onto the sheet quickly, top down. */
+.season { animation: rise var(--dur-enter) var(--ease-out) backwards; --rise: 6px; }
+.episodes.stagger > * { --rise: 3px; animation-duration: 260ms; animation-delay: calc(60ms + var(--d, 0ms) * 0.5); }
+.media-page[data-enter] .season, .media-page[data-enter] .season-pills { animation: rise var(--dur-enter) var(--ease-out) 130ms backwards; --rise: 6px; }
+.media-page[data-enter] .episodes.stagger > * { animation-delay: calc(190ms + var(--d, 0ms) * 0.5); }
+@media (prefers-reduced-motion: reduce) {
+  .media-page[data-enter] .hero-poster.enter, .season,
+  .media-page[data-enter] .season, .media-page[data-enter] .season-pills { animation: fade-in 200ms ease-out backwards; }
+  .episodes.stagger > *, .media-page[data-enter] .episodes.stagger > * { animation: none; }
+}
 .hero-head { grid-area: head; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 4px; }
 .hero h1 { font-size: 40px; overflow-wrap: anywhere; }
 .hero h1.long { font-size: 32px; }
