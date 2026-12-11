@@ -8,7 +8,14 @@
 
 .disc-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 24px 16px; }
 .disc-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.disc-poster .poster { width: 100%; box-shadow: var(--shadow-poster-sm); }
+.disc-poster .poster { width: 100%; box-shadow: var(--shadow-poster-sm); transition: translate var(--dur-base) var(--ease-out), rotate var(--dur-base) var(--ease-out), box-shadow var(--dur-base) ease; }
+/* A poster picked up from the pile: it lifts under the pointer. */
+@media (hover: hover) and (pointer: fine) {
+  .disc-card:hover .disc-poster .poster { translate: 0 -4px; rotate: -1deg; box-shadow: var(--shadow-poster); }
+}
+/* A page of posters is dealt onto the table (.stagger): a longer lift than lists, as posters are larger. */
+.disc-grid.stagger > * { --rise: 16px; }
+.calendar.stagger > * { --rise: 8px; }
 .disc-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .disc-title { font: 700 16px/1.25 var(--serif); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .disc-meta { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -50,4 +57,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .reloading { transition: none; }
+  .disc-poster .poster { transition: none; }
+  .disc-card:hover .disc-poster .poster { translate: none; rotate: none; }
 }

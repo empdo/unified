@@ -33,6 +33,18 @@
 /* Room for "118.4 MB/s", so the line after the rates holds still as they change every few seconds. */
 .wire-rates.moving > span { min-width: calc(10ch + 18px); }
 
+/*
+ * What runs, coming in as the view opens (data-enter, Downloads.tsx): the
+ * machinery line, then the downloads, the queue and the seeds as one wave
+ * down the page. Rows arriving later come in on their own (data-settled).
+ */
+.activity-now[data-enter] .downloads > * { --d0: 40ms; --rise: 12px; }
+.activity-now[data-enter] [aria-labelledby="queued-title"] .rows > * { --d0: 130ms; --rise: 6px; }
+.activity-now[data-enter] [aria-labelledby="seeding-title"] .rows > * { --d0: 190ms; --rise: 6px; }
+
+/* History: each day comes in after the one above it (.stagger on .history). */
+.history.stagger > * { --rise: 8px; }
+
 /* Running downloads: one card each. */
 .downloads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .dl {

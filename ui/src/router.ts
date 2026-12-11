@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
+import { reducedMotion } from './motion'
 
 // Hash-based routing (#/media/3?season=1). The page itself always stays at
 // the app's root URL, so relative API paths and any path prefix keep working.
@@ -9,13 +11,45 @@ export interface Route {
   params: URLSearchParams
 }
 
+const listeners = new Set<() => void>()
+const pathOf = (hash: string) => hash.replace(/^#\/?/, '').split('?')[0]
+let shownPath = pathOf(window.location.hash)
+// The address the page shows, which moves on only when the page does: a
+// render in between (a status poll) keeps the old page for the transition.
+let shownHash = window.location.hash
+
+/**
+ * A new page (another path, not only other filters) comes in through a view
+ * transition where the browser has them: the old page fades as the new one
+ * shows, and the tab marker slides across (see styles/shell.css). Filters
+ * change in place.
+ */
+function onHashChange() {
+  const path = pathOf(window.location.hash)
+  const newPage = path !== shownPath
+  shownPath = path
+  const update = () => {
+    shownHash = window.location.hash
+    listeners.forEach((l) => l())
+  }
+  if (newPage && 'startViewTransition' in document && !document.hidden && !reducedMotion()) {
+    document.startViewTransition(() => flushSync(update))
+  } else {
+    update()
+  }
+}
+
 function subscribe(onChange: () => void) {
-  window.addEventListener('hashchange', onChange)
-  return () => window.removeEventListener('hashchange', onChange)
+  if (listeners.size === 0) window.addEventListener('hashchange', onHashChange)
+  listeners.add(onChange)
+  return () => {
+    listeners.delete(onChange)
+    if (listeners.size === 0) window.removeEventListener('hashchange', onHashChange)
+  }
 }
 
 export function useRoute(): Route {
-  const hash = useSyncExternalStore(subscribe, () => window.location.hash)
+  const hash = useSyncExternalStore(subscribe, () => shownHash)
   const [path, query = ''] = hash.replace(/^#\/?/, '').split('?')
   return { parts: path.split('/').filter(Boolean), params: new URLSearchParams(query) }
 }

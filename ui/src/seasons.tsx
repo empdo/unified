@@ -231,7 +231,7 @@ function SeasonPanel(props: {
         </div>
       </div>
       {(action.error || upgrade.error) && <Notice kind="error">{action.error ?? upgrade.error}</Notice>}
-      <ul className="episodes">
+      <ul className="episodes stagger">
         {season.episodes.map((e) => {
           const code = episodeCode(e.season, e.episode)
           const date = airDate(e.airDate) || 'Date not announced'

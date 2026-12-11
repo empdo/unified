@@ -93,7 +93,7 @@ export default function CalendarPage({ from: start }: { from?: string }) {
         </div>
       )}
       {!empty && (
-        <div className={`calendar${calendar.loading ? ' reloading' : ''}`} aria-busy={calendar.loading}>
+        <div className={`calendar stagger${calendar.loading ? ' reloading' : ''}`} aria-busy={calendar.loading}>
           {days.map((d) => (
             <section key={d.day} className={`calendar-day${d.day === today ? ' calendar-today' : ''}`}>
               <h2 className="label calendar-date">

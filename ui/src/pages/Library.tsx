@@ -1,9 +1,11 @@
 import { Check, Circle } from 'lucide-react'
+import { useRef, type CSSProperties } from 'react'
 import { api, type FrontStory, type MediaSummary, type Progress } from '../api'
 import { Busy, Notice, Poster, ProgressBar, Spinner, Stack, StateBadge, stuckReason } from '../components'
 import { DiskWarning } from '../disk'
 import { num, plural, rate, timeLeft } from '../format'
 import { useAction, useData, usePageTitle, useSettled } from '../hooks'
+import { CountUp, useAppeared, useEntrance, useFlip, useOnChange, reducedMotion, EASE_OUT } from '../motion'
 import { href } from '../router'
 import { useActiveByMedia, useStatus } from '../status'
 
@@ -18,11 +20,14 @@ export default function Library({ params }: { params: URLSearchParams }) {
   // whether each shows is known only once its data is in; the page is laid
   // out once all three requests have answered, so nothing lands on top of
   // the shelf afterwards. (They run at once; the status is usually in already.)
+  const ready = !!library.data && !!status && !(front.loading && !front.data && !front.error)
+  // The page's pieces come in once, as it first shows; the status polled in after that changes them in place.
+  const entering = useEntrance(ready)
   if (library.error && !library.data) return <Notice kind="error">{library.error}</Notice>
-  if (!library.data || !status || (front.loading && !front.data && !front.error)) return <Spinner label="Loading library…" />
+  if (!ready) return <Spinner label="Loading library…" />
 
   return (
-    <>
+    <div className="library" data-enter={entering || undefined}>
       <Setup />
       <DiskWarning />
       <Now titles={new Map(all.map((m) => [m.id, m.title]))} wanted={all.reduce((n, m) => n + (m.counts.wanted ?? 0), 0)} />
@@ -43,7 +48,7 @@ export default function Library({ params }: { params: URLSearchParams }) {
         </div>
       )}
       {all.length > 0 && <Shelf all={all} params={params} reload={library.reload} />}
-    </>
+    </div>
   )
 }
 
@@ -56,7 +61,7 @@ function Setup() {
     { done: status.indexers > 0, text: 'Add an indexer, to find releases to download', to: '/settings/sources' },
   ]
   return (
-    <section className="panel setup" aria-labelledby="setup-title">
+    <section className="panel setup enter" aria-labelledby="setup-title">
       <h2 id="setup-title">Finish setting up</h2>
       <ul>
         {steps.map((s) => (
@@ -99,7 +104,7 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
     .join(' · ')
 
   return (
-    <section className={`now${idle ? ' idle' : ''}`} aria-labelledby="now-title">
+    <section className={`now enter${idle ? ' idle' : ''}`} aria-labelledby="now-title">
       <div className="now-head">
         <h2 id="now-title">Now</h2>
         <p className="now-summary" aria-live="polite">
@@ -138,12 +143,16 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
                 <a href={href(`/media/${p.mediaId}`)}>
                   <span className="now-title">
                     <span>{titles.get(p.mediaId) ?? p.name}</span>
-                    {p.hasInfo && <strong>{Math.floor(p.percent)}%</strong>}
+                    {p.hasInfo && (
+                      <strong>
+                        <CountUp value={Math.floor(p.percent)} />%
+                      </strong>
+                    )}
                   </span>
                   <span className="now-release" title={p.name}>
                     {p.name}
                   </span>
-                  <ProgressBar percent={p.hasInfo ? p.percent : 0} label={`${titles.get(p.mediaId) ?? p.name} downloaded`} />
+                  <ProgressBar percent={p.hasInfo ? p.percent : 0} live={p.rate > 0} label={`${titles.get(p.mediaId) ?? p.name} downloaded`} />
                   <span className={`now-meta${stuck ? ' stuck' : ''}`}>{stuck ?? nowMeta(p)}</span>
                 </a>
               </li>
@@ -174,10 +183,10 @@ function FrontPage({ stories }: { stories: FrontStory[] }) {
   return (
     <section className="front" aria-label="Latest arrivals">
       <article className="lead">
-        <a href={href(`/media/${lead.id}`)} tabIndex={-1} aria-hidden="true">
+        <a className="lead-poster enter" href={href(`/media/${lead.id}`)} tabIndex={-1} aria-hidden="true">
           <Poster src={lead.poster} title={lead.title} size="lead" />
         </a>
-        <div className="lead-body">
+        <div className="lead-body enter">
           <h2 className={lead.title.length > 60 ? 'lead-headline long' : 'lead-headline'}>
             <a href={href(`/media/${lead.id}`)}>{lead.title}</a>
           </h2>
@@ -196,7 +205,7 @@ function FrontPage({ stories }: { stories: FrontStory[] }) {
         </div>
       </article>
       {rest.length > 0 && (
-        <div className="briefs">
+        <div className="briefs enter-each">
           {rest.map((s) => (
             <a key={s.id} className="brief" href={href(`/media/${s.id}`)}>
               <Poster src={s.poster} title={s.title} size="sm" />
@@ -296,6 +305,12 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
   const filter = (params.get('state') ?? 'all') as ShelfState | 'all'
   const kind = params.get('kind') ?? 'all'
   const sort = params.get('sort') ?? 'added'
+  // When the filter, kind or sort changes, the tickets that stay glide to their new places.
+  const flip = useFlip<HTMLUListElement>([filter, kind, sort])
+  const change = (key: string, value: string, fallback: string) => {
+    flip.capture()
+    setParam(params, key, value, fallback)
+  }
 
   const withState = all.map((m) => ({ media: m, downloads: active.get(m.id) ?? [], state: shelfState(m, active.get(m.id) ?? []) }))
   const ofKind = withState.filter((t) => kind === 'all' || t.media.kind === kind)
@@ -316,7 +331,7 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
 
   return (
     <section aria-labelledby="shelf-title">
-      <div className="section-head">
+      <div className="section-head enter shelf-head">
         <h2 id="shelf-title">Library</h2>
         <span className="count">
           {plural(all.filter((m) => m.kind === 'movie').length, 'movie')} · {plural(all.filter((m) => m.kind === 'show').length, 'show')}
@@ -325,7 +340,7 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
           Import files already on disk
         </a>
       </div>
-      <div className="shelf-controls">
+      <div className="shelf-controls enter shelf-head">
         <div className="pills" role="group" aria-label="Show">
           {FILTERS.filter((f) => f.id === 'all' || f.id === filter || count(f.id) > 0).map((f) => (
             <button
@@ -333,15 +348,18 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
               type="button"
               className="pill"
               aria-pressed={filter === f.id}
-              onClick={() => setParam(params, 'state', f.id, 'all')}
+              onClick={() => change('state', f.id, 'all')}
             >
-              {f.label} <span className="count">{count(f.id)}</span>
+              {f.label}{' '}
+              <span className="count">
+                <CountUp value={count(f.id)} />
+              </span>
             </button>
           ))}
         </div>
         <label className="shelf-sort">
           <span className="visually-hidden">Kind</span>
-          <select value={kind} onChange={(e) => setParam(params, 'kind', e.target.value, 'all')}>
+          <select value={kind} onChange={(e) => change('kind', e.target.value, 'all')}>
             {KINDS.map((k) => (
               <option key={k.id} value={k.id}>
                 {k.label}
@@ -351,7 +369,7 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
         </label>
         <label className="shelf-sort">
           <span className="shelf-sort-label">Sort</span>
-          <select value={sort} onChange={(e) => setParam(params, 'sort', e.target.value, 'added')}>
+          <select value={sort} onChange={(e) => change('sort', e.target.value, 'added')}>
             {SORTS.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.label}
@@ -363,12 +381,19 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
       {shown.length === 0 ? (
         <p className="tgrid-empty">
           Nothing here.{' '}
-          <button type="button" className="link" onClick={() => window.location.replace('#/')}>
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              flip.capture()
+              window.location.replace('#/')
+            }}
+          >
             Show everything
           </button>
         </p>
       ) : (
-        <ul className="tgrid">
+        <ul className="tgrid enter-each" ref={flip.ref}>
           {shown.map((t) => (
             <TicketCard key={t.media.id} media={t.media} downloads={t.downloads} state={t.state} reload={reload} />
           ))}
@@ -421,13 +446,26 @@ function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: 
       })
       .then(props.reload)
 
+  // A title that arrives while in view is punched: the card thumps down as its ticket is punched (StateBadge).
+  const card = useRef<HTMLLIElement>(null)
+  useOnChange(state, (now) => {
+    if (now !== 'imported' || !card.current) return
+    card.current.animate(
+      reducedMotion()
+        ? [{ opacity: 0.6 }, { opacity: 1 }]
+        : [{ scale: 1 }, { scale: 1.03, offset: 0.3 }, { scale: 0.995, offset: 0.65 }, { scale: 1 }],
+      { duration: 420, easing: EASE_OUT },
+    )
+  })
+  const stampNow = useAppeared(!!media.arrivedAt)
+
   return (
-    <li className={`tcard tcard-${state}`}>
+    <li ref={card} className={`tcard tcard-${state}`} data-flip={media.id}>
       <div className="tcard-stub" aria-hidden="true">
         <Poster src={media.poster} title={media.title} size="stub" />
       </div>
       {media.arrivedAt && (
-        <span className="stamp-new" title={`Arrived ${new Date(media.arrivedAt).toLocaleString('en-GB')}`}>
+        <span className={stampNow ? 'stamp-new stamp-now' : 'stamp-new'} title={`Arrived ${new Date(media.arrivedAt).toLocaleString('en-GB')}`}>
           New
         </span>
       )}
@@ -457,7 +495,7 @@ function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: 
       </div>
       {state === 'downloading' && !waiting && p?.hasInfo && (
         <span className="tcard-progress" aria-hidden="true">
-          <span style={{ width: `${p.percent}%` }} />
+          <span style={{ '--p': `${p.percent}%` } as CSSProperties} />
         </span>
       )}
     </li>

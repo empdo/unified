@@ -149,3 +149,12 @@
 .quota-inputs input { width: 5.5em; flex: none; }
 .user-limits input { width: 5.5em; }
 .user-limits td { vertical-align: middle; }
+
+/* Storage's bars grow from their left end as the page shows. */
+.disk-bar > div, .entry-bar > span { transform-origin: left center; animation: grow-x 600ms var(--ease-out) 120ms both; }
+@keyframes grow-x { from { scale: 0 1; } }
+/* A settings section switched to: its panels rise in turn (.stagger), a short way. */
+.settings-content.stagger > * { --rise: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .disk-bar > div, .entry-bar > span { animation: none; }
+}

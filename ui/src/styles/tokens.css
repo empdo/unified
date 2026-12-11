@@ -120,8 +120,21 @@
   --bar-track: #f1dcd9;
   --strip-bar: #f0465a;
 
-  /* Motion: a quick exponential ease-out, for state changes and feedback only. */
+  /*
+   * Motion (see DESIGN.md, Motion). Things arrive on --ease-out, things that
+   * move across the page (the tab marker, cards re-sorting) on --ease-in-out,
+   * stamps and punches land on --ease-stamp, which overshoots a little.
+   */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-stamp: cubic-bezier(0.2, 1.6, 0.4, 1);
+  /* Press feedback; hover and colour; menus and small things arriving; a
+     page's pieces arriving; a ticket stamped or punched. */
+  --dur-press: 120ms;
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+  --dur-enter: 360ms;
+  --dur-stamp: 420ms;
 
   /* Shadows: one strength for posters (large, small) and one for menus. */
   --shadow-poster: 0 6px 20px rgb(0 0 0 / 0.18);

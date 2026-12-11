@@ -141,7 +141,7 @@ function Events(props: { media?: number; events?: string; limit?: number; compac
   }
 
   return (
-    <div className="history">
+    <div className="history stagger">
       {days.map((d) => (
         <section key={d.day} className="history-day" aria-label={d.day}>
           <DayHeading className="history-date label">{d.day}</DayHeading>
