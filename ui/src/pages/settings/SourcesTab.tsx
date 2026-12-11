@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Indexer } from '../../api'
+import { Busy } from '../../components'
 import { useAction } from '../../hooks'
 import { newRowId, unkeyRows, type Form, type Keyed, type Update } from './form'
 import { Field, NumberInput, SecretInput, Section } from './shared'
@@ -100,7 +101,9 @@ function IndexerRow(props: { indexer: Keyed<Indexer>; onChange: (ix: Keyed<Index
       </Field>
       <div className="actions">
         <button className="button small" onClick={run} disabled={test.busy || !indexer.url}>
-          {test.busy ? 'Testing…' : 'Test'}
+          <Busy on={test.busy} label="Testing…">
+Test
+</Busy>
         </button>
         <button className="button small danger" onClick={onRemove} aria-label={`Remove indexer ${indexer.name || ''}`.trim()}>
           Remove

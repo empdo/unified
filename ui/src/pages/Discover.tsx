@@ -11,7 +11,7 @@ import {
   type Profile,
   type WatchList,
 } from '../api'
-import { Busy, Notice, Poster, Spinner, StateBadge } from '../components'
+import { Busy, Notice, Poster, Spinner, Stack, StateBadge } from '../components'
 import { useConfirm } from '../confirm'
 import { plural } from '../format'
 import { useAction, useData, usePageTitle } from '../hooks'
@@ -226,7 +226,7 @@ function DiscoverCard(props: { kind: Kind; result: FindResult; media?: MediaSumm
             )}
             <button className="button ink small" onClick={add} disabled={action.busy} aria-label={`Add ${result.title}`}>
               <Plus size={16} aria-hidden="true" />
-              {action.busy ? 'Adding…' : 'Add'}
+              <Stack show={action.busy ? 1 : 0}>{['Add', 'Adding…']}</Stack>
             </button>
           </div>
         )}

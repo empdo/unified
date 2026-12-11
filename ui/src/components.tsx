@@ -125,14 +125,35 @@ export function Notice({ kind = 'info', children }: { kind?: 'info' | 'warn' | '
   )
 }
 
-/** A button's label, or while its action runs, a spinner and busyLabel. */
-export function Busy({ on, label, children }: { on: boolean; label?: string; children: ReactNode }) {
-  if (!on) return <>{children}</>
+/**
+ * Labels that take turns in one place, the one at index show visible. The
+ * place is as wide as the widest, so a button doesn't change size, and
+ * shift what is beside it, when its label changes.
+ */
+export function Stack({ show, children }: { show: number; children: ReactNode[] }) {
   return (
-    <>
-      <span className="spinner spinner-inline" aria-hidden="true" />
-      {label ?? children}
-    </>
+    <span className="stack">
+      {children.map((c, i) => (
+        <span key={i} className={i === show ? undefined : 'stack-off'} aria-hidden={i === show ? undefined : true}>
+          {c}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** A button's label, or while its action runs, a spinner and busyLabel, in the same room. */
+export function Busy({ on, label, children }: { on: boolean; label?: string; children: ReactNode }) {
+  return (
+    <Stack show={on ? 1 : 0}>
+      {[
+        children,
+        <>
+          <span className="spinner spinner-inline" aria-hidden="true" />
+          {label ?? children}
+        </>,
+      ]}
+    </Stack>
   )
 }
 

@@ -1,7 +1,7 @@
 import { Copy } from 'lucide-react'
 import { useState } from 'react'
 import { api, type FolderUsage } from '../api'
-import { Notice, ProgressBar, Spinner } from '../components'
+import { Busy, Notice, ProgressBar, Spinner } from '../components'
 import { DiskWarning } from '../disk'
 import { bytes, plural } from '../format'
 import { useAction, useData, usePageTitle } from '../hooks'
@@ -49,7 +49,9 @@ export function StorageContent() {
               {new Date(r.measuredAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.
             </p>
             <button className="button small" disabled={measure.busy} onClick={remeasure}>
-              {measure.busy ? 'Measuring…' : 'Measure again'}
+              <Busy on={measure.busy} label="Measuring…">
+Measure again
+</Busy>
             </button>
           </div>
           {r.disk.downloadLimit ? (

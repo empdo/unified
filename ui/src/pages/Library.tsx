@@ -10,16 +10,24 @@ import { useActiveByMedia, useStatus } from '../status'
 export default function Library({ params }: { params: URLSearchParams }) {
   usePageTitle('Library')
   const library = useData(api.library, [], 10000)
+  const front = useData(api.frontPage, [], 30000)
+  const status = useStatus()
   const all = library.data ?? []
+
+  // The setup list, the Now strip and the front page sit above the shelf, and
+  // whether each shows is known only once its data is in; the page is laid
+  // out once all three requests have answered, so nothing lands on top of
+  // the shelf afterwards. (They run at once; the status is usually in already.)
+  if (library.error && !library.data) return <Notice kind="error">{library.error}</Notice>
+  if (!library.data || !status || (front.loading && !front.data && !front.error)) return <Spinner label="Loading library…" />
 
   return (
     <>
       <Setup />
       <DiskWarning />
       <Now titles={new Map(all.map((m) => [m.id, m.title]))} wanted={all.reduce((n, m) => n + (m.counts.wanted ?? 0), 0)} />
-      <FrontPage />
+      <FrontPage stories={front.data ?? []} />
       {library.error && <Notice kind="error">{library.error}</Notice>}
-      {library.loading && !library.data && <Spinner label="Loading library…" />}
       {library.data?.length === 0 && (
         <div className="empty">
           <h2>Your library is empty</h2>
@@ -100,7 +108,7 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
           <span className="small">{action.error ?? 'Searches every 30 minutes'}</span>
           <button className="button small" disabled={action.busy || !!search.current} onClick={() => action.run(api.searchNow)}>
             <Busy on={action.busy} label="Starting…">
-              {search.current ? 'Searching…' : 'Search now'}
+              <Stack show={search.current ? 1 : 0}>{['Search now', 'Searching…']}</Stack>
             </Busy>
           </button>
         </div>
@@ -159,8 +167,7 @@ function nowMeta(p: Progress): string {
 }
 
 /** The movies and shows that arrived last, laid out as a front page: a lead story and up to three more. */
-function FrontPage() {
-  const stories = useData(api.frontPage, [], 30000).data ?? []
+function FrontPage({ stories }: { stories: FrontStory[] }) {
   if (stories.length === 0) return null
   const [lead, ...rest] = stories
   return (

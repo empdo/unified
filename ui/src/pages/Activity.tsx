@@ -34,7 +34,9 @@ export default function ActivityPage({ view, params }: { view?: string; params: 
         {VIEWS.map((v) => (
           <a key={v.to} className="pill" href={href(v.to)} aria-current={v === current ? 'page' : undefined}>
             {v.label}
-            {v.id === 'blocklist' && blocked !== undefined && blocked > 0 && <span className="count">{blocked}</span>}
+            {/* Room for the count is kept while it loads, so the pills after it stay put. */}
+            {v.id === 'blocklist' && blocked === undefined && <span className="count count-pending" aria-hidden="true" />}
+            {v.id === 'blocklist' && blocked !== undefined && blocked > 0 && <span className="count">{num(blocked)}</span>}
           </a>
         ))}
       </nav>

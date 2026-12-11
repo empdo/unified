@@ -259,7 +259,11 @@ details[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px; 
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinner-inline { width: 13px; height: 13px; border-color: currentColor; border-top-color: transparent; opacity: 0.8; flex: none; }
-button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progress; }
+button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner-inline) { cursor: progress; }
+/* Labels that take turns in one place (Stack in components.tsx). */
+.stack { display: inline-grid; }
+.stack > * { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.stack-off { visibility: hidden; }
 /* Old data kept on show while the next arrives; dimmed, so nothing moves. */
 .reloading { opacity: 0.5; transition: opacity 0.15s; cursor: progress; }
 
@@ -382,7 +386,8 @@ button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progres
 .bar > div { height: 100%; background: var(--bar); border-radius: 4px; transition: width 0.6s; }
 /* Busy, with no progress to show. */
 .bar-indeterminate > div { width: 30%; animation: bar-slide 1.4s ease-in-out infinite; }
-@keyframes bar-slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+/* Moved with transform (the bar is 30% wide: -100% to 333% crosses the track), not margin, so it doesn't lay out every frame. */
+@keyframes bar-slide { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
 
 .stuck { color: var(--wanted); }
 .item-status { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }

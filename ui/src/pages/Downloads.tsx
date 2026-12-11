@@ -360,7 +360,7 @@ function StreamLinks({ id }: { id: number }) {
             />
             {canCopy && (
               <button className="button small" onClick={() => copy(f.url)}>
-                {copied === f.url ? 'Copied' : 'Copy link'}
+                <Stack show={copied === f.url ? 1 : 0}>{['Copy link', 'Copied']}</Stack>
               </button>
             )}
           </li>

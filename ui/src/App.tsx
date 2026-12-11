@@ -415,7 +415,15 @@ function TransferRates() {
 
 function VpnStatus() {
   const s = useStatus()?.status
-  if (!s) return null
+  // Until the status is in, an empty dot keeps the place, so the search button beside it stays put.
+  if (!s) {
+    return (
+      <span className="vpn vpn-pending" aria-hidden="true">
+        <span className="dot" />
+        <span className="vpn-label">VPN connected</span>
+      </span>
+    )
+  }
   const [state, label, text] = s.vpnError
     ? ['down', 'VPN down', `VPN down: ${s.vpnError}`]
     : s.vpn
