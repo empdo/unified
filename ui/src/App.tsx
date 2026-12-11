@@ -225,8 +225,9 @@ function useTabMarker(nav: RefObject<HTMLElement | null>, current: string | unde
 }
 
 /**
- * A new page fades up into place (200ms), while the tab mark slides. The page
- * is never frozen or snapshotted, so what loads or moves inside it shows at once.
+ * A new page's content fades up into place (200ms) while the tab mark slides;
+ * its head (title row) holds still. Nothing is frozen or snapshotted, so what
+ * loads or moves inside the page shows at once.
  */
 function usePageFade(main: RefObject<HTMLElement | null>, path: string) {
   const first = useRef(true)
@@ -235,11 +236,22 @@ function usePageFade(main: RefObject<HTMLElement | null>, path: string) {
       first.current = false
       return
     }
-    if (reducedMotion()) return
-    main.current?.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
-      duration: 200,
-      easing: EASE_OUT,
-    })
+    const el = main.current
+    if (!el || reducedMotion()) return
+    // The page's head (its title row) stays put; everything under it fades up.
+    const parts: Element[] = []
+    for (const child of Array.from(el.children)) {
+      if (child.classList.contains('page-head')) continue
+      const head = child.querySelector(':scope > .page-head')
+      if (head) parts.push(...Array.from(child.children).filter((c) => c !== head))
+      else parts.push(child)
+    }
+    for (const part of parts) {
+      part.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
+        duration: 200,
+        easing: EASE_OUT,
+      })
+    }
   }, [path])
 }
 
