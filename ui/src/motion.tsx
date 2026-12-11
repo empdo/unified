@@ -111,11 +111,14 @@ export function CountUp({ value, format = (n) => n.toLocaleString('en-GB') }: { 
     return () => cancelAnimationFrame(frame.current)
   }, [value])
 
+  // Positioned, so the hidden figure is placed inside it: in a row that
+  // scrolls sideways (the phone's filter pills) it scrolls and clips with
+  // the row instead of widening the page.
   return (
-    <>
-      <span ref={shown} aria-hidden="true" className="countup" />
+    <span className="countup">
+      <span ref={shown} aria-hidden="true" />
       <span className="visually-hidden">{format(value)}</span>
-    </>
+    </span>
   )
 }
 

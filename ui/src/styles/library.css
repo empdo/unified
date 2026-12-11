@@ -187,7 +187,7 @@
   transform: rotate(-6deg);
 }
 /* Arrived while in view: the stamp is pressed on. */
-.stamp-now { animation: stamp-on var(--dur-stamp) var(--ease-stamp) both; }
+.stamp-now { animation: stamp-on var(--dur-stamp) var(--ease-stamp) backwards; }
 @keyframes stamp-on { from { opacity: 0; transform: rotate(-14deg) scale(2); } }
 
 /*
@@ -197,7 +197,7 @@
  * shelf's head and then its tickets come in as one wave.
  */
 .library[data-enter] .now { --rise: 10px; }
-.library[data-enter] .lead-poster.enter { animation: lay-poster 460ms var(--ease-out) 30ms both; }
+.library[data-enter] .lead-poster.enter { animation: lay-poster 460ms var(--ease-out) 30ms backwards; }
 .lead-poster { display: block; transform-origin: 30% 90%; }
 .library[data-enter] .lead-body { --d0: 90ms; --rise: 14px; }
 .library[data-enter] .briefs > * { --d0: 150ms; --rise: 8px; }
@@ -219,8 +219,8 @@
   .lead-poster .poster, .brief .poster { transition: none; }
   .tcard:hover, .tcard:active:not(:has(.button:active)) { translate: none; scale: none; }
   .tcard:hover .tcard-stub .poster, .lead-poster:hover .poster, .brief:hover .poster { rotate: none; scale: none; translate: none; }
-  .stamp-now { animation: fade-in 150ms ease-out both; }
-  .library[data-enter] .lead-poster.enter { animation: fade-in 200ms ease-out both; }
+  .stamp-now { animation: fade-in 150ms ease-out backwards; }
+  .library[data-enter] .lead-poster.enter { animation: fade-in 200ms ease-out backwards; }
 }
 
 @media (max-width: 720px) {

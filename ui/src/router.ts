@@ -17,6 +17,8 @@ let shownPath = pathOf(window.location.hash)
 // The address the page shows, which moves on only when the page does: a
 // render in between (a status poll) keeps the old page for the transition.
 let shownHash = window.location.hash
+// View transitions under way.
+let turning = 0
 
 /**
  * A new page (another path, not only other filters) comes in through a view
@@ -33,7 +35,15 @@ function onHashChange() {
     listeners.forEach((l) => l())
   }
   if (newPage && 'startViewTransition' in document && !document.hidden && !reducedMotion()) {
-    document.startViewTransition(() => flushSync(update))
+    // The page and the phone's tab bar are named for the transition only
+    // (html.page-turn in shell.css): a name makes a stacking context, which
+    // would otherwise keep the page's menus under the tab bar.
+    const root = document.documentElement
+    turning++
+    root.classList.add('page-turn')
+    document.startViewTransition(() => flushSync(update)).finished.finally(() => {
+      if (--turning === 0) root.classList.remove('page-turn')
+    })
   } else {
     update()
   }
