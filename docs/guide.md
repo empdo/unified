@@ -47,13 +47,18 @@ short version is in the [README](../README.md).
 and port; a second one stops at once with "another unified (serve, run or
 get) is running". It knows by a lock on `unified.lock` in `data_dir`.
 
-The UI has the library with posters, a page per movie or show, search, the
-releases found for anything (Grab downloads one of them yourself, even one
-the ranking rejected), downloads with progress, and settings.
+The UI has five tabs: Library (what is downloading now, the latest arrivals,
+and every movie and show with its state), Discover, Calendar, Activity
+(downloads with progress, history, the blocklist and the log) and Settings
+(including Storage). Each movie or show has a page, and the releases found
+for anything can be listed (Grab downloads one of them yourself, even one the
+ranking rejected). Press / anywhere to search. On a phone the tabs sit at the
+bottom of the screen.
 
-The Downloads page shows how much has been downloaded and uploaded in all,
+The Activity tab shows how much has been downloaded and uploaded in all,
 and since unified started, and what is moving right now; while anything
-downloads or uploads, its speed is also shown next to the tabs.
+downloads or uploads, its speed is also shown next to the tabs (on a
+computer).
 
 Indexers, the TMDB key, quality rules and the password can be changed in
 Settings and apply at once. Saving edits the config file in place: your
@@ -134,7 +139,7 @@ releases (often only the last 20), and grabs from it what is wanted.
 **Searches.** Anything that becomes wanted (added, requested, or an episode
 that has just aired) is searched for at once. Searches run alongside
 downloads and imports, one at a time. "Search now" on the Library and
-Downloads pages searches for everything wanted, whenever it was last
+Activity pages searches for everything wanted, whenever it was last
 searched.
 
 **Search backoff.** When a search finds nothing to grab, that item is searched
@@ -244,8 +249,8 @@ preferring 2160p.
 A release that fails is blocklisted, and the next best one is tried. One that
 failed for want of peers (no metadata, no seeders, or stalled) is let go after
 a week, as peers come and go; a fake, one with nothing wanted in it, and one
-marked as failed stay until removed. The Downloads page lists the blocklist
-with each release's reason and how long it stays, and removes releases from
+marked as failed stay until removed. Activity → Blocklist lists each release
+with its reason and how long it stays, and "Allow again" takes releases off
 it. On the command line, `unified fail <download-id>` blocklists a download
 and looks for another release.
 
@@ -276,7 +281,7 @@ episodes are searched one by one.
 ### Playing while it downloads
 
 A movie or episode can be played before its download is done. On the
-Downloads page, Play next to a download lists its video files, each with a
+Activity tab, Play next to a download lists its video files, each with a
 link. Open the link in a player that plays network addresses: VLC (Media →
 Open Network Stream), mpv, Infuse, Kodi and others. For a season pack,
 "Download playlist" gives all its episodes in one `.m3u` file.
@@ -368,8 +373,8 @@ torrents' (bufferbloat). unified keeps this down in a few ways:
 
 - Outgoing peer connections prefer uTP, which backs off as soon as it sees
   delay building up. TCP waits two seconds for uTP to connect and is only used
-  for peers without uTP. Incoming TCP is still accepted. The downloads page
-  shows how many connections use each.
+  for peers without uTP. Incoming TCP is still accepted. Peer details on the
+  Activity tab shows how many connections use each.
 - `max_download_kbps` and `max_upload_kbps` limit all torrents together, in
   KiB/s (1000 KiB/s is about 8 Mbit/s); 0 is no limit. An upload limit
   somewhat below your connection's upload speed helps the most.
@@ -408,7 +413,7 @@ In the container the entrypoint brings up the WireGuard tunnel from
 
 ## Storage and disk limits
 
-The Storage tab shows what the download, movie and TV folders take, their
+Settings → Storage shows what the download, movie and TV folders take, their
 largest items, and the free space on their disks, and the download folder's
 use against its limit.
 
@@ -589,8 +594,8 @@ container's log (`docker logs unified`), one line each:
 `2026-12-10 14:03:12 WARN  could not send a notification: …`. `log_level` in
 the config (or `UNIFIED_LOG_LEVEL`) picks how much: `debug`, `info` (the
 default), `warn` for only what went wrong, or `error`. `log_format = "json"`
-writes a JSON object a line instead, for log collectors. The Downloads page's
-Activity list shows the latest lines, whatever the level. At `debug` the
+writes a JSON object a line instead, for log collectors. Activity → Log
+shows the latest lines, whatever the level. At `debug` the
 torrent library's own lines show too, marked `lib=torrent`: peers, trackers
 and the like, for when downloads misbehave.
 
