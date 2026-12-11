@@ -188,12 +188,6 @@
  * then come in (data-enter, base.css), so the page itself only fades. The
  * masthead holds still and its red mark slides.
  */
-.page-turn main { view-transition-name: page; }
-::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-::view-transition-group(page) { animation-duration: 0s; }
-::view-transition-old(page) { animation: vt-out 70ms ease-out both; }
-::view-transition-new(page) { animation: vt-in var(--dur-base) var(--ease-out) both; }
-::view-transition-image-pair(page) { isolation: auto; }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-in { from { opacity: 0; } }
 
@@ -259,7 +253,6 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px 24px calc(64px + var(--t
   @keyframes tab-pop { 40% { scale: 1.16; translate: 0 -2px; } }
   .tab[aria-current="page"] { color: var(--text); }
   /* The bar sits over the page during a view transition, not under it. */
-  .page-turn .tabs { view-transition-name: tabbar; }
   .tab-marker { top: -1px; bottom: auto; height: 3px; border-radius: 0 0 3px 3px; }
   .tabs.has-marker .tab[aria-current="page"]::before { content: none; }
   .masthead.searching .search { animation: search-open var(--dur-base) var(--ease-out); }
@@ -287,9 +280,6 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px 24px calc(64px + var(--t
   .search-toggle { margin-left: 0; }
 }
 
-::view-transition-group(tabbar) { animation: none; }
-::view-transition-old(tabbar) { display: none; }
-::view-transition-new(tabbar) { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .brand, .tab, .tab svg { transition: none; }

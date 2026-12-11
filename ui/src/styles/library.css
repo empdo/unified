@@ -98,7 +98,20 @@
    counts beside them, the chosen one marked in red like the current tab.
    The two choices beside them are plain words with a chevron, not boxes. */
 .shelf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin-bottom: 18px; }
-.shelf-controls .pills { flex: 1 1 auto; gap: 4px 22px; }
+.shelf-controls .pills { position: relative; flex: 1 1 auto; gap: 4px 22px; }
+.slide-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100px;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 280ms var(--ease-in-out);
+}
+@media (prefers-reduced-motion: reduce) { .slide-marker { transition: none; } }
 .shelf-controls .pill {
   min-height: 32px;
   padding: 0;
@@ -114,7 +127,7 @@
   transition: color 0.15s, box-shadow 0.15s;
 }
 .shelf-controls .pill:hover { background: none; color: var(--text); }
-.shelf-controls .pill[aria-pressed="true"] { background: none; color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.shelf-controls .pill[aria-pressed="true"] { background: none; color: var(--text); }
 .shelf-controls .pill .count { font: 500 12px/1 var(--sans); letter-spacing: 0; color: var(--muted); opacity: 1; }
 .shelf-controls .pill:focus-visible { outline-offset: 4px; }
 

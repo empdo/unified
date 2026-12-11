@@ -175,3 +175,43 @@ export function useFlip<T extends HTMLElement>(deps: DependencyList) {
 
   return { ref, capture }
 }
+
+/**
+ * A red underline that slides to the chosen item of a row (aria-pressed or
+ * aria-current), like the tab mark. The row holds a <span className="slide-marker" />
+ * and is positioned; the first placement doesn't slide.
+ */
+export function useSlidingUnderline<T extends HTMLElement>(current: unknown) {
+  const row = useRef<T>(null)
+  const placed = useRef(false)
+  useLayoutEffect(() => {
+    const el = row.current
+    const marker = el?.querySelector<HTMLElement>('.slide-marker')
+    if (!el || !marker) return
+    const place = (slide: boolean) => {
+      const item = el.querySelector<HTMLElement>('[aria-pressed="true"], [aria-current="page"]')
+      if (!item) {
+        marker.style.opacity = '0'
+        return
+      }
+      if (!slide) marker.style.transition = 'none'
+      marker.style.transform = `translateX(${item.offsetLeft}px) scaleX(${item.offsetWidth / 100})`
+      marker.style.top = `${item.offsetTop + item.offsetHeight - 2}px`
+      marker.style.opacity = '1'
+      if (!slide) {
+        void marker.offsetWidth
+        marker.style.transition = ''
+      }
+    }
+    place(placed.current && !reducedMotion())
+    placed.current = true
+    let first = true
+    const ro = new ResizeObserver(() => {
+      if (!first) place(false)
+      first = false
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [current])
+  return row
+}

@@ -5,7 +5,7 @@ import { Busy, Notice, Poster, ProgressBar, Spinner, Stack, StateBadge, stuckRea
 import { DiskWarning } from '../disk'
 import { num, plural, rate, timeLeft } from '../format'
 import { useAction, useData, usePageTitle, useSettled } from '../hooks'
-import { CountUp, useAppeared, useEntrance, useFlip, useOnChange, reducedMotion, EASE_OUT } from '../motion'
+import { CountUp, useAppeared, useEntrance, useFlip, useOnChange, useSlidingUnderline, reducedMotion, EASE_OUT } from '../motion'
 import { href } from '../router'
 import { useActiveByMedia, useStatus } from '../status'
 
@@ -305,6 +305,7 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
   const filter = (params.get('state') ?? 'all') as ShelfState | 'all'
   const kind = params.get('kind') ?? 'all'
   const sort = params.get('sort') ?? 'added'
+  const underline = useSlidingUnderline<HTMLDivElement>(filter)
   // When the filter, kind or sort changes, the tickets that stay glide to their new places.
   const flip = useFlip<HTMLUListElement>([filter, kind, sort])
   const change = (key: string, value: string, fallback: string) => {
@@ -341,7 +342,8 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
         </a>
       </div>
       <div className="shelf-controls enter shelf-head">
-        <div className="pills" role="group" aria-label="Show">
+        <div className="pills" role="group" aria-label="Show" ref={underline}>
+          <span className="slide-marker" aria-hidden="true" />
           {FILTERS.filter((f) => f.id === 'all' || f.id === filter || count(f.id) > 0).map((f) => (
             <button
               key={f.id}

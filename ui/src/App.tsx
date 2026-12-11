@@ -28,7 +28,7 @@ import DiscoverPage from './pages/Discover'
 import CalendarPage from './pages/Calendar'
 import SubtitlesPage from './pages/Subtitles'
 import { num, rate } from './format'
-import { CountUp } from './motion'
+import { CountUp, EASE_OUT, reducedMotion } from './motion'
 
 const TABS = [
   { to: '/', label: 'Library', icon: LibraryIcon },
@@ -114,8 +114,10 @@ export default function App() {
   const active = status.data?.status.active.length ?? 0
   const lowSpace = status.data?.status.disk.low ?? false
   const current = TAB_OF[section ?? '']
+  const main = useRef<HTMLElement>(null)
   const tabs = useRef<HTMLElement>(null)
   useTabMarker(tabs, current)
+  usePageFade(main, route.parts.join('/'))
   return (
     <ConfirmProvider>
       <StatusContext.Provider value={status.data}>
@@ -170,7 +172,7 @@ export default function App() {
             Can't reach unified: {status.error}
           </div>
         )}
-        <main>{page}</main>
+        <main ref={main}>{page}</main>
       </StatusContext.Provider>
     </ConfirmProvider>
   )
@@ -220,6 +222,25 @@ function useTabMarker(nav: RefObject<HTMLElement | null>, current: string | unde
     el.querySelectorAll('.tab').forEach((t) => ro.observe(t))
     return () => ro.disconnect()
   }, [current])
+}
+
+/**
+ * A new page fades up into place (200ms), while the tab mark slides. The page
+ * is never frozen or snapshotted, so what loads or moves inside it shows at once.
+ */
+function usePageFade(main: RefObject<HTMLElement | null>, path: string) {
+  const first = useRef(true)
+  useLayoutEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    if (reducedMotion()) return
+    main.current?.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
+      duration: 200,
+      easing: EASE_OUT,
+    })
+  }, [path])
 }
 
 function NotFound() {
