@@ -1,0 +1,741 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T13:06:39+00:00",
+  "title": "Design System: unified",
+  "extensions": {
+    "colorMeta": {
+      "newsprint": {
+        "role": "neutral",
+        "displayName": "Newsprint",
+        "canonical": "#f3efe5",
+        "cssVar": "--bg",
+        "dark": "#16140f",
+        "purpose": "The page ground; title-card notches are cut to it.",
+        "tonalRamp": [
+          "#0c0b09",
+          "#262521",
+          "#44423c",
+          "#646159",
+          "#85827a",
+          "#a7a59e",
+          "#cbc9c4",
+          "#f0eeeb"
+        ]
+      },
+      "white-paper": {
+        "role": "neutral",
+        "displayName": "White Paper",
+        "canonical": "#fffdf7",
+        "cssVar": "--surface",
+        "dark": "#1f1c17",
+        "purpose": "Panels, lists, tables, inputs, menus, the confirm dialog.",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#262523",
+          "#43423f",
+          "#63615d",
+          "#84827d",
+          "#a6a5a1",
+          "#cac9c6",
+          "#efeeec"
+        ]
+      },
+      "sheet-grey": {
+        "role": "neutral",
+        "displayName": "Sheet Grey",
+        "canonical": "#ebe5d8",
+        "cssVar": "--surface-2",
+        "dark": "#2a2620",
+        "purpose": "Hover fill, poster placeholder, stub, queued ticket, selected rows.",
+        "tonalRamp": [
+          "#0c0b08",
+          "#272520",
+          "#45423a",
+          "#656157",
+          "#878277",
+          "#a9a59c",
+          "#ccc9c2",
+          "#f0eeea"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1a1a1a",
+        "cssVar": "--ink",
+        "dark": "#efe9dc",
+        "purpose": "Text, rules, links, active tab and pill, punched ticket.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "muted-ink": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#5b564c",
+        "cssVar": "--muted",
+        "dark": "#a9a08d",
+        "purpose": "Secondary text, labels, the unused ticket.",
+        "tonalRamp": [
+          "#0c0b09",
+          "#272520",
+          "#45423b",
+          "#656157",
+          "#878278",
+          "#a9a59d",
+          "#ccc9c3",
+          "#f0eeea"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#d8d1c1",
+        "cssVar": "--line",
+        "dark": "#36312a",
+        "purpose": "Row dividers and sheet borders.",
+        "tonalRamp": [
+          "#0d0b08",
+          "#28251e",
+          "#464238",
+          "#666154",
+          "#888274",
+          "#a9a59a",
+          "#ccc9c0",
+          "#f1eee9"
+        ]
+      },
+      "strong-rule": {
+        "role": "neutral",
+        "displayName": "Strong Rule",
+        "canonical": "#8a8270",
+        "cssVar": "--line-strong",
+        "dark": "#776e5e",
+        "purpose": "Outlines of buttons, inputs, pills and title cards (3:1 on paper).",
+        "tonalRamp": [
+          "#0d0b07",
+          "#28251d",
+          "#474136",
+          "#676151",
+          "#898271",
+          "#aaa497",
+          "#cdc9bf",
+          "#f1eee8"
+        ]
+      },
+      "press-red": {
+        "role": "primary",
+        "displayName": "Press-stamp Red",
+        "canonical": "#c8102e",
+        "cssVar": "--accent",
+        "dark": "#d92c3f",
+        "purpose": "Wordmark, the one main action per page, failure.",
+        "tonalRamp": [
+          "#210001",
+          "#4d0009",
+          "#7e0619",
+          "#b3152b",
+          "#dc454b",
+          "#f47b7a",
+          "#ffada9",
+          "#ffddd9"
+        ]
+      },
+      "press-red-deep": {
+        "role": "primary",
+        "displayName": "Press-red Deep",
+        "canonical": "#a50e26",
+        "cssVar": "--accent-hover",
+        "dark": "#e5484d",
+        "purpose": "Hover of the primary action and the wordmark.",
+        "tonalRamp": [
+          "#1e0002",
+          "#49080f",
+          "#771a21",
+          "#aa2c35",
+          "#d15255",
+          "#ea8381",
+          "#ffb1ae",
+          "#ffe0dd"
+        ]
+      },
+      "second-ink": {
+        "role": "secondary",
+        "displayName": "Second Ink",
+        "canonical": "#233e66",
+        "cssVar": "--downloading / --bar",
+        "dark": "#a9c4f6",
+        "purpose": "Everything in progress: printing ticket, bars, rates, running count.",
+        "tonalRamp": [
+          "#050b16",
+          "#192539",
+          "#2f435f",
+          "#486289",
+          "#6884ac",
+          "#90a7c8",
+          "#b9cbe4",
+          "#e4efff"
+        ]
+      },
+      "second-ink-wash": {
+        "role": "secondary",
+        "displayName": "Second Ink Wash",
+        "canonical": "#e4e9f1",
+        "cssVar": "--downloading-bg / --bar-track / --info-bg",
+        "dark": "#1c2638",
+        "purpose": "Bar track, unprinted part of the printing ticket, info notices.",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#3f4247",
+          "#5e6168",
+          "#7e8389",
+          "#a2a5ab",
+          "#c7c9cd",
+          "#edeef1"
+        ]
+      },
+      "second-ink-fill": {
+        "role": "secondary",
+        "displayName": "Second Ink Fill",
+        "canonical": "#c3d0e4",
+        "cssVar": "--downloading-fill",
+        "dark": "#2d4166",
+        "purpose": "Printed part of the printing ticket.",
+        "tonalRamp": [
+          "#090b10",
+          "#20252d",
+          "#3b424e",
+          "#586272",
+          "#788394",
+          "#9da6b3",
+          "#c3cad4",
+          "#eaeff6"
+        ]
+      },
+      "booked-ochre": {
+        "role": "tertiary",
+        "displayName": "Booked Ochre",
+        "canonical": "#7a5200",
+        "cssVar": "--wanted",
+        "dark": "#e8b25a",
+        "purpose": "Wanted and searching tickets, stuck notes, VPN off.",
+        "tonalRamp": [
+          "#130900",
+          "#332103",
+          "#573c0e",
+          "#7e591d",
+          "#a17b41",
+          "#bfa073",
+          "#ddc5a4",
+          "#fcecd7"
+        ]
+      },
+      "booked-wash": {
+        "role": "tertiary",
+        "displayName": "Booked Wash",
+        "canonical": "#fbf0d6",
+        "cssVar": "--wanted-bg / --warn-bg",
+        "dark": "#3a2f14",
+        "purpose": "Ground of the booked ticket and wanted stub; warn notices.",
+        "tonalRamp": [
+          "#0d0b06",
+          "#29251b",
+          "#484132",
+          "#69604c",
+          "#8b826c",
+          "#aca493",
+          "#cec9bc",
+          "#f2eee6"
+        ]
+      },
+      "ledger-green": {
+        "role": "tertiary",
+        "displayName": "Ledger Green",
+        "canonical": "#2b6436",
+        "cssVar": "--imported",
+        "dark": "#74c98a",
+        "purpose": "Confirmation text, VPN connected, seed rings, grabbed label.",
+        "tonalRamp": [
+          "#030f04",
+          "#122c17",
+          "#264c2d",
+          "#3c6f44",
+          "#5d9165",
+          "#88b18d",
+          "#b4d3b7",
+          "#e1f5e3"
+        ]
+      },
+      "ledger-wash": {
+        "role": "tertiary",
+        "displayName": "Ledger Wash",
+        "canonical": "#e3efe3",
+        "cssVar": "--imported-bg",
+        "dark": "#1c3222",
+        "purpose": "The grabbed release row.",
+        "tonalRamp": [
+          "#090c09",
+          "#222622",
+          "#3d443d",
+          "#5b645b",
+          "#7c857c",
+          "#a0a8a0",
+          "#c5cbc5",
+          "#ecf0ec"
+        ]
+      },
+      "unused-wash": {
+        "role": "tertiary",
+        "displayName": "Unused Wash",
+        "canonical": "#ebe7de",
+        "cssVar": "--ignored-bg",
+        "dark": "#2a2620",
+        "purpose": "Token for the not-wanted ground (--ignored-bg).",
+        "tonalRamp": [
+          "#0c0b09",
+          "#262521",
+          "#44423d",
+          "#64615a",
+          "#85827b",
+          "#a7a59f",
+          "#cbc9c4",
+          "#f0eeeb"
+        ]
+      },
+      "torn-red": {
+        "role": "tertiary",
+        "displayName": "Torn Red",
+        "canonical": "#b00d26",
+        "cssVar": "--failed",
+        "dark": "#ff7b84",
+        "purpose": "Failed state, error text, destructive intent.",
+        "tonalRamp": [
+          "#1f0001",
+          "#4a050c",
+          "#7a151d",
+          "#ad2630",
+          "#d54e50",
+          "#ee807d",
+          "#ffb0ab",
+          "#ffdfdb"
+        ]
+      },
+      "torn-wash": {
+        "role": "tertiary",
+        "displayName": "Torn Wash",
+        "canonical": "#fbe3e6",
+        "cssVar": "--error-bg",
+        "dark": "#3d1a1a",
+        "purpose": "Torn ticket ground, error notices, danger hover.",
+        "tonalRamp": [
+          "#0f0a0a",
+          "#2b2224",
+          "#4b3e40",
+          "#6e5c5e",
+          "#907d7f",
+          "#b0a0a2",
+          "#d2c6c7",
+          "#f4eced"
+        ]
+      },
+      "error-ink": {
+        "role": "tertiary",
+        "displayName": "Error Ink",
+        "canonical": "#8f0c22",
+        "cssVar": "--error-text",
+        "dark": "#ff9a9f",
+        "purpose": "Error notice text.",
+        "tonalRamp": [
+          "#1d0103",
+          "#450e12",
+          "#732126",
+          "#a3353b",
+          "#ca595b",
+          "#e48786",
+          "#fbb4b1",
+          "#ffe1df"
+        ]
+      },
+      "warn-ink": {
+        "role": "tertiary",
+        "displayName": "Warn Ink",
+        "canonical": "#6b4800",
+        "cssVar": "--warn-text",
+        "dark": "#f1d58a",
+        "purpose": "Warning notice text.",
+        "tonalRamp": [
+          "#120900",
+          "#322207",
+          "#553d15",
+          "#7b5b26",
+          "#9e7c48",
+          "#bca078",
+          "#dbc6a8",
+          "#faecd9"
+        ]
+      },
+      "strip-ink": {
+        "role": "neutral",
+        "displayName": "Strip Ink",
+        "canonical": "#1a1a1a",
+        "cssVar": "--strip-bg",
+        "dark": "#2a2620",
+        "purpose": "Ground of the running Now strip.",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "strip-paper": {
+        "role": "neutral",
+        "displayName": "Strip Paper",
+        "canonical": "#f3efe5",
+        "cssVar": "--strip-text",
+        "dark": "#efe9dc",
+        "purpose": "Text and progress fill on the Now strip.",
+        "tonalRamp": [
+          "#0c0b09",
+          "#262521",
+          "#44423c",
+          "#646159",
+          "#85827a",
+          "#a7a59e",
+          "#cbc9c4",
+          "#f0eeeb"
+        ]
+      },
+      "strip-muted": {
+        "role": "neutral",
+        "displayName": "Strip Muted",
+        "canonical": "#c9c2b2",
+        "cssVar": "--strip-muted",
+        "dark": "#b3aa98",
+        "purpose": "Secondary text on the Now strip.",
+        "tonalRamp": [
+          "#0d0b08",
+          "#28251e",
+          "#464238",
+          "#666154",
+          "#888274",
+          "#a9a59a",
+          "#ccc9c0",
+          "#f1eee9"
+        ]
+      },
+      "strip-track": {
+        "role": "neutral",
+        "displayName": "Strip Track",
+        "canonical": "#3a3833",
+        "cssVar": "--strip-track",
+        "dark": "#45403a",
+        "purpose": "Rules and bar tracks on the Now strip.",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#262522",
+          "#43423e",
+          "#63615c",
+          "#84827d",
+          "#a7a5a1",
+          "#cac9c6",
+          "#efeeec"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "masthead": {
+        "displayName": "Masthead",
+        "purpose": "The \"unified\" wordmark only, white on red; 26px on phones."
+      },
+      "lead-headline": {
+        "displayName": "Lead headline",
+        "purpose": "The front-page lead story on Library; 30px on phones."
+      },
+      "display": {
+        "displayName": "Page title (h1)",
+        "purpose": "One per page inside .page-head; 26px on phones, 40px in a media hero."
+      },
+      "headline": {
+        "displayName": "Section (h2)",
+        "purpose": "A section heading over a 1px ink rule; 20px on phones."
+      },
+      "title": {
+        "displayName": "Card title (h3)",
+        "purpose": "Card and item titles; panel and dialog headings render in this serif at 19 to 20px."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Interface text; 14px in rows and controls, 13px for meta lines."
+      },
+      "prose": {
+        "displayName": "Prose",
+        "purpose": "Overviews and the lead story, held to 62 to 70ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Column labels, date headings, the dateline (15px), tabs (16px). Never above a heading."
+      },
+      "ticket": {
+        "displayName": "Ticket",
+        "purpose": "Text on the state ticket."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Log lines, paths, keys."
+      }
+    },
+    "shadows": [
+      {
+        "name": "lead-poster",
+        "value": "0 6px 20px rgb(0 0 0 / 0.18)",
+        "purpose": "Front-page lead poster and media hero poster."
+      },
+      {
+        "name": "small-poster",
+        "value": "0 2px 6px rgb(0 0 0 / 0.2)",
+        "purpose": "Posters on ticket stubs and in add results."
+      },
+      {
+        "name": "card-lift",
+        "value": "0 4px 14px rgb(0 0 0 / 0.08)",
+        "purpose": "A title card on hover only."
+      },
+      {
+        "name": "floating-menu",
+        "value": "0 10px 28px rgb(0 0 0 / 0.18)",
+        "purpose": "Search results and the More menu, with a 1.5px ink border."
+      },
+      {
+        "name": "dialog",
+        "value": "0 18px 48px rgb(0 0 0 / 0.28)",
+        "purpose": "The confirm dialog, over a rgb(22 20 15 / 0.45) backdrop."
+      },
+      {
+        "name": "focus-ring",
+        "value": "outline: 2px solid var(--accent); outline-offset: 2px",
+        "purpose": "Global :focus-visible; inputs use offset 0 and an ink border; the masked season ticket draws an inset ring instead."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-feedback",
+        "value": "150ms (background-color, border-color, color)",
+        "purpose": "Button, card and pill hover; disclosure chevron."
+      },
+      {
+        "name": "press",
+        "value": "100ms translateY(1px)",
+        "purpose": "Button active state."
+      },
+      {
+        "name": "confirm-in",
+        "value": "180ms cubic-bezier(0.2, 0.9, 0.3, 1), from opacity 0, translateY(6px) scale(0.98)",
+        "purpose": "The confirm dialog opening."
+      },
+      {
+        "name": "progress-follow",
+        "value": "600ms (width, --p)",
+        "purpose": "Progress bars and the printing ticket fill following live data."
+      },
+      {
+        "name": "searching-pulse",
+        "value": "900ms ease-in-out infinite alternate",
+        "purpose": "The dot on a searching ticket."
+      },
+      {
+        "name": "indeterminate",
+        "value": "1400ms ease-in-out infinite",
+        "purpose": "Busy bar with no progress to show."
+      },
+      {
+        "name": "stamp",
+        "value": "450ms cubic-bezier(0.2, 1.6, 0.4, 1)",
+        "purpose": "A Retired stamp pressed on as a seed retires."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce",
+        "purpose": "Each animation above drops its motion; the indeterminate bar becomes a static half-opacity fill."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "max-width: 720px",
+        "purpose": "Bottom tab bar, search behind an icon, one-column grids."
+      },
+      {
+        "name": "touch",
+        "value": "pointer: coarse",
+        "purpose": "All targets at least 44px."
+      }
+    ],
+    "layout": {
+      "container": "1280px",
+      "gutter": "24px (16px at or below 720px)",
+      "tabbar": "--tabbar: 0px on desktop; calc(60px + env(safe-area-inset-bottom)) on phones",
+      "minTouchTarget": "44px under pointer: coarse"
+    },
+    "darkMode": "prefers-color-scheme: dark only (no manual toggle); every token in tokens.css has a dark value"
+  },
+  "components": [
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Outlined paper button for ordinary actions.",
+      "html": "<button class=\"ds-btn\">Search now</button>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-btn{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--line-strong);background:transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background-color .15s,border-color .15s,color .15s,transform .1s;} .ds-btn:hover{background:var(--surface-2);border-color:var(--ink);} .ds-btn:active{transform:translateY(1px);} .ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} "
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action on a page, in press-stamp red.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Add to library</button>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-btn{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--line-strong);background:transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background-color .15s,border-color .15s,color .15s,transform .1s;} .ds-btn:hover{background:var(--surface-2);border-color:var(--ink);} .ds-btn:active{transform:translateY(1px);} .ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} .ds-btn-primary{background:var(--accent);border-color:var(--accent);color:#fff;} .ds-btn-primary:hover{background:var(--accent-hover);border-color:var(--accent-hover);}"
+    },
+    {
+      "name": "Ink Button",
+      "kind": "button",
+      "refersTo": "button-ink",
+      "description": "A strong second action in solid ink.",
+      "html": "<button class=\"ds-btn ds-btn-ink\">Pick a release</button>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-btn{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--line-strong);background:transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background-color .15s,border-color .15s,color .15s,transform .1s;} .ds-btn:hover{background:var(--surface-2);border-color:var(--ink);} .ds-btn:active{transform:translateY(1px);} .ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} .ds-btn-ink{background:var(--ink);border-color:var(--ink);color:var(--bg);} .ds-btn-ink:hover{background:color-mix(in srgb,var(--ink) 85%,var(--bg));}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger-hover",
+      "description": "Destroys something: ink at rest, red on intent.",
+      "html": "<button class=\"ds-btn ds-btn-danger\">Delete files</button>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-btn{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--line-strong);background:transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background-color .15s,border-color .15s,color .15s,transform .1s;} .ds-btn:hover{background:var(--surface-2);border-color:var(--ink);} .ds-btn:active{transform:translateY(1px);} .ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} .ds-btn-danger:hover{border-color:var(--failed);color:var(--failed);background:var(--error-bg);}"
+    },
+    {
+      "name": "Filter Pills",
+      "kind": "chip",
+      "refersTo": "pill",
+      "description": "A row of filters; the chosen one fills with ink.",
+      "html": "<div class=\"ds-pills\"><button class=\"ds-pill\" aria-pressed=\"true\">All <span class=\"ds-count\">7</span></button><button class=\"ds-pill\" aria-pressed=\"false\">Downloading <span class=\"ds-count\">4</span></button><button class=\"ds-pill\" aria-pressed=\"false\">In library <span class=\"ds-count\">2</span></button></div>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-pills{display:flex;flex-wrap:wrap;gap:8px;} .ds-pill{font:inherit;font-size:14px;font-weight:600;min-height:40px;padding:0 16px;border:1.5px solid var(--line-strong);border-radius:999px;background:transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px;} .ds-pill:hover{border-color:var(--ink);} .ds-pill:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} .ds-pill:active{transform:translateY(1px);} .ds-pill[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg);} .ds-count{font-weight:500;opacity:.7;font-variant-numeric:tabular-nums;} .ds-pill[aria-pressed=true] .ds-count{opacity:1;}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "44px field on white paper with a red caret.",
+      "html": "<input class=\"ds-input\" placeholder=\"Search your library or add a title…\">",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-input{font:inherit;height:44px;width:320px;padding:0 12px;border-radius:8px;border:1.5px solid var(--line-strong);background:var(--surface);color:var(--text);caret-color:var(--accent);} .ds-input:hover{border-color:var(--ink);} .ds-input:focus-visible{outline:2px solid var(--accent);outline-offset:0;border-color:var(--ink);} .ds-input:active{border-color:var(--ink);}"
+    },
+    {
+      "name": "State Tickets",
+      "kind": "custom",
+      "refersTo": "ticket-booked",
+      "description": "The state vocabulary: booked, printing, punched, unused, torn, queued.",
+      "html": "<div><span class=\"ds-tk ds-tk-booked\">Wanted</span><span class=\"ds-tk ds-tk-printing\" style=\"--p:62%\">62%</span><span class=\"ds-tk ds-tk-punched\">In library</span><span class=\"ds-tk ds-tk-unused\">Not wanted</span><span class=\"ds-tk ds-tk-torn\">Failed</span><span class=\"ds-tk ds-tk-queued\">Queued</span></div>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-tk{--notch:5px;--hole:#000;--p:0%;display:inline-flex;align-items:center;height:24px;padding:0 13px;border-radius:3px;border:1.5px solid transparent;font:700 semi-condensed 12px/1 var(--narrow);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap;font-variant-numeric:tabular-nums;-webkit-mask:radial-gradient(circle var(--notch) at 0 50%,#0000 96%,#000),radial-gradient(circle var(--notch) at 100% 50%,#0000 96%,#000),radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%,var(--hole) 96%,#000);-webkit-mask-composite:source-in,source-in;mask:radial-gradient(circle var(--notch) at 0 50%,#0000 96%,#000),radial-gradient(circle var(--notch) at 100% 50%,#0000 96%,#000),radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%,var(--hole) 96%,#000);mask-composite:intersect;margin:0 6px 6px 0;} .ds-tk-booked{color:var(--wanted);background:var(--wanted-bg);border:1.5px dashed var(--wanted);} .ds-tk-printing{color:var(--downloading);background:linear-gradient(to right,var(--downloading-fill) var(--p),var(--downloading-bg) var(--p));border-color:color-mix(in srgb,var(--downloading) 45%,transparent);} .ds-tk-punched{--hole:#0000;color:var(--bg);background:var(--ink);border-color:var(--ink);padding-left:21px;} .ds-tk-unused{color:var(--muted);border-color:var(--line-strong);} .ds-tk-torn{color:var(--failed);background:var(--error-bg);border-color:color-mix(in srgb,var(--failed) 55%,transparent);} .ds-tk-queued{color:var(--muted);background:var(--surface-2);border:1.5px dashed var(--line-strong);} "
+    },
+    {
+      "name": "Title Card",
+      "kind": "card",
+      "refersTo": "title-card",
+      "description": "A library title as a cinema ticket with a torn-off poster stub.",
+      "html": "<a class=\"ds-tcard\" href=\"#\"><span class=\"ds-stub\"><span class=\"ds-poster\">F</span></span><span class=\"ds-body\"><span class=\"ds-title\">Frieren: Beyond Journey's End</span><span class=\"ds-meta\">Show · 2023 · 38 episodes</span><span class=\"ds-tk ds-tk-printing\" style=\"--p:62%\">Downloading 62%</span></span></a>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-tk{--notch:5px;--hole:#000;--p:0%;display:inline-flex;align-items:center;height:24px;padding:0 13px;border-radius:3px;border:1.5px solid transparent;font:700 semi-condensed 12px/1 var(--narrow);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap;font-variant-numeric:tabular-nums;-webkit-mask:radial-gradient(circle var(--notch) at 0 50%,#0000 96%,#000),radial-gradient(circle var(--notch) at 100% 50%,#0000 96%,#000),radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%,var(--hole) 96%,#000);-webkit-mask-composite:source-in,source-in;mask:radial-gradient(circle var(--notch) at 0 50%,#0000 96%,#000),radial-gradient(circle var(--notch) at 100% 50%,#0000 96%,#000),radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%,var(--hole) 96%,#000);mask-composite:intersect;margin:0 6px 6px 0;} .ds-tk-booked{color:var(--wanted);background:var(--wanted-bg);border:1.5px dashed var(--wanted);} .ds-tk-printing{color:var(--downloading);background:linear-gradient(to right,var(--downloading-fill) var(--p),var(--downloading-bg) var(--p));border-color:color-mix(in srgb,var(--downloading) 45%,transparent);} .ds-tk-punched{--hole:#0000;color:var(--bg);background:var(--ink);border-color:var(--ink);padding-left:21px;} .ds-tk-unused{color:var(--muted);border-color:var(--line-strong);} .ds-tk-torn{color:var(--failed);background:var(--error-bg);border-color:color-mix(in srgb,var(--failed) 55%,transparent);} .ds-tk-queued{color:var(--muted);background:var(--surface-2);border:1.5px dashed var(--line-strong);} .ds-tcard{--stub:84px;--notch:10px;position:relative;display:flex;min-height:132px;max-width:360px;background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;color:var(--text);text-decoration:none;transition:border-color .15s,box-shadow .15s;} .ds-tcard:hover{border-color:var(--ink);box-shadow:0 4px 14px rgb(0 0 0/.08);} .ds-tcard:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} .ds-tcard:active{border-color:var(--ink);} .ds-tcard::before,.ds-tcard::after{content:'';position:absolute;left:calc(var(--stub) - var(--notch));width:20px;height:20px;border-radius:50%;background:var(--bg);border:1px solid var(--line-strong);} .ds-tcard::before{top:-12px;clip-path:inset(50% 0 0 0);} .ds-tcard::after{bottom:-12px;clip-path:inset(0 0 50% 0);} .ds-stub{flex:none;width:var(--stub);padding:12px 10px;background:var(--downloading-bg);border-right:2px dashed var(--line-strong);border-radius:5px 0 0 5px;display:flex;align-items:center;} .ds-poster{display:grid;place-items:center;width:100%;aspect-ratio:2/3;background:var(--surface-2);border-radius:4px;color:var(--muted);font:800 32px var(--sans);} .ds-body{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;padding:12px 14px 14px 18px;} .ds-title{font:700 18px/1.25 var(--serif);} .ds-meta{font-size:13px;color:var(--muted);}"
+    },
+    {
+      "name": "Now Strip",
+      "kind": "custom",
+      "refersTo": "now-strip",
+      "description": "The ink slab of what is running, at the top of Library.",
+      "html": "<section class=\"ds-now\"><div class=\"ds-now-head\"><strong class=\"ds-now-h\">Now</strong><span class=\"ds-now-sum\">3 downloads running · 2 queued</span><button class=\"ds-now-btn\">Search now</button></div><div class=\"ds-now-item\"><span class=\"ds-now-title\"><span>Frieren S02E04</span><b>62%</b></span><div class=\"ds-bar\"><div style=\"width:62%\"></div></div><span class=\"ds-now-sum\">3.2 MB/s · 3 min left · 14 peers</span></div></section>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-now{background:#1a1a1a;color:#f3efe5;border-radius:10px;padding:16px 20px 18px;} .ds-now-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding-bottom:14px;border-bottom:1px solid #3a3833;} .ds-now-h{font:800 22px/1.15 var(--sans);text-transform:uppercase;} .ds-now-sum{font-size:14px;color:#c9c2b2;font-variant-numeric:tabular-nums;} .ds-now-btn{margin-left:auto;font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid #c9c2b2;background:transparent;color:#f3efe5;cursor:pointer;} .ds-now-btn:hover{background:#3a3833;border-color:#f3efe5;} .ds-now-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} .ds-now-btn:active{transform:translateY(1px);} .ds-now-item{display:flex;flex-direction:column;gap:6px;margin-top:14px;max-width:300px;} .ds-now-title{display:flex;justify-content:space-between;font:700 16px/1.25 var(--serif);} .ds-bar{height:8px;background:#3a3833;border-radius:4px;overflow:hidden;} .ds-bar>div{height:100%;background:#f3efe5;border-radius:4px;}"
+    },
+    {
+      "name": "Confirm Dialog",
+      "kind": "custom",
+      "refersTo": "confirm-dialog",
+      "description": "Asked before anything that cannot be undone.",
+      "html": "<div class=\"ds-confirm\"><h2 class=\"ds-ch\">Delete 12 files of Dexter?</h2><p class=\"ds-cp\">41.3 GB. Seeding stops. This can't be undone.</p><div class=\"ds-acts\"><button class=\"ds-btn\">Cancel</button><button class=\"ds-btn ds-solid\">Delete files</button></div></div>",
+      "css": ":host{--bg:#f3efe5;--surface:#fffdf7;--surface-2:#ebe5d8;--ink:#1a1a1a;--text:#1a1a1a;--muted:#5b564c;--line:#d8d1c1;--line-strong:#8a8270;--accent:#c8102e;--accent-hover:#a50e26;--failed:#b00d26;--error-bg:#fbe3e6;--wanted:#7a5200;--wanted-bg:#fbf0d6;--downloading:#233e66;--downloading-bg:#e4e9f1;--downloading-fill:#c3d0e4;--bar:#233e66;--bar-track:#e4e9f1;--sans:'Saira Variable',system-ui,sans-serif;--narrow:'Saira Variable','Arial Narrow',system-ui,sans-serif;--serif:'Source Serif 4 Variable',Georgia,serif;display:block;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);} .ds-btn{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--line-strong);background:transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background-color .15s,border-color .15s,color .15s,transform .1s;} .ds-btn:hover{background:var(--surface-2);border-color:var(--ink);} .ds-btn:active{transform:translateY(1px);} .ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;} .ds-confirm{width:min(460px,100%);border:1.5px solid var(--ink);border-radius:10px;background:var(--surface);box-shadow:0 18px 48px rgb(0 0 0/.28);padding:20px 22px 18px;display:flex;flex-direction:column;gap:12px;} .ds-ch{font:700 20px/1.25 var(--serif);margin:0;} .ds-cp{margin:0;color:var(--muted);} .ds-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:6px;} .ds-solid{background:var(--failed);border-color:var(--failed);color:#fff;} .ds-solid:hover{background:color-mix(in srgb,var(--failed) 85%,#000);}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Evening Paper",
+    "overview": "unified reads like an evening paper about your own screen. The masthead carries a red wordmark block and a dateline that reports what the machine is doing today (\"Friday 11 December · 3 arrived today · 3 downloading\"); under it, five section tabs set in the paper's column-label voice. Pages open on a title over a double rule, sections sit under a single ink rule, and lists are sheets of white paper laid on newsprint. Nothing floats on cards-in-cards; structure comes from rules, the way a broadsheet divides its columns.\n\nThe second idea is the cinema ticket. Every movie, episode, download and history entry shows its state as a small admission ticket with notches cut in both ends, and the ticket's condition is the state: booked (wanted) is a dashed ochre outline, printing (downloading) fills with blue ink from left to right as bytes arrive, punched (in library) is solid ink with a hole through it, unused (not wanted) is faded, torn (failed) is red. The ticket always says the state in words as well. A title in the library is itself a larger ticket, its poster on a stub torn off along a dashed line.\n\nThe system refuses the *arr admin panel: grey cards, a coloured pill per status, a sidebar, and red sprinkled over every button. It is an operating tool for one owner on desktop and phone equally, so the paper metaphor stops where it would slow a task down: no decorative flourish carries no state.",
+    "keyCharacteristics": [
+      "Newsprint ground, white-paper surfaces, black ink type and rules; double rules close a page head and the front page.",
+      "Red is the press stamp and is rationed to three jobs.",
+      "A second ink, blue-black, prints everything in progress.",
+      "The ticket is the only state vocabulary; there are no other coloured status pills.",
+      "Saira heavy for headlines, Saira semi-condensed capitals for labels and datelines, Source Serif for titles and prose.",
+      "Flat paper: depth comes from rules and tone, with shadows only on posters and things that float."
+    ],
+    "rules": [
+      {
+        "name": "The Press-stamp Rule",
+        "body": "Red has three jobs: the wordmark, the one main action on a page, and failure. Never links, labels, headings, counts, progress or decoration. Audit: on any page, every red pixel is one of those three.",
+        "section": "colors"
+      },
+      {
+        "name": "The Second Ink Rule",
+        "body": "Anything in progress is printed in blue-black, and nothing else is: a blue element means bytes are moving or a search is running.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink Link Rule",
+        "body": "Links are ink, underlined at 1px with the underline at 40% until hover; title and card links (`a.plain`) carry no underline until hovered.",
+        "section": "colors"
+      },
+      {
+        "name": "The Three Levels Rule",
+        "body": "h1 the page, h2 a section, h3 a card; levels never skip, and a page has exactly one h1.",
+        "section": "typography"
+      },
+      {
+        "name": "The Meta-after Rule",
+        "body": "Facts about a title (kind, year, what arrived and when) go in a meta line under or after the title, never as a label above it.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Paper Rule",
+        "body": "Panels, lists, tables and the Now strip carry no shadow; if a surface needs separating, it gets a rule or a tone step, not a lift.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** show every movie, episode, download and history state with `<StateBadge>`, and let its label say the state in words.",
+      "**Do** keep red to the wordmark, a single `.button.primary` per page, and failure.",
+      "**Do** print progress in the second ink (`--bar` #233e66 on `--bar-track` #e4e9f1) and give every `ProgressBar` a `label`.",
+      "**Do** open each page with `.page-head`: one h1, an optional one-line muted facts paragraph, actions at the right, a 3px double ink rule beneath.",
+      "**Do** ask before anything that cannot be undone with `useConfirm()`, naming the object in the title and the cost in the body.",
+      "**Do** keep every touch target at least 44px under `pointer: coarse`, and keep bottom-sticky elements at `bottom: var(--tabbar)`.",
+      "**Do** keep motion to 150 to 250ms for state changes and feedback (progress fills follow data over 600ms), and give every animation a `prefers-reduced-motion: reduce` fallback.",
+      "**Do** take every colour from `tokens.css`, so dark mode follows from the tokens."
+    ],
+    "donts": [
+      "**Don't** add coloured status pills or badges beside the ticket; it is the only state vocabulary.",
+      "**Don't** use red for links, labels, headings, counts, progress or decoration.",
+      "**Don't** put an eyebrow or kicker label above a heading; facts go in a meta line after the title.",
+      "**Don't** skip heading levels or use more than one h1 on a page.",
+      "**Don't** use `window.confirm`, or a confirm button labelled \"OK\".",
+      "**Don't** use emoji or unicode glyphs as icons; use lucide-react beside a text label.",
+      "**Don't** use `role=\"tab\"` for filters; pills take `aria-pressed` or `aria-current`.",
+      "**Don't** shadow panels, lists, tables or the Now strip; separate them with rules and tone.",
+      "**Don't** hard-code colours in area stylesheets."
+    ]
+  }
+}
