@@ -432,7 +432,7 @@ function LoopRow({ loop, compact }: { loop: Loop; compact?: boolean }) {
           )}
         </span>
         {open && (
-          <div className="attempts" id={id}>
+          <div className="attempts opens" id={id}>
           <ol aria-label="Releases tried, newest first">
             {loop.attempts.map((a) => (
               <li key={a.failed.id}>

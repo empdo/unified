@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Play, ShieldCheck } from 'lucide-react'
 import { api, type BlockEntry, type Progress } from '../api'
-import { Busy, Notice, ProgressBar, RatioRing, Spinner, StateBadge, stuckReason } from '../components'
+import { Busy, Notice, ProgressBar, RatioRing, Spinner, Stack, StateBadge, stuckReason } from '../components'
 import { useConfirm } from '../confirm'
 import { bytes, num, plural, rate, timeLeft } from '../format'
-import { useAction, useData, usePageTitle, type Data } from '../hooks'
+import { useAction, useData, usePageTitle, useSettled, type Data } from '../hooks'
 import { href } from '../router'
 import { useStatus } from '../status'
 import { failureWords, tidy } from './History'
@@ -19,6 +19,7 @@ export default function NowView() {
   const titles = useMemo(() => new Map((library.data ?? []).map((m) => [m.id, m.title])), [library.data])
   // The download whose play links are open.
   const [playing, setPlaying] = useState<number | null>(null)
+  const settled = useSettled()
   if (!status) return <Spinner label="Loading…" />
   const s = status.status
   const title = (p: Progress) => titles.get(p.mediaId) ?? tidy(p.name)
@@ -85,7 +86,7 @@ export default function NowView() {
           </div>
           {s.active.length === 0 && !s.search.current && <p className="muted">Nothing is downloading right now.</p>}
           {(s.active.length > 0 || s.search.current) && (
-            <ul className="downloads">
+            <ul className="downloads" data-settled={settled || undefined}>
               {s.search.current && (
                 <li className="dl">
                   <div className="dl-head">
@@ -165,7 +166,7 @@ export default function NowView() {
               ? `${s.limits.maxDownloads === 1 ? 'One download runs' : `${num(s.limits.maxDownloads)} downloads run`} at a time; these start in this order as others finish.`
               : 'These start in this order.'}
           </p>
-          <ol className="list rows">
+          <ol className="list rows" data-settled={settled || undefined}>
             {s.queued.map((p, i) => (
               <li key={p.id} className="row queue-row">
                 <span className="row-pos" aria-hidden="true">

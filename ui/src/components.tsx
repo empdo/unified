@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Progress } from './api'
 import { bytes, num, plural, rate, stateLabel } from './format'
 
@@ -51,8 +51,17 @@ const TICKETS: Record<string, string> = {
  */
 export function StateBadge({ state, label, percent }: { state: string; label?: string; percent?: number }) {
   const style = percent !== undefined ? ({ '--p': `${Math.max(0, Math.min(100, percent))}%` } as CSSProperties) : undefined
+  const ticket = TICKETS[state] ?? 'unused'
+  // A ticket whose state changes while in view is printed anew (tk-changed);
+  // one that shows up with the page is not.
+  const shown = useRef(ticket)
+  const changed = useRef(false)
+  if (shown.current !== ticket) {
+    shown.current = ticket
+    changed.current = true
+  }
   return (
-    <span className={`tk tk-${TICKETS[state] ?? 'unused'}`} style={style}>
+    <span key={ticket} className={`tk tk-${ticket}${changed.current ? ' tk-changed' : ''}`} style={style}>
       {label ?? stateLabel(state)}
     </span>
   )

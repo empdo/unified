@@ -1,9 +1,9 @@
 import { Check, Circle } from 'lucide-react'
 import { api, type FrontStory, type MediaSummary, type Progress } from '../api'
-import { Busy, Notice, Poster, ProgressBar, Spinner, StateBadge, stuckReason } from '../components'
+import { Busy, Notice, Poster, ProgressBar, Spinner, Stack, StateBadge, stuckReason } from '../components'
 import { DiskWarning } from '../disk'
 import { num, plural, rate, timeLeft } from '../format'
-import { useAction, useData, usePageTitle } from '../hooks'
+import { useAction, useData, usePageTitle, useSettled } from '../hooks'
 import { href } from '../router'
 import { useActiveByMedia, useStatus } from '../status'
 
@@ -82,6 +82,7 @@ function Setup() {
 function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }) {
   const status = useStatus()
   const action = useAction()
+  const settled = useSettled()
   if (!status) return null
   const active = status.status.active
   const search = status.status.search
@@ -114,7 +115,7 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
         </div>
       </div>
       {!idle && (
-        <ul className="now-items">
+        <ul className="now-items" data-settled={settled || undefined}>
           {search.current && (
             <li className="now-item">
               <a href={href(`/media/${search.current.mediaId}`)}>

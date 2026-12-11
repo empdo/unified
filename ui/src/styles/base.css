@@ -335,6 +335,9 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
 }
 @keyframes tk-pulse { from { opacity: 1; } to { opacity: 0.2; } }
 @property --p { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+/* A state change in view: the new ticket is stamped on. */
+.tk-changed { animation: tk-change 220ms var(--ease-out); }
+@keyframes tk-change { from { opacity: 0.3; scale: 0.88; } }
 
 /* "Download whole season": the big admission ticket, with a torn-off stub. */
 .ticket {
@@ -401,6 +404,7 @@ button[aria-busy="true"], button:disabled:has(.stack > :not(.stack-off) .spinner
   .spinner { animation-duration: 2.4s; }
   .tk-searching::after { animation: none; }
   .tk-printing { transition: none; }
+  .tk-changed { animation: fade-in 150ms ease-out; }
   .ticket, .ticket:hover:not(:disabled), .ticket:active:not(:disabled) { transform: none; transition: none; }
   .button { transition: none; }
 }
@@ -495,8 +499,28 @@ table { width: 100%; border-collapse: collapse; }
 .confirm p { margin: 0; color: var(--muted); }
 .confirm .actions { justify-content: flex-end; margin-top: 6px; }
 .confirm[open] { animation: confirm-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.confirm[open]::backdrop { animation: fade-in 180ms var(--ease-out); }
 @keyframes confirm-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
-@media (prefers-reduced-motion: reduce) { .confirm[open] { animation: none; } }
+@keyframes fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .confirm[open] { animation: fade-in 150ms ease-out; } .confirm[open]::backdrop { animation: none; } }
+
+/*
+ * Rows that arrive while a list is on screen (a download starting, one
+ * joining the queue) come in rather than appear. Only in lists marked
+ * data-settled after their first render, so a page doesn't animate in.
+ */
+[data-settled] > * {
+  transition: opacity 200ms var(--ease-out), translate 200ms var(--ease-out);
+  @starting-style { opacity: 0; translate: 0 6px; }
+}
+/* Something the user just opened: a section under its button. */
+.opens {
+  transition: opacity 180ms var(--ease-out), translate 180ms var(--ease-out);
+  @starting-style { opacity: 0; translate: 0 -4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-settled] > *, .opens { transition: opacity 150ms ease-out; translate: none; }
+}
 
 /* Narrow screens */
 

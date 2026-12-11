@@ -119,6 +119,9 @@
   --bar: #233e66;
   --bar-track: #e4e9f1;
 
+  /* Motion: a quick exponential ease-out, for state changes and feedback only. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
   /* Shadows: one strength for posters (large, small) and one for menus. */
   --shadow-poster: 0 6px 20px rgb(0 0 0 / 0.18);
   --shadow-poster-sm: 0 2px 6px rgb(0 0 0 / 0.18);

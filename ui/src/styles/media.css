@@ -131,7 +131,16 @@
   border-radius: 8px;
   box-shadow: var(--shadow-menu);
 }
+/* Opens from its button's corner. Closing is instant. */
+.more-list:not([hidden]) {
+  transform-origin: top right;
+  transition: opacity 160ms var(--ease-out), scale 160ms var(--ease-out);
+  @starting-style { opacity: 0; scale: 0.96; }
+}
 .more-list[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .more-list:not([hidden]) { transition: opacity 120ms ease-out; scale: none; }
+}
 .more-list > a, .more-list > button {
   font: inherit;
   font-size: 14px;

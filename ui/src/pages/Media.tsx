@@ -214,7 +214,7 @@ function RemovePanel(props: { media: MediaDetail; downloading: number; close: ()
   }
 
   return (
-    <div className="panel remove-panel" id="remove-panel" role="region" aria-labelledby="remove-title">
+    <div className="panel remove-panel opens" id="remove-panel" role="region" aria-labelledby="remove-title">
       <h2 id="remove-title">Remove {m.title}</h2>
       <p className="small muted">
         {onDisk.text ? `On disk: ${onDisk.text}.` : 'Nothing of it is on disk yet.'} Deleting files also removes the copies
