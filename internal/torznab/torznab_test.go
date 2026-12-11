@@ -115,3 +115,24 @@ func TestSearchByIDWithout(t *testing.T) {
 		t.Error("an indexer that does not answer passed the test")
 	}
 }
+
+func TestParseCleansTitles(t *testing.T) {
+	body := `<rss><channel>
+	<item><title>Show.S01E01.1080p Subs KINGDOM&amp;nbsp;</title><link>magnet:?a</link></item>
+	<item><title>  Film   2020 &amp;amp; More&#160;1080p  </title><link>magnet:?b</link></item>
+	<item><title>&amp;nbsp;</title><link>magnet:?c</link></item>
+	</channel></rss>`
+	rels, err := parse(config.Indexer{Name: "ix"}, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Show.S01E01.1080p Subs KINGDOM", "Film 2020 & More 1080p"}
+	if len(rels) != len(want) {
+		t.Fatalf("got %d releases, want %d (a title of only white space is left out): %v", len(rels), len(want), rels)
+	}
+	for i, w := range want {
+		if rels[i].Title != w {
+			t.Errorf("title %d: got %q, want %q", i, rels[i].Title, w)
+		}
+	}
+}
