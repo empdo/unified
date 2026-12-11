@@ -102,9 +102,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 /* A strong second action: solid ink. */
 .button.ink { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .button.ink:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 85%, var(--bg)); border-color: color-mix(in srgb, var(--ink) 85%, var(--bg)); }
-/* Destroys something. Outlined, red text; filled only inside a confirmation. */
-.button.danger { color: var(--failed); }
-.button.danger:hover:not(:disabled) { border-color: var(--failed); background: var(--error-bg); }
+/* Destroys something. An ink outline at rest, so red stays for the page's
+   main action and for failure; red shows on intent, and fills only inside
+   the confirmation that follows. */
+.button.danger { color: var(--text); }
+.button.danger:hover:not(:disabled) { border-color: var(--failed); color: var(--failed); background: var(--error-bg); }
 .button.danger.solid { background: var(--failed); border-color: var(--failed); color: #fff; }
 .button.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--failed) 85%, #000); }
 /* Quiet: text only, for actions repeated down a list. */
@@ -193,6 +195,23 @@ button.icon:disabled { opacity: 0.35; cursor: default; }
 .pill[aria-pressed="true"] .count, .pill[aria-current="page"] .count, .pill[aria-selected="true"] .count { opacity: 1; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Disclosures: the app's chevron, not the browser's triangle. */
+summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; width: fit-content; }
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 2px 1px;
+  border-right: 1.75px solid currentColor;
+  border-bottom: 1.75px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+details[open] > summary::before { transform: rotate(45deg); margin-bottom: 4px; }
+@media (prefers-reduced-motion: reduce) { summary::before { transition: none; } }
 
 /* Forms */
 

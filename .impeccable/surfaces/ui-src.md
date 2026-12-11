@@ -25,6 +25,6 @@ related_targets: []
 
 **FIRST VIEWPORT:** Masthead (wordmark, dateline that carries live news, search) over five tabs: Library, Discover, Calendar, Activity, Settings. Library opens on "Now": running downloads and searches with progress, or one quiet line when idle; then the latest arrivals; then the filterable ticket grid of shows and movies. On phones the tabs move to a bottom bar and search collapses to an icon.
 
-**FORM:** pinned world, no roll. seed: none (pinned) "Paper + tickets as states: keep both, but make the ticket mean something everywhere: booked = wanted, printed = downloading, punched = arrived, replacing the badges."
+**FORM:** pinned world, no roll. seed: none (pinned) "Paper + tickets as states: keep both, but make the ticket mean something everywhere: booked = wanted, printed = downloading, punched = arrived, replacing the badges." First surface pinned by the owner's answer to "What should the Library page lead with?": "What's happening: downloads in progress and wanted items first, then the library."
 
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"

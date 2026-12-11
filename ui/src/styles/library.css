@@ -75,7 +75,7 @@
 .lead-headline a { color: var(--text); text-decoration: none; }
 .lead-headline a:hover { text-decoration: underline; text-decoration-thickness: 3px; }
 .kicker { margin: 0; font: 700 semi-condensed 14px var(--narrow); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.kicker .fresh { color: var(--accent); }
+.kicker .fresh { color: var(--text); }
 .lead-overview { margin: 0; max-width: 62ch; font: 17px/1.55 var(--serif); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 /* A drop cap, as a front page lead has. */
 .lead-overview::first-letter { float: left; font: 800 3.1em/0.85 var(--display); padding: 4px 8px 0 0; color: var(--ink); }
@@ -190,6 +190,7 @@
   .shelf-controls .pill { flex: none; }
   .shelf-controls .pills { flex-basis: calc(100% + 32px); }
   .shelf-sort { flex: 1 1 0; min-width: 0; }
+  .shelf-sort-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .shelf-sort select { flex: 1; min-width: 0; width: 100%; }
   .setup li { grid-template-columns: auto minmax(0, 1fr); }
   .setup li a { grid-column: 2; justify-self: start; }

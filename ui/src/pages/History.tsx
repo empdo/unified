@@ -79,20 +79,27 @@ export default function HistoryPage({ filter, media }: { filter: string; media?:
 }
 
 /** The history of one movie or show, for its page. */
-export function MediaHistory({ media }: { media: number }) {
+export function MediaHistory({ media, title }: { media: number; title?: string }) {
   return (
     <section className="media-history">
       <div className="section-head">
         <h2>History</h2>
       </div>
-      <Events media={media} limit={30} compact />
+      <Events media={media} limit={8} compact strip={title} />
     </section>
   )
 }
 
+/** An episode's or season's title without its show's name: "S01E31 - Somewhere She'd Like", "Season 8 (2 episodes)". Movies keep theirs. */
+function withoutShow(title: string, show: string): string {
+  const rest = title.startsWith(show + ' ') ? title.slice(show.length + 1) : ''
+  if (!/^(S\d|season )/i.test(rest)) return title
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
+}
+
 /** Events, newest first, grouped by day, with a button to load older ones. */
-function Events(props: { media?: number; events?: string; limit?: number; compact?: boolean }) {
-  const { media, events, limit = 100, compact } = props
+function Events(props: { media?: number; events?: string; limit?: number; compact?: boolean; strip?: string }) {
+  const { media, events, limit = 100, compact, strip } = props
   const [list, setList] = useState<HistoryEvent[]>()
   const [more, setMore] = useState(false)
   const load = useAction()
@@ -100,7 +107,9 @@ function Events(props: { media?: number; events?: string; limit?: number; compac
   const fetchPage = (before?: number) =>
     load.run(async () => {
       const page = await api.history({ media, events, before, limit })
-      setList((prev) => (before ? [...(prev ?? []), ...page.events] : page.events))
+      // On the movie's or show's own page its name needn't start every row.
+      const named = strip ? page.events.map((e) => ({ ...e, title: withoutShow(e.title, strip) })) : page.events
+      setList((prev) => (before ? [...(prev ?? []), ...named] : named))
       setMore(page.more)
     })
 

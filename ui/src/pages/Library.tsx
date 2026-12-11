@@ -332,7 +332,7 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
           </select>
         </label>
         <label className="shelf-sort">
-          Sort
+          <span className="shelf-sort-label">Sort</span>
           <select value={sort} onChange={(e) => setParam(params, 'sort', e.target.value, 'added')}>
             {SORTS.map((s) => (
               <option key={s.id} value={s.id}>

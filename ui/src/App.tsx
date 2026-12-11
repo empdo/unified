@@ -355,8 +355,9 @@ const today = () => new Date().toLocaleDateString('en-GB', { weekday: 'long', da
 function Dateline({ downloading }: { downloading: number }) {
   const status = useStatus()
   const arrived = status?.arrivedToday ?? 0
+  const news = arrived > 0 || downloading > 0 || !!status?.status.vpnError
   return (
-    <span className="dateline">
+    <span className={`dateline${news ? ' has-news' : ''}`}>
       {today()}
       {arrived > 0 && (
         <>

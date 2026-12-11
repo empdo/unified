@@ -68,7 +68,7 @@ export default function MediaPage({ id }: { id: number }) {
           />
         </section>
       )}
-      <MediaHistory media={m.id} />
+      <MediaHistory media={m.id} title={m.title} />
     </>
   )
 }

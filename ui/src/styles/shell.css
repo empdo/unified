@@ -146,6 +146,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px 24px calc(64px + var(--t
   .masthead-top { gap: 10px; }
   .brand { font-size: 26px; padding: 4px 10px 2px; }
   .dateline { display: none; }
+  /* With news (arrivals, downloads, the VPN down) the dateline stays, on a line of its own. */
+  .dateline.has-news { display: block; order: 5; flex-basis: 100%; font-size: 13px; }
   .search { display: none; order: 3; flex-basis: 100%; max-width: none; min-width: 0; margin: 0; }
   .masthead-top { flex-wrap: wrap; }
   .masthead.searching .search { display: block; }
