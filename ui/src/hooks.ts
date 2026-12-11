@@ -104,3 +104,10 @@ export function useAction() {
   }, [])
   return { busy: pending !== undefined, pending, error, run }
 }
+
+/** Names the browser tab after the page: "Dexter · unified". */
+export function usePageTitle(title: string | undefined) {
+  useEffect(() => {
+    document.title = title ? `${title} · unified` : 'unified'
+  }, [title])
+}

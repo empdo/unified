@@ -1,0 +1,109 @@
+/* Activity: downloads, queue, seeding, blocklist, history, log. */
+
+/* Downloads */
+
+.vpn-line { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.download {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.download-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.download-head .actions { flex-shrink: 0; }
+.stream-links { display: flex; flex-direction: column; gap: 8px; }
+.stream-links p { margin: 0; }
+.list li.stream-file { flex-wrap: wrap; }
+.stream-what { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.stream-url { flex: 2 1 240px; min-width: 0; font-family: ui-monospace, monospace; font-size: 12px; }
+.download-head a { color: var(--text); font-weight: 600; }
+
+.log {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 16px 0; }
+.total {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.total-label { font: 700 semi-condensed 13px var(--narrow); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.total-value { font: 800 28px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.now-moving { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.moving { color: var(--muted); }
+.moving.moving-down { color: var(--downloading); }
+.moving.moving-up { color: var(--imported); }
+
+/* History */
+
+.history { display: flex; flex-direction: column; gap: 18px; }
+.history-day { margin: 0; }
+.history-date { margin: 0 0 8px; font: 700 semi-condensed 14px var(--narrow); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.list li.history-event { justify-content: flex-start; align-items: flex-start; }
+.history-time { width: 42px; flex: none; padding-top: 2px; font-variant-numeric: tabular-nums; }
+.history-event .badge { flex: none; }
+.history-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.history-title { font-weight: 600; overflow-wrap: anywhere; }
+.history-detail { overflow-wrap: anywhere; }
+.media-history { margin-top: 36px; }
+
+/* Seed ratio rings */
+
+.list li.seed { justify-content: flex-start; }
+.seed .release-name { flex: 1; min-width: 0; }
+.seed > .nowrap { margin-left: auto; }
+.seed-what { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.ring { width: 40px; height: 40px; flex: none; }
+.ring-track { fill: none; stroke: var(--surface-2); stroke-width: 4; }
+.ring-fill { fill: none; stroke: var(--imported); stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray 0.6s ease; }
+.ring-paused .ring-fill { stroke: var(--line-strong); }
+.ring-text { font: 700 semi-condensed 11px var(--narrow); fill: var(--text); font-variant-numeric: tabular-nums; }
+.ring-done .ring-fill { stroke: var(--imported); }
+.ring-check { fill: none; stroke: var(--imported); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+/* A rubber stamp, pressed on as a seed retires. */
+.stamp {
+  font: 800 14px var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  border: 2.5px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 8px;
+  transform: rotate(-6deg);
+  animation: stamp 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+@keyframes stamp {
+  from { opacity: 0; transform: rotate(-14deg) scale(2.2); }
+  to { opacity: 1; transform: rotate(-6deg) scale(1); }
+}
+.seed-retired-now .ring-check { stroke-dasharray: 24; animation: check 0.5s 0.2s ease-out both; }
+@keyframes check { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .stamp, .seed-retired-now .ring-check { animation: none; }
+  .ring-fill { transition: none; }
+}
+
+@media (max-width: 720px) {
+  .total-value { font-size: 22px; }
+}

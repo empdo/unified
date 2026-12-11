@@ -1,0 +1,97 @@
+/* Settings, storage and scan. */
+
+/* Settings */
+
+.settings { max-width: 1040px; }
+.settings-layout { display: grid; grid-template-columns: 200px minmax(0, 760px); gap: 32px; align-items: start; }
+.settings-content { display: flex; flex-direction: column; gap: 24px; min-width: 0; padding-top: 4px; }
+.settings-content > section { margin: 0; }
+.settings-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav a {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 8px 12px; border-radius: 8px; border: 1px solid transparent; color: var(--text);
+}
+.settings-nav a:hover { background: var(--surface); text-decoration: none; }
+.settings-nav a[aria-current="page"] { background: var(--surface); border-color: var(--line); box-shadow: inset 3px 0 0 var(--accent); }
+.settings-nav-label { display: flex; align-items: center; gap: 6px; font: 700 semi-condensed 15px var(--narrow); text-transform: uppercase; letter-spacing: 0.03em; }
+.settings-nav-hint { font-size: 12.5px; color: var(--muted); }
+.settings-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+@media (max-width: 720px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  /* A row of tabs that scrolls sideways, as on a phone. */
+  .settings-nav {
+    position: static; flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none;
+    margin: 0 -16px; padding: 0 16px 2px;
+  }
+  .settings-nav::-webkit-scrollbar { display: none; }
+  /* Browsers leave the row's right padding out of what scrolls. */
+  .settings-nav::after { content: ""; flex: 0 0 10px; }
+  .settings-nav a { flex: none; padding: 7px 12px; border-color: var(--line); border-radius: 999px; }
+  .settings-nav a[aria-current="page"] { background: var(--ink); color: var(--bg); border-color: var(--ink); box-shadow: none; }
+  .settings-nav-hint { display: none; }
+}
+.secret { display: flex; gap: 6px; }
+.secret input { flex: 1; font-family: ui-monospace, monospace; font-size: 13px; }
+.indexer { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.reslist { display: flex; flex-direction: column; gap: 6px; }
+.res { display: flex; align-items: center; gap: 6px; }
+.res-rank { width: 20px; color: var(--muted); font-size: 13px; text-align: right; }
+.res-name { width: 70px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.res-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.savebar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  background: linear-gradient(transparent, var(--bg) 30%);
+}
+
+/* Storage */
+
+.tab-alert { color: var(--failed); }
+.folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.folder-head { display: flex; flex-direction: column; gap: 2px; }
+.folder-head code { color: var(--muted); }
+.folder-size { display: flex; align-items: baseline; gap: 10px; }
+.folder-size strong { font: 800 30px/1 var(--display); }
+.folder > p.muted { margin: 0; }
+.folder-disk { display: flex; flex-direction: column; gap: 6px; }
+.disk-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; display: flex; }
+.disk-this { background: var(--ink); }
+.disk-other { background: var(--line-strong); }
+.entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.entries li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; }
+.entry-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.entry-size { color: var(--muted); font-variant-numeric: tabular-nums; }
+.entry-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
+.entry-bar > span { display: block; height: 100%; background: var(--accent); }
+
+/* Scan */
+
+.scan-intro { max-width: 72ch; }
+.list li.scan-entry { justify-content: flex-start; flex-wrap: wrap; }
+.scan-found { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.scan-name { font-weight: 600; overflow-wrap: anywhere; }
+.scan-found details ul { margin: 4px 0; padding-left: 18px; }
+.scan-match { flex: 0 1 320px; min-width: 0; }
+.scan-match select { width: 100%; }
+.scan-bar { flex-wrap: wrap; }
+
+.jellyfin-test { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.jellyfin-test > .small { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+
+/* Quality profiles */
+.profile-head { display: flex; align-items: flex-end; gap: 12px; }
+.profile-head .chip { margin-bottom: 12px; }
+.profile-head .button { margin-bottom: 4px; }
+.profile-select { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.profile-select label { display: flex; align-items: center; gap: 8px; }
+.download-limit { display: flex; flex-direction: column; gap: 6px; max-width: 520px; margin-bottom: 20px; }
+
+.quota-inputs { display: flex; align-items: center; gap: 8px; }
+.quota-inputs input { width: 5.5em; flex: none; }
+.user-limits input { width: 5.5em; }
+.user-limits td { vertical-align: middle; }

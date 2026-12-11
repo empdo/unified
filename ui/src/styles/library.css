@@ -1,0 +1,198 @@
+/* Library: what is happening now, the latest arrivals, and the ticket grid. */
+
+/* Setup still to do: one checklist. */
+.setup { margin: 0 0 24px; }
+.setup ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.setup li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; }
+.setup li svg { color: var(--muted); }
+.setup li a { justify-self: end; }
+.setup li.done { color: var(--muted); text-decoration: line-through; }
+.setup li.done svg { color: var(--imported); }
+
+/* Now: what unified is doing. Ink while something runs; one quiet line when not. */
+.now {
+  margin: 0 0 32px;
+  padding: 16px 20px 18px;
+  border-radius: var(--radius);
+  background: var(--strip-bg);
+  color: var(--strip-text);
+}
+.now-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.now-head h2 { font-size: 22px; text-transform: uppercase; letter-spacing: 0.01em; color: inherit; border: none; padding: 0; margin: 0; }
+.now-summary { margin: 0; font-size: 14px; color: var(--strip-muted); font-variant-numeric: tabular-nums; }
+.now-search { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.now-search .small { color: var(--strip-muted); }
+.now .button { border-color: var(--strip-muted); color: var(--strip-text); }
+.now .button:hover:not(:disabled) { background: var(--strip-track); border-color: var(--strip-text); }
+.now .button:disabled { color: var(--strip-muted); border-color: var(--strip-track); }
+.now-items {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--strip-track);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px 28px;
+}
+.now-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.now-item a { color: var(--strip-text); text-decoration: none; display: flex; flex-direction: column; gap: 6px; }
+.now-item a:hover .now-title { text-decoration: underline; }
+.now-title { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font: 700 16px/1.25 var(--serif); }
+.now-title > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-title strong { font: 700 15px var(--sans); font-variant-numeric: tabular-nums; }
+.now-release { font-size: 12px; color: var(--strip-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now .bar { background: var(--strip-track); }
+.now .bar > div { background: var(--strip-text); }
+.now-meta { font-size: 13px; color: var(--strip-muted); font-variant-numeric: tabular-nums; }
+.now-meta.stuck { color: #f1d58a; }
+.now-more { align-self: center; color: var(--strip-text); font-weight: 600; font-size: 14px; }
+
+/* Idle: a line on the page, not a slab. */
+.now.idle {
+  background: transparent;
+  color: var(--text);
+  padding: 0 0 12px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--ink);
+}
+.now.idle .now-summary, .now.idle .now-search .small { color: var(--muted); }
+.now.idle .button { border-color: var(--line-strong); color: var(--text); }
+.now.idle .button:hover:not(:disabled) { background: var(--surface-2); border-color: var(--ink); }
+
+/* The latest arrivals, laid out as a front page: a lead story and briefs. */
+.front {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  gap: 0 28px;
+  margin: 0 0 32px;
+  padding-bottom: 28px;
+  border-bottom: 3px double var(--ink);
+}
+.lead { display: flex; gap: 22px; align-items: flex-start; min-width: 0; }
+.poster-lead { width: 180px; flex: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
+.lead-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.lead-headline { font: 800 44px/1.02 var(--display); letter-spacing: -0.015em; overflow-wrap: anywhere; border: none; padding: 0; margin: 0; }
+.lead-headline a { color: var(--text); text-decoration: none; }
+.lead-headline a:hover { text-decoration: underline; text-decoration-thickness: 3px; }
+.kicker { margin: 0; font: 700 semi-condensed 14px var(--narrow); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.kicker .fresh { color: var(--accent); }
+.lead-overview { margin: 0; max-width: 62ch; font: 17px/1.55 var(--serif); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+/* A drop cap, as a front page lead has. */
+.lead-overview::first-letter { float: left; font: 800 3.1em/0.85 var(--display); padding: 4px 8px 0 0; color: var(--ink); }
+.arrived { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font: 15px var(--serif); }
+.arrived li::before { content: "■ "; color: var(--ink); font-size: 10px; vertical-align: 2px; }
+.briefs { display: flex; flex-direction: column; border-left: 1px solid var(--line-strong); padding-left: 24px; }
+.brief { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.brief:first-child { border-top: none; padding-top: 0; }
+.brief:hover .brief-headline { text-decoration: underline; }
+.brief-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.brief-headline { font: 700 19px/1.2 var(--serif); overflow-wrap: anywhere; }
+.brief .kicker { font-size: 12px; }
+
+/* The library: filters over a grid of tickets. */
+.shelf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 16px; }
+.shelf-controls .pills { flex: 1 1 auto; }
+.shelf-sort { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.shelf-sort select { height: 40px; }
+
+.tgrid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.tgrid-empty { padding: 32px 0; text-align: center; color: var(--muted); }
+
+/*
+ * A title as a cinema ticket: the poster on a stub, torn off along a dashed
+ * line with a notch at each end. The stub takes the state's colour; the state
+ * ticket in the body names it. The notches are holes cut to the page colour,
+ * so the card must sit on the page background.
+ */
+.tcard {
+  --stub: 84px;
+  --notch: 10px;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 132px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.tcard:hover { border-color: var(--ink); box-shadow: 0 4px 14px rgb(0 0 0 / 0.08); }
+.tcard::before,
+.tcard::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--stub) - var(--notch));
+  width: calc(var(--notch) * 2);
+  height: calc(var(--notch) * 2);
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  z-index: 1;
+  transition: border-color 0.15s;
+}
+.tcard:hover::before, .tcard:hover::after { border-color: var(--ink); }
+/* Centred on the card's 1px border, so the visible half covers it. */
+.tcard::before { top: calc(var(--notch) * -1 - 2px); clip-path: inset(50% 0 0 0); }
+.tcard::after { bottom: calc(var(--notch) * -1 - 2px); clip-path: inset(0 0 50% 0); }
+.tcard-stub {
+  flex: none;
+  width: var(--stub);
+  padding: 12px 10px;
+  border-radius: 5px 0 0 5px;
+  background: var(--surface-2);
+  border-right: 2px dashed var(--line-strong);
+  display: flex;
+  align-items: center;
+}
+.tcard-stub .poster { width: 100%; box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); }
+.tcard-wanted .tcard-stub { background: var(--wanted-bg); }
+.tcard-downloading .tcard-stub { background: var(--downloading-bg); }
+/* Not wanted: an unused ticket, a little faded. */
+.tcard-ignored .tcard-stub .poster { filter: grayscale(0.85); opacity: 0.75; }
+.tcard-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 6px; padding: 12px 14px 14px 18px; }
+.tcard-title { font: 700 18px/1.25 var(--serif); overflow-wrap: anywhere; }
+.tcard-title a { color: var(--text); text-decoration: none; }
+.tcard-title a:hover { text-decoration: underline; }
+/* The whole card opens the title. */
+.tcard-title a::after { content: ""; position: absolute; inset: 0; z-index: 0; }
+.tcard-title .muted { font-weight: 400; }
+.tcard-meta { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tcard-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; position: relative; z-index: 2; }
+.tcard .button { position: relative; z-index: 2; }
+.tcard-progress { position: absolute; left: var(--stub); right: 0; bottom: 0; height: 4px; overflow: hidden; border-radius: 0 0 6px 0; }
+.tcard-progress span { display: block; height: 100%; background: var(--bar); transition: width 0.6s ease; }
+/* Arrived this week: stamped on the stub. */
+.stamp-new {
+  position: absolute; top: 6px; left: 4px; z-index: 2;
+  font: 800 12px var(--display); text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--accent); background: var(--surface);
+  border: 2px solid currentColor; border-radius: 3px; padding: 0 5px;
+  transform: rotate(-6deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tcard, .tcard::before, .tcard::after { transition: none; }
+}
+
+@media (max-width: 720px) {
+  .now { padding: 14px 16px 16px; margin-bottom: 24px; }
+  .now-search { margin-left: 0; width: 100%; justify-content: space-between; }
+  .now.idle { padding: 0 0 12px; }
+  .front { grid-template-columns: 1fr; margin-bottom: 24px; }
+  .briefs { border-left: none; padding-left: 0; border-top: 1px solid var(--line-strong); margin-top: 18px; padding-top: 12px; }
+  .lead { gap: 14px; }
+  .poster-lead { width: 104px; }
+  .lead-headline { font-size: 30px; }
+  .lead-overview { -webkit-line-clamp: 4; font-size: 16px; }
+  .shelf-controls { gap: 10px; }
+  .shelf-controls .pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .shelf-controls .pills::-webkit-scrollbar { display: none; }
+  .shelf-controls .pill { flex: none; }
+  .shelf-controls .pills { flex-basis: calc(100% + 32px); }
+  .shelf-sort { flex: 1 1 0; min-width: 0; }
+  .shelf-sort select { flex: 1; min-width: 0; width: 100%; }
+  .setup li { grid-template-columns: auto minmax(0, 1fr); }
+  .setup li a { grid-column: 2; justify-self: start; }
+  .tgrid { grid-template-columns: 1fr; gap: 10px; }
+  .tcard { --stub: 72px; min-height: 116px; }
+}

@@ -1,78 +1,161 @@
+import { Check, Circle } from 'lucide-react'
 import { api, type FrontStory, type MediaSummary, type Progress } from '../api'
-import { Busy, Notice, Poster, ProgressBar, Spinner, StateBadge } from '../components'
+import { Busy, Notice, Poster, ProgressBar, Spinner, StateBadge, stuckReason } from '../components'
 import { DiskWarning } from '../disk'
 import { plural, rate, timeLeft } from '../format'
-import { useAction, useData } from '../hooks'
+import { useAction, useData, usePageTitle } from '../hooks'
 import { href } from '../router'
 import { useActiveByMedia, useStatus } from '../status'
 
-export default function Library() {
+export default function Library({ params }: { params: URLSearchParams }) {
+  usePageTitle('Library')
   const library = useData(api.library, [], 10000)
-  const status = useStatus()
-  const active = useActiveByMedia()
-
   const all = library.data ?? []
-  const shows = all.filter((m) => m.kind === 'show')
-  const movies = all.filter((m) => m.kind === 'movie')
 
   return (
     <>
-      {status && !status.tmdb && (
-        <Notice kind="warn">
-          Add a TMDB API key in <a href={href('/settings')}>Settings</a> to search for movies and shows.
-        </Notice>
-      )}
-      {status && status.indexers === 0 && (
-        <Notice kind="warn">
-          Add an indexer in <a href={href('/settings')}>Settings</a>, or nothing can be downloaded.
-        </Notice>
-      )}
+      <Setup />
       <DiskWarning />
-      <Tonight titles={new Map(all.map((m) => [m.id, m.title]))} />
+      <Now titles={new Map(all.map((m) => [m.id, m.title]))} wanted={all.reduce((n, m) => n + (m.counts.wanted ?? 0), 0)} />
       <FrontPage />
       {library.error && <Notice kind="error">{library.error}</Notice>}
       {library.loading && !library.data && <Spinner label="Loading library…" />}
       {library.data?.length === 0 && (
         <div className="empty">
           <h2>Your library is empty</h2>
-          <p className="muted">
-            Search for a movie or show at the top of the page to add it, <a href={href('/discover')}>browse what's
-            popular</a>, or <a href={href('/scan')}>find what's already in your movie and TV folders</a>.
-          </p>
+          <p>Search for a movie or show at the top of the page, browse what's popular, or import what is already in your movie and TV folders.</p>
+          <div className="actions">
+            <a className="button ink" href={href('/discover')}>
+              Browse Discover
+            </a>
+            <a className="button" href={href('/scan')}>
+              Find files on disk
+            </a>
+          </div>
         </div>
       )}
-      {all.length > 0 && (
-        <div className="listings">
-          <section className="listings-shows">
-            <div className="section-head">
-              <h2>Shows</h2>
-              <span className="muted small">{plural(shows.length, 'show')}</span>
-              <a className="small section-link" href={href('/scan')}>
-                Find files already on disk
-              </a>
-            </div>
-            {shows.length === 0 && <p className="muted">No shows yet.</p>}
-            <div className="show-grid">
-              {shows.map((m) => (
-                <ShowCard key={m.id} media={m} downloads={active.get(m.id) ?? []} />
-              ))}
-            </div>
-          </section>
-
-          <section className="listings-movies">
-            <div className="section-head">
-              <h2>Movies</h2>
-              <span className="muted small">{plural(movies.length, 'movie')}</span>
-            </div>
-            {movies.length === 0 && <p className="muted">No movies yet.</p>}
-            {movies.map((m) => (
-              <MovieCard key={m.id} media={m} downloads={active.get(m.id) ?? []} reload={library.reload} />
-            ))}
-          </section>
-        </div>
-      )}
+      {all.length > 0 && <Shelf all={all} params={params} reload={library.reload} />}
     </>
   )
+}
+
+/** What is still to set up before unified can work, as a checklist. */
+function Setup() {
+  const status = useStatus()
+  if (!status || (status.tmdb && status.indexers > 0)) return null
+  const steps = [
+    { done: status.tmdb, text: 'Add a TMDB API key, to find movies and shows', to: '/settings/sources' },
+    { done: status.indexers > 0, text: 'Add an indexer, to find releases to download', to: '/settings/sources' },
+  ]
+  return (
+    <section className="panel setup" aria-labelledby="setup-title">
+      <h2 id="setup-title">Finish setting up</h2>
+      <ul>
+        {steps.map((s) => (
+          <li key={s.text} className={s.done ? 'done' : undefined}>
+            {s.done ? <Check size={18} aria-label="Done" /> : <Circle size={18} aria-label="To do" />}
+            <span>{s.text}</span>
+            {!s.done && (
+              <a className="small" href={href(s.to)}>
+                Open Settings → Sources
+              </a>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/**
+ * What unified is doing now: the running downloads and the search, in an ink
+ * strip; when nothing runs, a single line saying so.
+ */
+function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }) {
+  const status = useStatus()
+  const action = useAction()
+  if (!status) return null
+  const active = status.status.active
+  const search = status.status.search
+  const queued = status.status.queued.length
+  const shown = active.slice(0, search.current ? 3 : 4)
+  const idle = active.length === 0 && !search.current
+
+  const summary = [
+    active.length > 0 ? `${plural(active.length, 'download')} running` : search.current ? 'Searching' : 'Nothing downloading',
+    queued > 0 && `${queued} queued`,
+    wanted > 0 && `${wanted} wanted`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <section className={`now${idle ? ' idle' : ''}`} aria-labelledby="now-title">
+      <div className="now-head">
+        <h2 id="now-title">Now</h2>
+        <p className="now-summary" aria-live="polite">
+          {summary}
+        </p>
+        <div className="now-search">
+          <span className="small">{action.error ?? 'Searches every 30 minutes'}</span>
+          <button className="button small" disabled={action.busy || !!search.current} onClick={() => action.run(api.searchNow)}>
+            <Busy on={action.busy} label="Starting…">
+              {search.current ? 'Searching…' : 'Search now'}
+            </Busy>
+          </button>
+        </div>
+      </div>
+      {!idle && (
+        <ul className="now-items">
+          {search.current && (
+            <li className="now-item">
+              <a href={href(`/media/${search.current.mediaId}`)}>
+                <span className="now-title">
+                  <span>{search.current.label}</span>
+                </span>
+                <div className="bar bar-indeterminate" aria-hidden="true">
+                  <div />
+                </div>
+                <span className="now-meta">
+                  {['Looking on the indexers', search.queued > 0 && `${search.queued} more waiting`].filter(Boolean).join(' · ')}
+                </span>
+              </a>
+            </li>
+          )}
+          {shown.map((p) => {
+            const stuck = stuckReason(p)
+            return (
+              <li key={p.id} className="now-item">
+                <a href={href(`/media/${p.mediaId}`)}>
+                  <span className="now-title">
+                    <span>{titles.get(p.mediaId) ?? p.name}</span>
+                    {p.hasInfo && <strong>{Math.floor(p.percent)}%</strong>}
+                  </span>
+                  <span className="now-release" title={p.name}>
+                    {p.name}
+                  </span>
+                  <ProgressBar percent={p.hasInfo ? p.percent : 0} label={`${titles.get(p.mediaId) ?? p.name} downloaded`} />
+                  <span className={`now-meta${stuck ? ' stuck' : ''}`}>{stuck ?? nowMeta(p)}</span>
+                </a>
+              </li>
+            )
+          })}
+          {active.length > shown.length && (
+            <li className="now-item">
+              <a className="now-more" href={href('/activity')}>
+                {plural(active.length - shown.length, 'more download')} in Activity
+              </a>
+            </li>
+          )}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function nowMeta(p: Progress): string {
+  if (!p.hasInfo) return `Starting · ${plural(p.peers, 'peer')}`
+  return [rate(p.rate), timeLeft(p.done, p.total, p.rate), plural(p.peers, 'peer')].filter(Boolean).join(' · ')
 }
 
 /** The movies and shows that arrived last, laid out as a front page: a lead story and up to three more. */
@@ -87,12 +170,13 @@ function FrontPage() {
           <Poster src={lead.poster} title={lead.title} size="lead" />
         </a>
         <div className="lead-body">
-          <span className="eyebrow">{isFresh(lead.at) ? 'Just in' : 'Latest arrival'}</span>
           <h2 className="lead-headline">
             <a href={href(`/media/${lead.id}`)}>{lead.title}</a>
           </h2>
-          <p className="kicker">{kicker(lead)}</p>
-          {lead.overview && <p className="overview lead-overview">{lead.overview}</p>}
+          <p className="kicker">
+            {isFresh(lead.at) ? <span className="fresh">Just in</span> : 'Latest arrival'} · {kicker(lead)}
+          </p>
+          {lead.overview && <p className="lead-overview">{lead.overview}</p>}
           {lead.kind === 'show' && lead.arrived.length > 1 && (
             <ul className="arrived">
               {lead.arrived.slice(0, 5).map((a) => (
@@ -152,113 +236,160 @@ function when(at: string): string {
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 
-/** The strip of running downloads at the top of the library. */
-function Tonight({ titles }: { titles: Map<number, string> }) {
-  const status = useStatus()
-  const action = useAction()
-  if (!status) return null
-  const active = status.status.active
-  const search = status.status.search
-  const shown = active.slice(0, search.current ? 2 : 3)
-  const waiting = search.queued > 0 ? `${search.queued} more waiting` : ''
-  const queued = status.status.queued.length
+type ShelfState = 'downloading' | 'wanted' | 'imported' | 'ignored'
+
+/** A title's state as one ticket: downloading over wanted over in library. */
+function shelfState(m: MediaSummary, downloads: Progress[]): ShelfState {
+  const c = m.counts
+  if (downloads.length > 0 || c.downloading) return 'downloading'
+  if (c.wanted) return 'wanted'
+  if (c.imported) return 'imported'
+  return 'ignored'
+}
+
+const FILTERS: { id: ShelfState | 'all'; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'downloading', label: 'Downloading' },
+  { id: 'wanted', label: 'Wanted' },
+  { id: 'imported', label: 'In library' },
+  { id: 'ignored', label: 'Not wanted' },
+]
+
+const KINDS = [
+  { id: 'all', label: 'Movies and shows' },
+  { id: 'movie', label: 'Movies' },
+  { id: 'show', label: 'Shows' },
+] as const
+
+const SORTS = [
+  { id: 'added', label: 'Recently added' },
+  { id: 'title', label: 'Title' },
+  { id: 'year', label: 'Year' },
+] as const
+
+/** Changes the library's filters in the address, without a new history entry each time. */
+function setParam(params: URLSearchParams, key: string, value: string, fallback: string) {
+  const next = new URLSearchParams(params)
+  if (value === fallback) next.delete(key)
+  else next.set(key, value)
+  const q = next.toString()
+  window.location.replace('#/' + (q ? '?' + q : ''))
+}
+
+/** Every movie and show as a ticket, filtered by state and kind. */
+function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearchParams; reload: () => void }) {
+  const active = useActiveByMedia()
+  const filter = (params.get('state') ?? 'all') as ShelfState | 'all'
+  const kind = params.get('kind') ?? 'all'
+  const sort = params.get('sort') ?? 'added'
+
+  const withState = all.map((m) => ({ media: m, downloads: active.get(m.id) ?? [], state: shelfState(m, active.get(m.id) ?? []) }))
+  const ofKind = withState.filter((t) => kind === 'all' || t.media.kind === kind)
+  const count = (id: ShelfState | 'all') => ofKind.filter((t) => id === 'all' || t.state === id).length
+  const shown = ofKind
+    .filter((t) => filter === 'all' || t.state === filter)
+    .sort((a, b) =>
+      sort === 'title'
+        ? a.media.title.localeCompare(b.media.title)
+        : sort === 'year'
+          ? b.media.year - a.media.year || a.media.title.localeCompare(b.media.title)
+          : 0,
+    )
 
   return (
-    <section className="tonight" aria-label="Downloading now">
-      <div className="tonight-label">
-        <span className="tonight-title">Tonight</span>
-        <span className="small">
-          {active.length > 0
-            ? `${plural(active.length, 'download')} running`
-            : search.current
-              ? 'Looking for releases'
-              : 'Nothing downloading'}
-          {queued > 0 && `, ${queued} queued`}
+    <section aria-labelledby="shelf-title">
+      <div className="section-head">
+        <h2 id="shelf-title">Library</h2>
+        <span className="count">
+          {plural(all.filter((m) => m.kind === 'movie').length, 'movie')} · {plural(all.filter((m) => m.kind === 'show').length, 'show')}
         </span>
+        <a className="section-link" href={href('/scan')}>
+          Import files already on disk
+        </a>
       </div>
-      <div className="tonight-items">
-        {search.current && (
-          <a className="tonight-item" href={href(`/media/${search.current.mediaId}`)}>
-            <span className="tonight-name">
-              <span>{search.current.label}</span>
-            </span>
-            <div className="bar bar-indeterminate" aria-hidden="true">
-              <div />
-            </div>
-            <span className="tonight-meta">{['Searching the indexers…', waiting].filter(Boolean).join(' · ')}</span>
-          </a>
-        )}
-        {shown.map((p) => (
-          <a key={p.id} className="tonight-item" href={href(`/media/${p.mediaId}`)}>
-            <span className="tonight-name">
-              <span>{titles.get(p.mediaId) ?? p.name}</span>
-              {p.hasInfo && <strong>{Math.floor(p.percent)}%</strong>}
-            </span>
-            <ProgressBar percent={p.hasInfo ? p.percent : 0} />
-            <span className="tonight-meta">{tonightMeta(p)}</span>
-          </a>
-        ))}
-        {active.length > shown.length && (
-          <a className="tonight-more" href={href('/downloads')}>
-            +{active.length - shown.length} more
-          </a>
-        )}
+      <div className="shelf-controls">
+        <div className="pills" role="group" aria-label="Show">
+          {FILTERS.filter((f) => f.id === 'all' || f.id === filter || count(f.id) > 0).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className="pill"
+              aria-pressed={filter === f.id}
+              onClick={() => setParam(params, 'state', f.id, 'all')}
+            >
+              {f.label} <span className="count">{count(f.id)}</span>
+            </button>
+          ))}
+        </div>
+        <label className="shelf-sort">
+          <span className="visually-hidden">Kind</span>
+          <select value={kind} onChange={(e) => setParam(params, 'kind', e.target.value, 'all')}>
+            {KINDS.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="shelf-sort">
+          Sort
+          <select value={sort} onChange={(e) => setParam(params, 'sort', e.target.value, 'added')}>
+            {SORTS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
-      <div className="tonight-side">
-        <button className="button" disabled={action.busy} onClick={() => action.run(api.searchNow)}>
-          <Busy on={action.busy} label="Starting…">
-            Search for wanted now
-          </Busy>
-        </button>
-        <span className="small">{action.error ?? 'Also runs by itself every 30 minutes'}</span>
-      </div>
+      {shown.length === 0 ? (
+        <p className="tgrid-empty">
+          Nothing here.{' '}
+          <button type="button" className="link" onClick={() => window.location.replace('#/')}>
+            Show everything
+          </button>
+        </p>
+      ) : (
+        <ul className="tgrid">
+          {shown.map((t) => (
+            <TicketCard key={t.media.id} media={t.media} downloads={t.downloads} state={t.state} reload={reload} />
+          ))}
+        </ul>
+      )}
     </section>
   )
 }
 
-function tonightMeta(p: Progress): string {
-  if (!p.hasInfo) return `Starting · ${plural(p.peers, 'peer')}`
-  return [rate(p.rate), plural(p.peers, 'peer'), timeLeft(p.done, p.total, p.rate)].filter(Boolean).join(' · ')
+/** A movie's or show's state as the words on its ticket. */
+function ticketLabel(m: MediaSummary, state: ShelfState, p: Progress | undefined): string | undefined {
+  const c = m.counts
+  if (state === 'downloading') {
+    if (p?.hasInfo) return `Downloading ${Math.floor(p.percent)}%`
+    return m.kind === 'show' ? `${c.downloading ?? 1} downloading` : 'Downloading'
+  }
+  if (m.kind === 'show' && state === 'wanted') return `${c.wanted} wanted`
+  return undefined
 }
 
-/** A show in the library; its episodes are managed on the show page. */
-function ShowCard({ media, downloads }: { media: MediaSummary; downloads: Progress[] }) {
-  const c = media.counts
+/** What a show has: "12 of 38 episodes in library"; a movie: "Film, 2017". */
+function ticketMeta(m: MediaSummary): string {
+  if (m.kind === 'movie') return m.year > 0 ? `Film, ${m.year}` : 'Film'
+  const c = m.counts
   const total = (c.ignored ?? 0) + (c.wanted ?? 0) + (c.downloading ?? 0) + (c.imported ?? 0)
   const imported = c.imported ?? 0
-  const summary =
-    total > 0 && imported === total
-      ? `All ${plural(total, 'episode')} in library`
-      : [`${imported} of ${plural(total, 'episode')} in library`, c.wanted && `${c.wanted} wanted`]
-          .filter(Boolean)
-          .join(' · ')
-  const p = downloads[0]
-
-  return (
-    <a className="movie show-card" href={href(`/media/${media.id}`)}>
-      <Poster src={media.poster} title={media.title} size="sm" />
-      <span className="movie-body">
-        <span className="movie-title">
-          {media.title} {media.year > 0 && <span className="muted">({media.year})</span>}
-        </span>
-        <span className="muted small">{summary}</span>
-        {downloads.length > 0 || c.downloading ? (
-          <StateBadge
-            state="downloading"
-            label={p?.hasInfo ? `Downloading ${Math.floor(p.percent)}%` : `${c.downloading ?? 1} downloading`}
-          />
-        ) : null}
-      </span>
-    </a>
-  )
+  const year = m.year > 0 ? `TV, from ${m.year}` : 'TV'
+  if (total === 0) return year
+  return `${year} · ${total > 0 && imported === total ? `all ${plural(total, 'episode')}` : `${imported} of ${plural(total, 'episode')}`}`
 }
 
-function MovieCard({ media, downloads, reload }: { media: MediaSummary; downloads: Progress[]; reload: () => void }) {
+/**
+ * A movie or show as a cinema ticket: the poster on a stub coloured by state,
+ * torn off along the dashed line, and the state ticket under the title.
+ */
+function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: ShelfState; reload: () => void }) {
+  const { media, downloads, state } = props
   const action = useAction()
-  const c = media.counts
-  const state = downloads.length > 0 || c.downloading ? 'downloading' : c.imported ? 'imported' : c.wanted ? 'wanted' : 'ignored'
   const p = downloads[0]
-  const label = state === 'downloading' && p?.hasInfo ? `Downloading ${Math.floor(p.percent)}%` : undefined
 
   // The library lists counts only, so look up the movie's item before changing it.
   const want = (want: boolean) =>
@@ -267,51 +398,43 @@ function MovieCard({ media, downloads, reload }: { media: MediaSummary; download
         const d = await api.media(media.id)
         if (d.movie) await api.wantItem(d.movie.id, want)
       })
-      .then(reload)
+      .then(props.reload)
 
-  // A cinema ticket: the poster on a stub, coloured by state, torn off along
-  // the dashed line; punched once the movie is in the library.
   return (
-    <article className={`movie-ticket ticket-${state}`}>
-      <a className="ticket-poster" href={href(`/media/${media.id}`)} tabIndex={-1} aria-hidden="true">
-        <Poster src={media.poster} title={media.title} size="sm" />
-      </a>
+    <li className={`tcard tcard-${state}`}>
+      <div className="tcard-stub" aria-hidden="true">
+        <Poster src={media.poster} title={media.title} size="stub" />
+      </div>
       {media.arrivedAt && (
-        <span className="stamp stamp-new" title={`Arrived ${new Date(media.arrivedAt).toLocaleString('en-GB')}`}>
+        <span className="stamp-new" title={`Arrived ${new Date(media.arrivedAt).toLocaleString('en-GB')}`}>
           New
         </span>
       )}
-      <div className="movie-body">
-        <span className="admit" aria-hidden="true">
-          Admit one · No. {String(media.id).padStart(3, '0')}
-        </span>
-        <a className="movie-title" href={href(`/media/${media.id}`)}>
-          {media.title} {media.year > 0 && <span className="muted">({media.year})</span>}
-        </a>
-        <StateBadge state={state} label={label} />
+      <div className="tcard-body">
+        <h3 className="tcard-title">
+          <a href={href(`/media/${media.id}`)}>{media.title}</a>
+        </h3>
+        <p className="tcard-meta">{ticketMeta(media)}</p>
+        <div className="tcard-foot">
+          <StateBadge state={state} label={ticketLabel(media, state, p)} percent={state === 'downloading' && p?.hasInfo ? p.percent : undefined} />
+          {media.kind === 'movie' && state === 'ignored' && (
+            <button className="button quiet small" disabled={action.busy} onClick={() => want(true)}>
+              <Busy on={action.busy}>Download</Busy>
+            </button>
+          )}
+          {media.kind === 'movie' && state === 'wanted' && (
+            <button className="button quiet small" disabled={action.busy} onClick={() => want(false)}>
+              <Busy on={action.busy}>Stop wanting</Busy>
+            </button>
+          )}
+        </div>
         {action.error && <span className="error-text">{action.error}</span>}
       </div>
-      {state === 'imported' && <span className="punch" aria-hidden="true" />}
       {state === 'downloading' && p?.hasInfo && (
-        <span className="ticket-progress" aria-hidden="true">
+        <span className="tcard-progress" aria-hidden="true">
           <span style={{ width: `${p.percent}%` }} />
         </span>
       )}
-      {state === 'ignored' && (
-        <button className="button small" disabled={action.busy} onClick={() => want(true)}>
-          <Busy on={action.busy}>Download</Busy>
-        </button>
-      )}
-      {state === 'wanted' && (
-        <button className="button small" disabled={action.busy} onClick={() => want(false)}>
-          <Busy on={action.busy}>Stop wanting</Busy>
-        </button>
-      )}
-      {(state === 'imported' || state === 'downloading') && (
-        <a className="button small" href={href(`/releases?media=${media.id}`)}>
-          Releases
-        </a>
-      )}
-    </article>
+    </li>
   )
 }

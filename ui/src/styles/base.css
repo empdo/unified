@@ -1,0 +1,491 @@
+/* Foundations: type, controls, feedback, tickets, and the shared layout pieces. */
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* Type: three heading levels.
+   h1  the page: Saira heavy.
+   h2  a section: Saira heavy, smaller, over a rule (.section-head or section > h2).
+   h3  a card or item: Source Serif. */
+h1 { font: 800 32px/1.1 var(--display); margin: 0; letter-spacing: -0.015em; text-wrap: balance; }
+h2 { font: 800 22px/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h3 { font: 700 18px/1.25 var(--serif); margin: 0; text-wrap: balance; }
+p { text-wrap: pretty; }
+
+/* A column label or dateline: Saira semi-condensed capitals. Never above a heading. */
+.label {
+  font: 700 semi-condensed 13px/1.2 var(--narrow);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+a:hover { text-decoration-color: currentColor; }
+/* Links that are whole cards or titles carry no underline until hovered. */
+a.plain { color: inherit; text-decoration: none; }
+a.plain:hover { text-decoration: underline; }
+
+code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.nowrap { white-space: nowrap; }
+.right { text-align: right; }
+.num { font-variant-numeric: tabular-nums; }
+.ok { color: var(--imported); font-weight: 600; font-size: 13px; }
+.error-text { color: var(--failed); font-size: 13px; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* Controls */
+
+input, select, textarea {
+  font: inherit;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  min-width: 0;
+  caret-color: var(--accent);
+}
+textarea { height: auto; padding: 10px 12px; }
+input::placeholder { color: color-mix(in srgb, var(--muted) 85%, transparent); }
+input:hover, select:hover { border-color: var(--ink); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--ink); }
+
+.button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1.5px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+  touch-action: manipulation;
+  user-select: none;
+}
+.button:hover:not(:disabled) { background: var(--surface-2); border-color: var(--ink); text-decoration: none; }
+.button:active:not(:disabled) { transform: translateY(1px); }
+.button svg { flex: none; }
+/* The one main action on a page. */
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+/* A strong second action: solid ink. */
+.button.ink { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.button.ink:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 85%, var(--bg)); border-color: color-mix(in srgb, var(--ink) 85%, var(--bg)); }
+/* Destroys something. Outlined, red text; filled only inside a confirmation. */
+.button.danger { color: var(--failed); }
+.button.danger:hover:not(:disabled) { border-color: var(--failed); background: var(--error-bg); }
+.button.danger.solid { background: var(--failed); border-color: var(--failed); color: #fff; }
+.button.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--failed) 85%, #000); }
+/* Quiet: text only, for actions repeated down a list. */
+.button.quiet { border-color: transparent; padding: 0 10px; }
+.button.quiet:hover:not(:disabled) { border-color: var(--line); }
+.button.small { min-height: 36px; padding: 0 12px; font-size: 13px; }
+.button.quiet.small { padding: 0 8px; }
+.button:disabled { cursor: default; color: var(--muted); border-color: var(--line); background: transparent; }
+.button.primary:disabled, .button.ink:disabled, .button.danger.solid:disabled { background: var(--surface-2); border-color: var(--surface-2); color: var(--muted); }
+
+button.link {
+  font: inherit;
+  font-size: 14px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--link);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+button.link:hover { text-decoration-color: currentColor; }
+a.link { font-size: 14px; font-weight: 600; }
+td button.link + a.link { margin-left: 12px; }
+
+button.icon {
+  font: inherit;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+button.icon:hover:not(:disabled) { border-color: var(--ink); }
+button.icon:disabled { opacity: 0.35; cursor: default; }
+
+.segmented {
+  display: inline-flex;
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+}
+.segmented button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 0 14px;
+  min-height: 41px;
+  cursor: pointer;
+}
+.segmented button + button { border-left: 1px solid var(--line-strong); }
+.segmented button[aria-checked="true"], .segmented button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+
+/* Filters: a row of pills. Use aria-pressed on buttons, aria-current on links. */
+.pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+.pill:hover { border-color: var(--ink); text-decoration: none; }
+.pill[aria-selected="true"], .pill[aria-current="page"], .pill[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.pill .count { font-weight: 500; opacity: 0.7; font-variant-numeric: tabular-nums; }
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Forms */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+/* A panel is a card: its heading is a card heading, whatever its level. */
+.panel > h2, .panel > h3 { margin: 0; padding: 0; border: none; font: 700 19px/1.25 var(--serif); letter-spacing: 0; }
+.panel > p.muted { margin: -8px 0 0; }
+.panel > .button { align-self: flex-start; }
+.field { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+.field-label { font-size: 13px; font-weight: 600; }
+.field-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.field-row .field { min-width: 160px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 32px; }
+.check input { height: auto; width: 18px; height: 18px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; min-width: 0; }
+
+/* Feedback */
+
+.notice { padding: 12px 16px; border-radius: var(--radius); margin: 0 0 16px; font-size: 14px; border: 1px solid transparent; }
+.notice-info { background: var(--info-bg); color: var(--info-text); }
+.notice-warn { background: var(--warn-bg); color: var(--warn-text); border-color: color-mix(in srgb, var(--warn-text) 20%, transparent); }
+.notice-error { background: var(--error-bg); color: var(--error-text); border-color: color-mix(in srgb, var(--error-text) 25%, transparent); }
+.notice a, .notice button.link { color: inherit; }
+.notice > :first-child { margin-top: 0; }
+.notice > :last-child { margin-bottom: 0; }
+
+.spinner-row { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 24px 0; }
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner-inline { width: 13px; height: 13px; border-color: currentColor; border-top-color: transparent; opacity: 0.8; flex: none; }
+button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progress; }
+/* Old data kept on show while the next arrives; dimmed, so nothing moves. */
+.reloading { opacity: 0.5; transition: opacity 0.15s; cursor: progress; }
+
+/* Empty states teach: a heading that says what is missing, a sentence on
+   how to get it, and the action. */
+.empty { text-align: center; padding: 56px 16px; max-width: 56ch; margin: 0 auto; }
+.empty h2 { margin-bottom: 8px; }
+.empty p { margin: 0 0 16px; color: var(--muted); }
+.empty .actions { justify-content: center; }
+
+/*
+ * The state ticket. Every movie, episode and download shows its state as a
+ * small admission ticket, with notches cut in both ends:
+ *   .tk-booked    wanted: dashed outline, not yet printed
+ *   .tk-printing  downloading: blue ink fills it as it downloads (--p)
+ *   .tk-punched   in library: solid ink with a hole punched through
+ *   .tk-unused    not wanted: faded
+ *   .tk-torn      failed: red
+ *   .tk-queued    waiting for a slot
+ * The words always say the state too, so colour is never the only cue.
+ */
+.tk {
+  --notch: 5px;
+  /* Opaque: no hole. The punched ticket sets it clear. */
+  --hole: #000;
+  --p: 0%;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 calc(var(--notch) + 8px);
+  border-radius: 3px;
+  border: 1.5px solid transparent;
+  font: 700 semi-condensed 12px/1 var(--narrow);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  -webkit-mask:
+    radial-gradient(circle var(--notch) at 0 50%, #0000 96%, #000),
+    radial-gradient(circle var(--notch) at 100% 50%, #0000 96%, #000),
+    radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%, var(--hole) 96%, #000);
+  -webkit-mask-composite: source-in, source-in;
+  mask:
+    radial-gradient(circle var(--notch) at 0 50%, #0000 96%, #000),
+    radial-gradient(circle var(--notch) at 100% 50%, #0000 96%, #000),
+    radial-gradient(circle 3.5px at calc(var(--notch) + 7px) 50%, var(--hole) 96%, #000);
+  mask-composite: intersect;
+}
+.tk-booked { color: var(--wanted); background: var(--wanted-bg); border-color: var(--wanted); border-style: dashed; }
+.tk-printing {
+  color: var(--downloading);
+  background: linear-gradient(to right, var(--downloading-fill) var(--p), var(--downloading-bg) var(--p));
+  border-color: color-mix(in srgb, var(--downloading) 45%, transparent);
+  transition: --p 0.6s;
+}
+.tk-punched { --hole: #0000; color: var(--bg); background: var(--ink); border-color: var(--ink); padding-left: calc(var(--notch) + 16px); }
+.tk-unused { color: var(--ignored); background: transparent; border-color: var(--line-strong); }
+.tk-torn { color: var(--failed); background: var(--error-bg); border-color: color-mix(in srgb, var(--failed) 55%, transparent); }
+.tk-queued { color: var(--muted); background: var(--surface-2); border-color: var(--line-strong); border-style: dashed; }
+/* Looking for a release: the booked ticket, its edge marching. */
+.tk-searching { color: var(--wanted); background: var(--wanted-bg); border: 1.5px dashed var(--wanted); }
+.tk-searching::after {
+  content: "";
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+  animation: tk-pulse 0.9s ease-in-out infinite alternate;
+}
+@keyframes tk-pulse { from { opacity: 1; } to { opacity: 0.2; } }
+@property --p { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+
+/* "Download whole season": the big admission ticket, with a torn-off stub. */
+.ticket {
+  --notch: 7px;
+  font: inherit;
+  display: inline-flex;
+  align-items: stretch;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-text);
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-mask:
+    radial-gradient(circle var(--notch) at 0 50%, #0000 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 50%, #0000 98%, #000) right / 51% 100% no-repeat;
+  mask:
+    radial-gradient(circle var(--notch) at 0 50%, #0000 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 50%, #0000 98%, #000) right / 51% 100% no-repeat;
+  transition: transform 0.15s, background 0.15s;
+}
+.ticket-stub {
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 calc(var(--notch) + 7px);
+  font: 800 15px/1 var(--display);
+  letter-spacing: 0.02em;
+  border-right: 2px dashed color-mix(in srgb, var(--accent-text) 55%, transparent);
+}
+.ticket-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 calc(var(--notch) + 12px) 0 12px;
+  font: 700 semi-condensed 14px var(--narrow);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ticket:hover:not(:disabled) { background: var(--accent-hover); transform: rotate(-1.5deg); }
+.ticket:active:not(:disabled) { transform: rotate(-1.5deg) translateY(1px); }
+.ticket:disabled { opacity: 0.55; cursor: default; }
+/* The mask clips anything outside the ticket, so the focus ring goes inside. */
+.ticket:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-text), inset 0 0 0 4px var(--accent); }
+
+/* Progress, printed in the second ink. */
+.bar { height: 8px; background: var(--bar-track); border-radius: 4px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--bar); border-radius: 4px; transition: width 0.6s; }
+/* Busy, with no progress to show. */
+.bar-indeterminate > div { width: 30%; animation: bar-slide 1.4s ease-in-out infinite; }
+@keyframes bar-slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+
+.stuck { color: var(--wanted); }
+.item-status { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.item-status .bar { width: 100%; }
+.item-status-detail { display: flex; flex-direction: column; gap: 4px; width: 100%; line-height: 1.35; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-indeterminate > div { animation: none; width: 100%; opacity: 0.5; }
+  .tk-searching::after { animation: none; }
+  .tk-printing { transition: none; }
+  .ticket, .ticket:hover:not(:disabled), .ticket:active:not(:disabled) { transform: none; transition: none; }
+  .button { transition: none; }
+}
+
+/* Page layout */
+
+/* The page's title, its facts, and its actions, over a double rule. */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-bottom: 24px;
+  padding-bottom: 12px;
+  border-bottom: 3px double var(--ink);
+}
+.page-head > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.page-head p { margin: 0; }
+.back { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 600; text-decoration: none; color: var(--muted); }
+.back:hover { color: var(--text); }
+main > p:first-child { margin-top: 0; }
+section { margin: 32px 0; }
+section > h2 { margin-bottom: 14px; padding-bottom: 6px; border-bottom: 1px solid var(--ink); }
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding-bottom: 6px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--ink);
+}
+.section-head h2 { margin: 0; padding: 0; border: none; }
+.section-head .count { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.section-link { margin-left: auto; font-size: 14px; }
+
+/* Lists of rows on a sheet of paper. Rows wrap rather than squeeze. */
+.list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.list li:first-child { border-top: none; }
+.list li > * { min-width: 0; }
+.list a { color: var(--text); }
+
+table { width: 100%; border-collapse: collapse; }
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.releases th { font: 700 semi-condensed 13px var(--narrow); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); text-align: left; padding: 10px 12px; border-bottom: 2px solid var(--ink); white-space: nowrap; }
+.releases th.right { text-align: right; }
+.releases td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 14px; }
+.releases tr:last-child td { border-bottom: none; }
+.releases tr.rejected td { color: var(--muted); }
+.releases tr.grabbed td { background: var(--imported-bg); color: var(--text); }
+.grabbed-label { font-weight: 600; font-size: 13px; color: var(--imported); white-space: nowrap; }
+.release-name { overflow-wrap: anywhere; font-size: 14px; min-width: 0; }
+
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.chip { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--muted); }
+
+/* Posters */
+
+.poster {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.poster-xs { width: 28px; flex: none; border-radius: 3px; }
+.poster-xs.poster-empty { font-size: 13px; }
+.poster-sm { width: 46px; flex: none; border-radius: 4px; }
+.poster-sm.poster-empty { font-size: 18px; }
+.poster-md { width: 64px; flex: none; border-radius: 4px; }
+.poster-md.poster-empty { font-size: 24px; }
+.poster-lg { width: 220px; flex: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
+.poster-empty { display: grid; place-items: center; color: var(--muted); font: 800 40px var(--display); }
+
+/* Confirmation: asked before anything that can't be undone. */
+.confirm {
+  width: min(460px, calc(100vw - 32px));
+  padding: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.28);
+}
+.confirm::backdrop { background: rgb(22 20 15 / 0.45); }
+.confirm form { display: flex; flex-direction: column; gap: 12px; padding: 20px 22px 18px; }
+.confirm h2 { font: 700 20px/1.25 var(--serif); letter-spacing: 0; border: none; padding: 0; margin: 0; }
+.confirm p { margin: 0; color: var(--muted); }
+.confirm .actions { justify-content: flex-end; margin-top: 6px; }
+.confirm[open] { animation: confirm-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1); }
+@keyframes confirm-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .confirm[open] { animation: none; } }
+
+/* Narrow screens */
+
+@media (max-width: 720px) {
+  h1 { font-size: 26px; }
+  h2 { font-size: 20px; }
+  .facts { grid-template-columns: 1fr; gap: 2px; }
+  .facts dd { margin-bottom: 8px; }
+  .page-head { margin-bottom: 18px; }
+  section { margin: 24px 0; }
+  .confirm .actions { flex-direction: column-reverse; align-items: stretch; }
+}
+
+/* Fingers: every target at least 44px. */
+@media (pointer: coarse) {
+  .button.small { min-height: 44px; }
+  button.icon { width: 44px; height: 44px; }
+  .pill { min-height: 44px; }
+  .check { min-height: 44px; }
+}

@@ -1,0 +1,125 @@
+/*
+ * The evening paper. Newsprint ground, white paper, black ink. Red is the
+ * press stamp: the wordmark, the one main action on a page, and failure;
+ * nothing else. A second ink, blue-black, prints what is in progress.
+ *
+ * An item's state is a cinema ticket (see .tk in base.css):
+ *   booked   wanted        dashed ochre outline
+ *   printing downloading   blue ink filling up
+ *   punched  in library    solid ink, a hole punched through
+ *   unused   not wanted    faded grey
+ *   torn     failed        red
+ */
+
+:root {
+  --bg: #f3efe5;
+  --surface: #fffdf7;
+  --surface-2: #ebe5d8;
+  --text: #1a1a1a;
+  --ink: #1a1a1a;
+  --muted: #5b564c;
+  /* Dividers between rows. */
+  --line: #d8d1c1;
+  /* Outlines of inputs and buttons: 3:1 or more against the surface. */
+  --line-strong: #8a8270;
+
+  /* The press stamp. */
+  --accent: #c8102e;
+  --accent-hover: #a50e26;
+  --accent-text: #ffffff;
+  --brand-text: #fffdf7;
+
+  /* Links are ink, underlined. */
+  --link: var(--ink);
+
+  /* The ink strip for what is running now. */
+  --strip-bg: #1a1a1a;
+  --strip-text: #f3efe5;
+  --strip-muted: #c9c2b2;
+  --strip-track: #3a3833;
+
+  --warn-bg: #fbf0d6;
+  --warn-text: #6b4800;
+  --error-bg: #fbe3e6;
+  --error-text: #8f0c22;
+  --info-bg: #e4e9f1;
+  --info-text: #233e66;
+
+  /* Ticket states. */
+  --wanted: #7a5200;
+  --wanted-bg: #fbf0d6;
+  --downloading: #233e66;
+  --downloading-bg: #e4e9f1;
+  --downloading-fill: #c3d0e4;
+  --imported: #2b6436;
+  --imported-bg: #e3efe3;
+  --ignored: #5b564c;
+  --ignored-bg: #ebe7de;
+  --failed: #b00d26;
+
+  /* Progress is printed in the second ink. */
+  --bar: #233e66;
+  --bar-track: #e4e9f1;
+
+  --radius: 10px;
+  --radius-sm: 6px;
+
+  /* Saira, heavy: each use sets weight 800. */
+  --display: 'Saira Variable', 'Arial Black', system-ui, sans-serif;
+  /* Saira at a narrower width; each use sets font-stretch: semi-condensed. */
+  --narrow: 'Saira Variable', 'Arial Narrow', system-ui, sans-serif;
+  --sans: 'Saira Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --serif: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Height of the phone tab bar, kept clear at the bottom of the page. */
+  --tabbar: 0px;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16140f;
+    --surface: #1f1c17;
+    --surface-2: #2a2620;
+    --text: #efe9dc;
+    --ink: #efe9dc;
+    --muted: #a9a08d;
+    --line: #36312a;
+    --line-strong: #776e5e;
+
+    --accent: #d92c3f;
+    --accent-hover: #e5484d;
+    --accent-text: #ffffff;
+    --brand-text: #fffdf7;
+
+    --strip-bg: #2a2620;
+    --strip-text: #efe9dc;
+    --strip-muted: #b3aa98;
+    --strip-track: #45403a;
+
+    --warn-bg: #3a2f14;
+    --warn-text: #f1d58a;
+    --error-bg: #3d1a1a;
+    --error-text: #ff9a9f;
+    --info-bg: #1c2638;
+    --info-text: #a9c4f6;
+
+    --wanted: #e8b25a;
+    --wanted-bg: #3a2f14;
+    --downloading: #a9c4f6;
+    --downloading-bg: #1c2638;
+    --downloading-fill: #2d4166;
+    --imported: #74c98a;
+    --imported-bg: #1c3222;
+    --ignored: #a9a08d;
+    --ignored-bg: #2a2620;
+    --failed: #ff7b84;
+
+    --bar: #7ea3ea;
+    --bar-track: #2a3448;
+
+    color-scheme: dark;
+  }
+}

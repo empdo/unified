@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { Progress } from './api'
 import { bytes, plural, rate, stateLabel } from './format'
 
-export function Poster({ src, title, size = 'md' }: { src: string; title: string; size?: 'xs' | 'sm' | 'md' | 'lg' | 'lead' }) {
+export function Poster({ src, title, size = 'md' }: { src: string; title: string; size?: 'xs' | 'sm' | 'md' | 'lg' | 'lead' | 'stub' }) {
   const [failed, setFailed] = useState(false)
   if (!src || failed) {
     return (
@@ -22,18 +22,43 @@ export function Poster({ src, title, size = 'md' }: { src: string; title: string
   )
 }
 
-export function StateBadge({ state, label }: { state: string; label?: string }) {
+// Which ticket each state is printed on (see .tk in styles/base.css).
+const TICKETS: Record<string, string> = {
+  wanted: 'booked',
+  searching: 'searching',
+  queued: 'queued',
+  downloading: 'printing',
+  imported: 'punched',
+  done: 'punched',
+  ignored: 'unused',
+  failed: 'torn',
+}
+
+/**
+ * An item's state as a small admission ticket: booked when wanted, printing
+ * while it downloads (filled to percent), punched once in the library,
+ * unused when not wanted, torn when it failed. The label always names the
+ * state, so the colour is never the only cue.
+ */
+export function StateBadge({ state, label, percent }: { state: string; label?: string; percent?: number }) {
+  const style = percent !== undefined ? ({ '--p': `${Math.max(0, Math.min(100, percent))}%` } as CSSProperties) : undefined
   return (
-    <span className={`badge badge-${state}`}>
-      <span className="badge-dot" aria-hidden="true" />
+    <span className={`tk tk-${TICKETS[state] ?? 'unused'}`} style={style}>
       {label ?? stateLabel(state)}
     </span>
   )
 }
 
-export function ProgressBar({ percent }: { percent: number }) {
+export function ProgressBar({ percent, label }: { percent: number; label?: string }) {
   return (
-    <div className="bar" role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100}>
+    <div
+      className="bar"
+      role="progressbar"
+      aria-label={label ?? 'Downloaded'}
+      aria-valuenow={Math.round(percent)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
       <div style={{ width: `${percent}%` }} />
     </div>
   )
@@ -79,11 +104,16 @@ function swarmReason(p: Progress, minutes: number): string {
     return `None of the ${p.peers} connected peers has any of it yet, so there is no seeder to download from.`
   }
   const who = p.seeders > 0 ? plural(p.seeders, 'seeder') : `peers with up to ${Math.round(p.best * 100)}% of it`
-  return `Connected to ${who}, but nothing has arrived in ${Math.round(minutes)} minutes: they aren't letting us download (choking). See Peer details.`
+  return `Connected to ${who}, but nothing has arrived in ${Math.round(minutes)} minutes: they aren't sending anything yet. See Peer details.`
 }
 
+/** A message in the page. Errors are announced at once, the rest politely. */
 export function Notice({ kind = 'info', children }: { kind?: 'info' | 'warn' | 'error'; children: ReactNode }) {
-  return <div className={`notice notice-${kind}`}>{children}</div>
+  return (
+    <div className={`notice notice-${kind}`} role={kind === 'error' ? 'alert' : 'status'}>
+      {children}
+    </div>
+  )
 }
 
 /** A button's label, or while its action runs, a spinner and busyLabel. */

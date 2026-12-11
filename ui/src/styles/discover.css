@@ -1,0 +1,36 @@
+/* Discover and calendar. */
+
+/* Discover */
+
+.segmented .segmented-link {
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 0 14px;
+  min-height: 41px;
+}
+.segmented .segmented-link:hover { text-decoration: none; background: var(--surface-2); }
+.segmented .segmented-link[aria-checked="true"] { background: var(--ink); color: var(--bg); }
+.discover-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 24px 0; }
+.lists-intro { max-width: 72ch; }
+.list li.watchlist { flex-wrap: wrap; }
+.watchlist-body { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.watchlist-name { font-weight: 600; overflow-wrap: anywhere; }
+.add-list { margin-top: 20px; max-width: 760px; }
+.add-list .button { align-self: flex-start; }
+
+/* Calendar */
+
+.calendar { display: flex; flex-direction: column; gap: 18px; }
+.calendar-day { margin: 0; }
+.calendar-date { margin: 0 0 8px; font: 700 semi-condensed 14px var(--narrow); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.calendar-today .calendar-date { color: var(--accent); }
+.calendar-today .list { border-color: var(--accent); }
+.calendar-empty { margin: 0; }
+.list li.calendar-episode { justify-content: flex-start; }
+.calendar-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.calendar-show { font-weight: 600; overflow-wrap: anywhere; }
+.calendar-episode .item-status { flex: none; }

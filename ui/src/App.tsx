@@ -1,32 +1,82 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  Activity as ActivityIcon,
+  CalendarDays,
+  Compass,
+  Library as LibraryIcon,
+  Search,
+  Search as SearchIcon,
+  Settings as SettingsIcon,
+  X,
+} from 'lucide-react'
 import { api } from './api'
 import { Poster } from './components'
-import { useData } from './hooks'
+import { ConfirmProvider } from './confirm'
+import { useData, usePageTitle } from './hooks'
 import { href, navigate, useRoute } from './router'
 import { StatusContext, useStatus } from './status'
 import Library from './pages/Library'
 import MediaPage from './pages/Media'
 import Add from './pages/Add'
 import ReleasesPage from './pages/Releases'
-import Downloads from './pages/Downloads'
+import ActivityPage from './pages/Activity'
 import StoragePage from './pages/Storage'
 import SettingsPage from './pages/Settings'
-import HistoryPage from './pages/History'
 import ScanPage from './pages/Scan'
 import DiscoverPage from './pages/Discover'
 import CalendarPage from './pages/Calendar'
 import SubtitlesPage from './pages/Subtitles'
 import { rate } from './format'
 
+const TABS = [
+  { to: '/', label: 'Library', icon: LibraryIcon },
+  { to: '/discover', label: 'Discover', icon: Compass },
+  { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { to: '/activity', label: 'Activity', icon: ActivityIcon },
+  { to: '/settings', label: 'Settings', icon: SettingsIcon },
+] as const
+
+// Which tab each part of the app belongs to.
+const TAB_OF: Record<string, string> = {
+  '': '/',
+  media: '/',
+  add: '/',
+  releases: '/',
+  scan: '/',
+  subtitles: '/',
+  discover: '/discover',
+  calendar: '/calendar',
+  activity: '/activity',
+  settings: '/settings',
+}
+
+// Addresses from before the tabs were merged, kept working.
+const MOVED: Record<string, string> = {
+  downloads: '/activity',
+  history: '/activity/history',
+  storage: '/settings/storage',
+}
+
 export default function App() {
   const route = useRoute()
   const status = useData(api.status, [], 3000)
   const [section] = route.parts
+  const [searching, setSearching] = useState(false)
+
+  const moved = section ? MOVED[section] : undefined
+  useEffect(() => {
+    if (!moved) return
+    const q = route.params.toString()
+    window.location.replace('#' + moved + (q ? '?' + q : ''))
+  }, [moved])
+
+  // A new page closes the phone's search.
+  useEffect(() => setSearching(false), [route.parts.join('/')])
 
   let page
   switch (section) {
     case undefined:
-      page = <Library />
+      page = <Library params={route.params} />
       break
     case 'media':
       page = <MediaPage id={Number(route.parts[1])} />
@@ -37,23 +87,11 @@ export default function App() {
     case 'releases':
       page = <ReleasesPage key={route.params.toString()} params={route.params} />
       break
-    case 'downloads':
-      page = <Downloads />
-      break
-    case 'storage':
-      page = <StoragePage />
+    case 'activity':
+      page = <ActivityPage view={route.parts[1]} params={route.params} />
       break
     case 'settings':
-      page = <SettingsPage tab={route.parts[1]} />
-      break
-    case 'history':
-      page = (
-        <HistoryPage
-          key={route.params.toString()}
-          filter={route.params.get('show') ?? 'all'}
-          media={Number(route.params.get('media')) || undefined}
-        />
-      )
+      page = route.parts[1] === 'storage' ? <StoragePage /> : <SettingsPage tab={route.parts[1]} />
       break
     case 'calendar':
       page = <CalendarPage from={route.params.get('from') ?? undefined} />
@@ -68,50 +106,83 @@ export default function App() {
       page = <DiscoverPage view={route.parts[1] === 'lists' ? 'lists' : 'browse'} params={route.params} />
       break
     default:
-      page = <p className="muted">Page not found.</p>
+      page = moved ? null : <NotFound />
   }
 
   const active = status.data?.status.active.length ?? 0
   const lowSpace = status.data?.status.disk.low ?? false
+  const current = TAB_OF[section ?? '']
   return (
-    <StatusContext.Provider value={status.data}>
-      <header className="masthead">
-        <div className="masthead-top">
-          <a className="brand" href={href('/')}>
-            unified
-          </a>
-          <Dateline downloading={active} />
-          <SearchBox key={route.params.get('q') ?? ''} query={section === 'add' ? (route.params.get('q') ?? '') : ''} />
-        </div>
-        <nav className="tabs">
-          <a className={section === undefined || section === 'media' || section === 'scan' || section === 'subtitles' ? 'current' : ''} href={href('/')}>
-            Library
-          </a>
-          <a className={section === 'discover' ? 'current' : ''} href={href('/discover')}>
-            Discover
-          </a>
-          <a className={section === 'calendar' ? 'current' : ''} href={href('/calendar')}>
-            Calendar
-          </a>
-          <a className={section === 'downloads' ? 'current' : ''} href={href('/downloads')}>
-            Downloads{active > 0 && ` (${active})`}
-          </a>
-          <a className={section === 'history' ? 'current' : ''} href={href('/history')}>
-            History
-          </a>
-          <a className={section === 'storage' ? 'current' : ''} href={href('/storage')}>
-            Storage{lowSpace && <span className="tab-alert"> (low)</span>}
-          </a>
-          <a className={section === 'settings' ? 'current' : ''} href={href('/settings')}>
-            Settings
-          </a>
-          <TransferRates />
-          <VpnStatus />
-        </nav>
-      </header>
-      {status.error && <div className="offline">Can't reach unified: {status.error}</div>}
-      <main>{page}</main>
-    </StatusContext.Provider>
+    <ConfirmProvider>
+      <StatusContext.Provider value={status.data}>
+        <header className={`masthead${searching ? ' searching' : ''}`}>
+          <div className="masthead-top">
+            <a className="brand" href={href('/')}>
+              unified
+            </a>
+            <Dateline downloading={active} />
+            <SearchBox
+              key={route.params.get('q') ?? ''}
+              query={section === 'add' ? (route.params.get('q') ?? '') : ''}
+              open={searching}
+              onOpen={() => setSearching(true)}
+              onClose={() => setSearching(false)}
+            />
+            <div className="masthead-status">
+              <VpnStatus />
+              <button
+                type="button"
+                className="search-toggle"
+                aria-label={searching ? 'Close search' : 'Search'}
+                aria-expanded={searching}
+                onClick={() => setSearching((s) => !s)}
+              >
+                {searching ? <X size={22} aria-hidden="true" /> : <Search size={22} aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+          <nav className="tabs" aria-label="Sections">
+            {TABS.map(({ to, label, icon: Icon }) => (
+              <a key={to} className="tab" href={href(to)} aria-current={current === to ? 'page' : undefined}>
+                <Icon size={22} strokeWidth={1.75} aria-hidden="true" />
+                {label}
+                {to === '/activity' && active > 0 && (
+                  <span className="tab-count" aria-label={`, ${active} downloading`}>
+                    {active}
+                  </span>
+                )}
+                {to === '/settings' && lowSpace && <span className="tab-alert" aria-label=", low on disk space" />}
+              </a>
+            ))}
+            <div className="machine">
+              <TransferRates />
+              <VpnStatus />
+            </div>
+          </nav>
+        </header>
+        {status.error && (
+          <div className="offline" role="alert">
+            Can't reach unified: {status.error}
+          </div>
+        )}
+        <main>{page}</main>
+      </StatusContext.Provider>
+    </ConfirmProvider>
+  )
+}
+
+function NotFound() {
+  usePageTitle('Not found')
+  return (
+    <div className="empty">
+      <h2>There's no page here</h2>
+      <p>The link may be from an older version of unified.</p>
+      <div className="actions">
+        <a className="button" href={href('/')}>
+          Go to the library
+        </a>
+      </div>
+    </div>
   )
 }
 
@@ -119,12 +190,34 @@ export default function App() {
  * Searches the library as you type; the dropdown links to matching movies and
  * shows, and offers to look up the title on TMDB to add something new.
  */
-function SearchBox(props: { query: string }) {
+function SearchBox(props: { query: string; open: boolean; onOpen: () => void; onClose: () => void }) {
   const [query, setQuery] = useState(props.query)
+  const input = useRef<HTMLInputElement>(null)
+  const onOpen = useRef(props.onOpen)
+  onOpen.current = props.onOpen
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const library = useData(api.library, [])
   const box = useRef<HTMLFormElement>(null)
+
+  // "/" anywhere but in a field jumps to search.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement
+      if (t.closest('input, textarea, select, [contenteditable="true"]')) return
+      e.preventDefault()
+      onOpen.current()
+      requestAnimationFrame(() => input.current?.focus())
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  // The phone's search opens with the field ready to type in.
+  useEffect(() => {
+    if (props.open) input.current?.focus()
+  }, [props.open])
 
   useEffect(() => {
     if (!open) return
@@ -168,7 +261,11 @@ function SearchBox(props: { query: string }) {
       setOpen(true)
       if (options.length) setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length)
     } else if (e.key === 'Escape') {
-      setOpen(false)
+      if (open) setOpen(false)
+      else {
+        input.current?.blur()
+        props.onClose()
+      }
     }
   }
 
@@ -189,7 +286,10 @@ function SearchBox(props: { query: string }) {
 
   return (
     <form className="search" onSubmit={submit} role="search" ref={box}>
+      <SearchIcon className="search-icon" size={18} aria-hidden="true" />
       <input
+        ref={input}
+        type="search"
         value={query}
         onChange={(e) => {
           setQuery(e.target.value)
@@ -201,7 +301,7 @@ function SearchBox(props: { query: string }) {
           setOpen(true)
         }}
         onKeyDown={onKey}
-        placeholder="Search your library…"
+        placeholder="Search your library or add a title…"
         aria-label="Search your library"
         role="combobox"
         aria-expanded={open}
@@ -209,9 +309,7 @@ function SearchBox(props: { query: string }) {
         aria-activedescendant={open && options[active] ? `search-${options[active].key}` : undefined}
         autoComplete="off"
       />
-      <button className="button primary" type="submit">
-        Search
-      </button>
+      <kbd aria-hidden="true">/</kbd>
       {open && (library.data || q) && (
         <ul className="search-menu" id="search-menu" role="listbox">
           {matches.map((m, i) =>
@@ -256,23 +354,32 @@ const today = () => new Date().toLocaleDateString('en-GB', { weekday: 'long', da
 
 /** Today's date and today's news: what arrived, and what is on its way. */
 function Dateline({ downloading }: { downloading: number }) {
-  const arrived = useStatus()?.arrivedToday ?? 0
+  const status = useStatus()
+  const arrived = status?.arrivedToday ?? 0
   return (
     <span className="dateline">
       {today()}
       {arrived > 0 && (
         <>
           {' · '}
-          <a href={href('/history?show=downloads')}>{arrived} arrived today</a>
+          <a href={href('/activity/history?show=downloads')}>{arrived} arrived today</a>
         </>
       )}
       {downloading > 0 && (
         <>
           {' · '}
-          <a href={href('/downloads')}>{downloading} downloading</a>
+          <a href={href('/activity')}>{downloading} downloading</a>
         </>
       )}
-      {arrived === 0 && downloading === 0 && ' · TV & film'}
+      {status?.status.vpnError && (
+        <>
+          {' · '}
+          <a className="alarm" href={href('/activity')}>
+            VPN down, torrents stopped
+          </a>
+        </>
+      )}
+      {arrived === 0 && downloading === 0 && !status?.status.vpnError && ' · TV & film'}
     </span>
   )
 }
@@ -285,7 +392,7 @@ function TransferRates() {
   const up = t.upRate >= 1024
   if (!down && !up) return null
   return (
-    <a className="rates" href={href('/downloads')} title="Downloading and uploading now">
+    <a className="rates" href={href('/activity')} title="Downloading and uploading now">
       {down && <span className="moving-down">↓ {rate(t.downRate)}</span>}
       {up && <span className="moving-up">↑ {rate(t.upRate)}</span>}
     </a>
@@ -301,9 +408,9 @@ function VpnStatus() {
       ? ['up', 'VPN connected', `Torrent traffic uses ${s.vpn}`]
       : ['off', 'No VPN', 'Torrent traffic is not bound to a VPN']
   return (
-    <a className={`vpn vpn-${state}`} href={href('/downloads')} title={text}>
-      <span className="dot" />
-      {label}
+    <a className={`vpn vpn-${state}`} href={href('/activity')} title={text} aria-label={text}>
+      <span className="dot" aria-hidden="true" />
+      <span className="vpn-label">{label}</span>
     </a>
   )
 }
