@@ -238,14 +238,18 @@ function usePageFade(main: RefObject<HTMLElement | null>, path: string) {
     }
     const el = main.current
     if (!el || reducedMotion()) return
-    // The page's head (its title row) stays put; everything under it fades up.
+    // The page's frame stays put (its title row, and Settings' list of
+    // sections); everything else fades up.
+    const STILL = '.page-head, .settings-nav-wrap'
     const parts: Element[] = []
-    for (const child of Array.from(el.children)) {
-      if (child.classList.contains('page-head')) continue
-      const head = child.querySelector(':scope > .page-head')
-      if (head) parts.push(...Array.from(child.children).filter((c) => c !== head))
-      else parts.push(child)
+    const collect = (box: Element) => {
+      for (const child of Array.from(box.children)) {
+        if (child.matches(STILL)) continue
+        if (child.querySelector(`:scope > :is(${STILL})`)) collect(child)
+        else parts.push(child)
+      }
     }
+    collect(el)
     for (const part of parts) {
       part.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
         duration: 200,
