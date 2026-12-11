@@ -37,6 +37,8 @@
   --strip-text: #f3efe5;
   --strip-muted: #c9c2b2;
   --strip-track: #3a3833;
+  /* A stuck download on the strip: ochre that reads on its dark ground. */
+  --strip-warn: #f1d58a;
 
   --warn-bg: #fbf0d6;
   --warn-text: #6b4800;
@@ -60,6 +62,11 @@
   /* Progress is printed in the second ink. */
   --bar: #233e66;
   --bar-track: #e4e9f1;
+
+  /* Shadows: one strength for posters (large, small) and one for menus. */
+  --shadow-poster: 0 6px 20px rgb(0 0 0 / 0.18);
+  --shadow-poster-sm: 0 2px 6px rgb(0 0 0 / 0.18);
+  --shadow-menu: 0 10px 28px rgb(0 0 0 / 0.18);
 
   --radius: 10px;
   --radius-sm: 6px;
@@ -98,6 +105,7 @@
     --strip-text: #efe9dc;
     --strip-muted: #b3aa98;
     --strip-track: #45403a;
+    --strip-warn: #f1d58a;
 
     --warn-bg: #3a2f14;
     --warn-text: #f1d58a;

@@ -391,6 +391,9 @@ button[aria-busy="true"], button:disabled:has(.spinner-inline) { cursor: progres
 
 @media (prefers-reduced-motion: reduce) {
   .bar-indeterminate > div { animation: none; width: 100%; opacity: 0.5; }
+  .bar > div { transition: none; }
+  /* Still turning, so busy still reads, but slowly. */
+  .spinner { animation-duration: 2.4s; }
   .tk-searching::after { animation: none; }
   .tk-printing { transition: none; }
   .ticket, .ticket:hover:not(:disabled), .ticket:active:not(:disabled) { transform: none; transition: none; }
@@ -468,7 +471,7 @@ table { width: 100%; border-collapse: collapse; }
 .poster-sm.poster-empty { font-size: 18px; }
 .poster-md { width: 64px; flex: none; border-radius: 4px; }
 .poster-md.poster-empty { font-size: 24px; }
-.poster-lg { width: 220px; flex: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
+.poster-lg { width: 220px; flex: none; box-shadow: var(--shadow-poster); }
 .poster-empty { display: grid; place-items: center; color: var(--muted); font: 800 40px var(--display); }
 
 /* Confirmation: asked before anything that can't be undone. */

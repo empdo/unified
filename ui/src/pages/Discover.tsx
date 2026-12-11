@@ -191,7 +191,7 @@ function DiscoverCard(props: { kind: Kind; result: FindResult; media?: MediaSumm
         <Poster src={result.poster} title={result.title} size="lg" />
       </div>
       <div className="disc-body">
-        <h3 className="disc-title">
+        <h3 className="disc-title" title={result.title}>
           {libraryId ? (
             <a className="plain" href={href(`/media/${libraryId}`)}>
               {result.title}

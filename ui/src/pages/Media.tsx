@@ -34,7 +34,7 @@ export default function MediaPage({ id }: { id: number }) {
       <header className="hero">
         <Poster src={m.poster} title={m.title} size="lg" />
         <div className="hero-head">
-          <h1>{m.title}</h1>
+          <h1 className={m.title.length > 60 ? 'long' : undefined}>{m.title}</h1>
           <p className="hero-facts">{facts(m)}</p>
         </div>
         <div className="hero-body">

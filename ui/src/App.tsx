@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import {
   Activity as ActivityIcon,
+  ArrowDown,
+  ArrowUp,
   CalendarDays,
   Compass,
   Library as LibraryIcon,
@@ -25,7 +27,7 @@ import ScanPage from './pages/Scan'
 import DiscoverPage from './pages/Discover'
 import CalendarPage from './pages/Calendar'
 import SubtitlesPage from './pages/Subtitles'
-import { rate } from './format'
+import { num, rate } from './format'
 
 const TABS = [
   { to: '/', label: 'Library', icon: LibraryIcon },
@@ -362,13 +364,13 @@ function Dateline({ downloading }: { downloading: number }) {
       {arrived > 0 && (
         <>
           {' · '}
-          <a href={href('/activity/history?show=downloads')}>{arrived} arrived today</a>
+          <a href={href('/activity/history?show=downloads')}>{num(arrived)} arrived today</a>
         </>
       )}
       {downloading > 0 && (
         <>
           {' · '}
-          <a href={href('/activity')}>{downloading} downloading</a>
+          <a href={href('/activity')}>{num(downloading)} downloading</a>
         </>
       )}
       {status?.status.vpnError && (
@@ -393,8 +395,20 @@ function TransferRates() {
   if (!down && !up) return null
   return (
     <a className="rates" href={href('/activity')} title="Downloading and uploading now">
-      {down && <span className="moving-down">↓ {rate(t.downRate)}</span>}
-      {up && <span className="moving-up">↑ {rate(t.upRate)}</span>}
+      {down && (
+        <span className="moving-down">
+          <ArrowDown size={14} aria-hidden="true" />
+          <span className="visually-hidden">Downloading at</span>
+          {rate(t.downRate)}
+        </span>
+      )}
+      {up && (
+        <span className="moving-up">
+          <ArrowUp size={14} aria-hidden="true" />
+          <span className="visually-hidden">Uploading at</span>
+          {rate(t.upRate)}
+        </span>
+      )}
     </a>
   )
 }

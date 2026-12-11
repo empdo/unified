@@ -1,13 +1,13 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { Progress } from './api'
-import { bytes, plural, rate, stateLabel } from './format'
+import { bytes, num, plural, rate, stateLabel } from './format'
 
 export function Poster({ src, title, size = 'md' }: { src: string; title: string; size?: 'xs' | 'sm' | 'md' | 'lg' | 'lead' | 'stub' }) {
   const [failed, setFailed] = useState(false)
   if (!src || failed) {
     return (
       <div className={`poster poster-${size} poster-empty`} aria-hidden="true">
-        <span>{title.slice(0, 1).toUpperCase()}</span>
+        <span>{initial(title)}</span>
       </div>
     )
   }
@@ -20,6 +20,15 @@ export function Poster({ src, title, size = 'md' }: { src: string; title: string
       onError={() => setFailed(true)}
     />
   )
+}
+
+/**
+ * The letter a poster without an image shows: the title's first letter or
+ * digit, so "🎃 Halloween" shows H rather than half an emoji.
+ */
+function initial(title: string): string {
+  const c = title.match(/[\p{L}\p{N}]/u)?.[0] ?? Array.from(title)[0] ?? ''
+  return c.toUpperCase()
 }
 
 // Which ticket each state is printed on (see .tk in styles/base.css).
@@ -67,7 +76,7 @@ export function ProgressBar({ percent, label }: { percent: number; label?: strin
 /** One line describing a download's progress. */
 export function progressText(p: Progress): string {
   if (p.status === 'importing') return `Downloaded · copying ${bytes(p.total)} into the library…`
-  if (!p.hasInfo) return `Fetching metadata · ${p.peers} peers`
+  if (!p.hasInfo) return `Fetching metadata · ${plural(p.peers, 'peer')}`
   return [`${p.percent.toFixed(1)}%`, `${bytes(p.done)} of ${bytes(p.total)}`, rate(p.rate), peersText(p)]
     .filter(Boolean)
     .join(' · ')
@@ -75,8 +84,8 @@ export function progressText(p: Progress): string {
 
 /** Peers, how they are connected, and how many are seeders: "12 peers (9 uTP, 3 TCP), 2 seeders". */
 export function peersText(p: Progress): string {
-  const transports = p.utp + p.tcp > 0 ? ` (${p.utp} uTP, ${p.tcp} TCP)` : ''
-  return `${p.peers} peers${transports}, ${p.seeders} ${p.seeders === 1 ? 'seeder' : 'seeders'}`
+  const transports = p.utp + p.tcp > 0 ? ` (${num(p.utp)} uTP, ${num(p.tcp)} TCP)` : ''
+  return `${plural(p.peers, 'peer')}${transports}, ${plural(p.seeders, 'seeder')}`
 }
 
 /**
@@ -98,10 +107,10 @@ function swarmReason(p: Progress, minutes: number): string {
   if (p.peers === 0) {
     return p.known === 0
       ? 'No peers found: nobody seems to be sharing this release right now.'
-      : `Knows of ${p.known} peers but can't connect to any of them.`
+      : `Knows of ${plural(p.known, 'peer')} but can't connect to any of them.`
   }
   if (p.best === 0) {
-    return `None of the ${p.peers} connected peers has any of it yet, so there is no seeder to download from.`
+    return `None of the ${num(p.peers)} connected peers has any of it yet, so there is no seeder to download from.`
   }
   const who = p.seeders > 0 ? plural(p.seeders, 'seeder') : `peers with up to ${Math.round(p.best * 100)}% of it`
   return `Connected to ${who}, but nothing has arrived in ${Math.round(minutes)} minutes: they aren't sending anything yet. See Peer details.`

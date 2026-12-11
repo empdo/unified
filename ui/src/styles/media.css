@@ -17,6 +17,7 @@
 .hero > .poster { grid-area: poster; }
 .hero-head { grid-area: head; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 4px; }
 .hero h1 { font-size: 40px; overflow-wrap: anywhere; }
+.hero h1.long { font-size: 32px; }
 .hero-facts {
   margin: 0;
   font: 700 semi-condensed 14px/1.3 var(--narrow);
@@ -104,7 +105,8 @@
 .ep-title { grid-area: title; min-width: 0; display: flex; flex-direction: column; }
 .ep-name { font: 600 16px/1.3 var(--serif); overflow-wrap: anywhere; }
 .ep-when { display: none; font-size: 13px; color: var(--muted); }
-.ep-date { grid-area: date; font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Dates fit on one line; "Date not announced" wraps rather than running into the state. */
+.ep-date { grid-area: date; font-size: 13px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ep-status { grid-area: status; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 10px; }
 .ep-status .item-status { flex: 1 1 140px; }
 .ep-status .sub-chips { padding-top: 3px; }
@@ -127,7 +129,7 @@
   background: var(--surface);
   border: 1.5px solid var(--ink);
   border-radius: 8px;
-  box-shadow: 0 10px 28px rgb(0 0 0 / 0.16);
+  box-shadow: var(--shadow-menu);
 }
 .more-list[hidden] { display: none; }
 .more-list > a, .more-list > button {
@@ -150,7 +152,8 @@
 .more-list > a:hover, .more-list > button:hover:not(:disabled) { background: var(--surface-2); }
 .more-list > :focus-visible { outline-offset: -2px; }
 .more-list > button:disabled { color: var(--muted); cursor: default; }
-.more-list > .danger { color: var(--failed); }
+/* Destructive items are ink at rest, like .button.danger; red shows on intent. */
+.more-list > .danger:hover:not(:disabled), .more-list > .danger:focus-visible { color: var(--failed); }
 /* What destroys something stands apart from the rest. */
 .more-list > :not(.danger) + .danger { margin-top: 5px; position: relative; }
 .more-list > :not(.danger) + .danger::before { content: ""; position: absolute; left: 6px; right: 6px; top: -3px; border-top: 1px solid var(--line); }
@@ -220,7 +223,7 @@
   padding: 14px;
   min-width: 0;
 }
-.result .poster { width: 92px; flex: none; box-shadow: 0 2px 6px rgb(0 0 0 / 0.18); }
+.result .poster { width: 92px; flex: none; box-shadow: var(--shadow-poster-sm); }
 .result-body { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; gap: 8px; min-width: 0; flex: 1; }
 .result h2 { font: 700 19px/1.25 var(--serif); letter-spacing: 0; overflow-wrap: anywhere; }
 .result h2 a { color: inherit; }
@@ -269,10 +272,11 @@
     margin: 8px 0 20px;
     padding-bottom: 18px;
   }
-  .hero .poster-lg { width: 84px; box-shadow: 0 3px 10px rgb(0 0 0 / 0.18); }
+  .hero .poster-lg { width: 84px; box-shadow: var(--shadow-poster-sm); }
   .hero .poster-lg.poster-empty { font-size: 28px; }
   .hero-head { align-self: center; padding-top: 0; }
   .hero h1 { font-size: 26px; }
+  .hero h1.long { font-size: 21px; }
   .hero-facts { font-size: 13px; }
   .hero-body { gap: 12px; }
   .overview { font-size: 16px; }

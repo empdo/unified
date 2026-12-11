@@ -3,7 +3,7 @@ import { Ellipsis } from 'lucide-react'
 import { api, type Item, type MediaDetail, type Progress } from './api'
 import { Busy, Notice } from './components'
 import { useConfirm } from './confirm'
-import { airDate, episodeCode, plural } from './format'
+import { airDate, episodeCode, num, plural } from './format'
 import { ItemStatus } from './itemstate'
 import { useAction } from './hooks'
 import { href } from './router'
@@ -108,11 +108,13 @@ function SeasonPanel(props: {
 
   const summary =
     total > 0 && imported === total
-      ? `All ${plural(total, 'episode')} in your library`
+      ? total === 1
+        ? 'The episode is in your library'
+        : `All ${plural(total, 'episode')} in your library`
       : [
-          `${imported} of ${plural(total, 'episode')} in library`,
-          downloading > 0 && `${downloading} downloading`,
-          wanted > 0 && `${wanted} wanted`,
+          `${num(imported)} of ${plural(total, 'episode')} in library`,
+          downloading > 0 && `${num(downloading)} downloading`,
+          wanted > 0 && `${num(wanted)} wanted`,
         ]
           .filter(Boolean)
           .join(' · ')

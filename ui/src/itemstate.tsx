@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Item, Progress } from './api'
 import { ProgressBar, StateBadge, stuckReason } from './components'
-import { airDate, rate, timeLeft } from './format'
+import { airDate, plural, rate, timeLeft } from './format'
 
 /** When it was last searched for: "Last searched 12:37", or "Last searched 9 Dec, 12:37" before today. */
 function searched(iso: string): string {
@@ -33,7 +33,7 @@ export function ItemStatus({ item, download: p }: { item: Item; download?: Progr
   if (!p.hasInfo) {
     return (
       <Status title={p.name} badge={<StateBadge state="searching" label="Finding peers…" />}>
-        Getting the torrent from {p.peers > 0 ? `${p.peers} peers` : 'peers'}
+        Getting the torrent from {p.peers > 0 ? plural(p.peers, 'peer') : 'peers'}
       </Status>
     )
   }

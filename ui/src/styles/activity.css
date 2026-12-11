@@ -196,7 +196,7 @@ a.history-title { color: var(--text); }
   .list li.history-event { padding: 12px 14px; }
   .row-side { margin-left: 0; }
   .block-filter { flex-basis: 100%; }
-  .list li.block { grid-template-areas: "pick name name" ". facts allow"; padding: 8px 4px 8px 14px; align-items: start; }
+  .list li.block { grid-template-areas: "pick name name" ". facts allow"; padding: 8px 12px 8px 14px; align-items: start; }
   .block input[type="checkbox"] { margin-top: 1px; }
   .block .button { align-self: center; }
 }

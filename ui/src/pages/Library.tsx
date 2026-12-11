@@ -2,7 +2,7 @@ import { Check, Circle } from 'lucide-react'
 import { api, type FrontStory, type MediaSummary, type Progress } from '../api'
 import { Busy, Notice, Poster, ProgressBar, Spinner, StateBadge, stuckReason } from '../components'
 import { DiskWarning } from '../disk'
-import { plural, rate, timeLeft } from '../format'
+import { num, plural, rate, timeLeft } from '../format'
 import { useAction, useData, usePageTitle } from '../hooks'
 import { href } from '../router'
 import { useActiveByMedia, useStatus } from '../status'
@@ -83,8 +83,8 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
 
   const summary = [
     active.length > 0 ? `${plural(active.length, 'download')} running` : search.current ? 'Searching' : 'Nothing downloading',
-    queued > 0 && `${queued} queued`,
-    wanted > 0 && `${wanted} wanted`,
+    queued > 0 && `${num(queued)} queued`,
+    wanted > 0 && `${num(wanted)} wanted`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -117,7 +117,7 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
                   <div />
                 </div>
                 <span className="now-meta">
-                  {['Looking on the indexers', search.queued > 0 && `${search.queued} more waiting`].filter(Boolean).join(' · ')}
+                  {['Looking on the indexers', search.queued > 0 && `${num(search.queued)} more waiting`].filter(Boolean).join(' · ')}
                 </span>
               </a>
             </li>
@@ -170,7 +170,7 @@ function FrontPage() {
           <Poster src={lead.poster} title={lead.title} size="lead" />
         </a>
         <div className="lead-body">
-          <h2 className="lead-headline">
+          <h2 className={lead.title.length > 60 ? 'lead-headline long' : 'lead-headline'}>
             <a href={href(`/media/${lead.id}`)}>{lead.title}</a>
           </h2>
           <p className="kicker">
@@ -220,7 +220,7 @@ function kicker(s: FrontStory): string {
         : 'Film'
       : s.arrived.length === 1
         ? episodeName(s, s.arrived[0])
-        : `${s.arrived.length} new episodes`
+        : `${num(s.arrived.length)} new episodes`
   return `${what} · arrived ${when(s.at)}`
 }
 
@@ -365,9 +365,9 @@ function ticketLabel(m: MediaSummary, state: ShelfState, p: Progress | undefined
   const c = m.counts
   if (state === 'downloading') {
     if (p?.hasInfo) return `Downloading ${Math.floor(p.percent)}%`
-    return m.kind === 'show' ? `${c.downloading ?? 1} downloading` : 'Downloading'
+    return m.kind === 'show' ? `${num(c.downloading ?? 1)} downloading` : 'Downloading'
   }
-  if (m.kind === 'show' && state === 'wanted') return `${c.wanted} wanted`
+  if (m.kind === 'show' && state === 'wanted') return `${num(c.wanted ?? 0)} wanted`
   return undefined
 }
 
@@ -379,7 +379,8 @@ function ticketMeta(m: MediaSummary): string {
   const imported = c.imported ?? 0
   const year = m.year > 0 ? `TV, from ${m.year}` : 'TV'
   if (total === 0) return year
-  return `${year} · ${total > 0 && imported === total ? `all ${plural(total, 'episode')}` : `${imported} of ${plural(total, 'episode')}`}`
+  if (imported === total) return `${year} · ${total === 1 ? '1 episode' : `all ${plural(total, 'episode')}`}`
+  return `${year} · ${num(imported)} of ${plural(total, 'episode')}`
 }
 
 /**
@@ -389,7 +390,9 @@ function ticketMeta(m: MediaSummary): string {
 function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: ShelfState; reload: () => void }) {
   const { media, downloads, state } = props
   const action = useAction()
-  const p = downloads[0]
+  // The running download, if any; a show whose downloads all wait for a slot is queued, not downloading.
+  const p = downloads.find((d) => !d.position) ?? downloads[0]
+  const waiting = downloads.length > 0 && downloads.every((d) => d.position)
 
   // The library lists counts only, so look up the movie's item before changing it.
   const want = (want: boolean) =>
@@ -416,7 +419,11 @@ function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: 
         </h3>
         <p className="tcard-meta">{ticketMeta(media)}</p>
         <div className="tcard-foot">
-          <StateBadge state={state} label={ticketLabel(media, state, p)} percent={state === 'downloading' && p?.hasInfo ? p.percent : undefined} />
+          {waiting ? (
+            <StateBadge state="queued" label={media.kind === 'show' ? `${num(downloads.length)} queued` : 'Queued'} />
+          ) : (
+            <StateBadge state={state} label={ticketLabel(media, state, p)} percent={state === 'downloading' && p?.hasInfo ? p.percent : undefined} />
+          )}
           {media.kind === 'movie' && state === 'ignored' && (
             <button className="button quiet small" disabled={action.busy} onClick={() => want(true)}>
               <Busy on={action.busy}>Download</Busy>
@@ -430,7 +437,7 @@ function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: 
         </div>
         {action.error && <span className="error-text">{action.error}</span>}
       </div>
-      {state === 'downloading' && p?.hasInfo && (
+      {state === 'downloading' && !waiting && p?.hasInfo && (
         <span className="tcard-progress" aria-hidden="true">
           <span style={{ width: `${p.percent}%` }} />
         </span>

@@ -8,7 +8,7 @@
 
 .disc-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 24px 16px; }
 .disc-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.disc-poster .poster { width: 100%; box-shadow: 0 2px 8px rgb(0 0 0 / 0.16); }
+.disc-poster .poster { width: 100%; box-shadow: var(--shadow-poster-sm); }
 .disc-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .disc-title { font: 700 16px/1.25 var(--serif); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .disc-meta { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -32,7 +32,8 @@
 .calendar-today .calendar-date { border-bottom: 3px double var(--ink); color: var(--text); }
 .calendar-now { font-weight: 800; color: var(--bg); background: var(--ink); padding: 1px 8px; border-radius: 3px; }
 .calendar-empty { margin: 0; }
-.list li.calendar-episode { justify-content: flex-start; flex-wrap: wrap; }
+.list li.calendar-episode { justify-content: flex-start; flex-wrap: wrap; align-items: flex-start; }
+.calendar-episode .poster { margin-top: 2px; }
 .calendar-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 12rem; }
 .calendar-show { font-weight: 600; overflow-wrap: anywhere; }
 .calendar-episode .item-status { flex: none; }

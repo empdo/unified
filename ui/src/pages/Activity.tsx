@@ -3,6 +3,7 @@ import { Busy } from '../components'
 import { useAction, useData } from '../hooks'
 import { href } from '../router'
 import { useStatus } from '../status'
+import { num } from '../format'
 import NowView, { BlocklistView, LogView } from './Downloads'
 import HistoryPage from './History'
 
@@ -62,9 +63,9 @@ function Summary() {
   if (!status) return <p className="muted activity-summary">&nbsp;</p>
   const { active, queued, seeding, vpn, vpnError, search } = status.status
   const parts = [
-    active.length > 0 ? `${active.length} downloading` : search.current ? 'Searching' : 'Nothing downloading',
-    queued.length > 0 && `${queued.length} queued`,
-    seeding.length > 0 && `${seeding.length} seeding`,
+    active.length > 0 ? `${num(active.length)} downloading` : search.current ? 'Searching' : 'Nothing downloading',
+    queued.length > 0 && `${num(queued.length)} queued`,
+    seeding.length > 0 && `${num(seeding.length)} seeding`,
   ].filter(Boolean)
   return (
     <p className="muted activity-summary" aria-live="polite">
@@ -92,7 +93,7 @@ function SearchNow() {
       {action.error && <span className="error-text">{action.error}</span>}
       <button className="button" disabled={action.busy || searching} onClick={() => action.run(api.searchNow)}>
         <Busy on={action.busy} label="Starting…">
-          {searching ? `Searching${waiting > 0 ? `, ${waiting} more to go` : '…'}` : 'Search for wanted now'}
+          {searching ? `Searching${waiting > 0 ? `, ${num(waiting)} more to go` : '…'}` : 'Search for wanted now'}
         </Busy>
       </button>
     </div>
