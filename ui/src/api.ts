@@ -156,6 +156,7 @@ export type HistoryEventKind =
   | 'deleted'
   | 'removed'
   | 'seeded'
+  | 'subtitle'
 
 export interface HistoryEvent {
   id: number

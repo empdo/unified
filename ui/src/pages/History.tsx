@@ -10,7 +10,7 @@ import { href } from '../router'
  * Every kind of event the server records. The server also records "subtitle"
  * (internal/store/history.go), which api.ts does not list yet.
  */
-type EventKind = HistoryEventKind | 'subtitle'
+type EventKind = HistoryEventKind
 
 const FILTERS: { key: string; label: string; events?: EventKind[] }[] = [
   { key: 'all', label: 'Everything' },
