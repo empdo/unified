@@ -61,6 +61,8 @@ main.req { padding-bottom: 64px; animation: rise var(--dur-enter) var(--ease-out
 .req-picked { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 2px; }
 .req-picked .req-avatar { width: 104px; height: 104px; animation: lay-poster 460ms var(--ease-out) 60ms backwards; }
 .req-picked h2 { margin: 0; font: 700 20px/1.25 var(--serif); }
+.req-missing { text-align: center; margin: 4px 0 0; }
+.req-missing .link { font: inherit; }
 .req-signin .panel .req-back { align-self: flex-start; margin: -6px 0 -4px -8px; gap: 4px; }
 
 /* The search field: the page's one big control. */

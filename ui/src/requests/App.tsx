@@ -227,6 +227,15 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
           </>
         )}
       </div>
+      {choosing && (
+        <p className="muted small enter req-missing">
+          Don't see yourself? Jellyfin only lists some people here. Choose{' '}
+          <button type="button" className="link" onClick={() => pick('other')}>
+            Someone else
+          </button>{' '}
+          and type your Jellyfin name, or use Quick Connect.
+        </p>
+      )}
     </div>
   )
 }
