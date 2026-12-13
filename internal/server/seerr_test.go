@@ -87,6 +87,14 @@ func fakeJellyfin(t *testing.T) *fakeJF {
 			signIn(w, "alice")
 		case "/QuickConnect/Initiate":
 			json.NewEncoder(w).Encode(map[string]string{"Code": "123456", "Secret": "s3cret"})
+		case "/QuickConnect/Connect":
+			// Bob approved the code s3cret; "gone" ran out; others wait.
+			secret := r.URL.Query().Get("Secret")
+			if secret == "gone" {
+				http.Error(w, "", 404)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]bool{"Authenticated": secret == "s3cret"})
 		case "/Users/AuthenticateWithQuickConnect":
 			if body["Secret"] != "s3cret" {
 				http.Error(w, "", 401)
@@ -434,7 +442,8 @@ func TestSeerrSignIn(t *testing.T) {
 	if qc.Code != "123456" {
 		t.Errorf("code %q", qc.Code)
 	}
-	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"wrong"}`, 403, nil)
+	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"waiting"}`, 403, nil)
+	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"gone"}`, 404, nil)
 	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"`+qc.Secret+`"}`, 200, nil)
 	var me seerrUser
 	c.json("GET", "/api/v1/auth/me", "", 200, &me)

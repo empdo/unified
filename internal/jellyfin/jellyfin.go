@@ -75,13 +75,15 @@ func (c *Client) do(method, path, token string, body, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	// Errors name the path without its query, which may hold a secret.
+	where, _, _ := strings.Cut(path, "?")
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ErrDenied
 	case resp.StatusCode == http.StatusNotFound:
-		return fmt.Errorf("%w: %s", ErrNotFound, path)
+		return fmt.Errorf("%w: %s", ErrNotFound, where)
 	case resp.StatusCode >= 300:
-		return fmt.Errorf("jellyfin: %s for %s", resp.Status, path)
+		return fmt.Errorf("jellyfin: %s for %s", resp.Status, where)
 	case out == nil:
 		return nil
 	}
@@ -216,8 +218,20 @@ func (c *Client) QuickConnect() (code, secret string, err error) {
 }
 
 // QuickConnectUser finishes a Quick Connect sign-in once its code is
-// approved; before that it returns ErrDenied.
+// approved; before that it returns ErrDenied, and for a code Jellyfin no
+// longer knows (it keeps them for minutes) ErrNotFound. It asks first, as
+// Jellyfin's own apps do: signing in with a code not yet approved is "not
+// found" too in newer versions of Jellyfin.
 func (c *Client) QuickConnectUser(secret string) (User, error) {
+	var state struct {
+		Authenticated bool `json:"Authenticated"`
+	}
+	if err := c.do("GET", "/QuickConnect/Connect?Secret="+url.QueryEscape(secret), "", nil, &state); err != nil {
+		return User{}, err
+	}
+	if !state.Authenticated {
+		return User{}, ErrDenied
+	}
 	var r authResult
 	if err := c.post("/Users/AuthenticateWithQuickConnect", "", map[string]string{"Secret": secret}, &r); err != nil {
 		return User{}, err

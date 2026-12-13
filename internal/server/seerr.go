@@ -253,8 +253,12 @@ func (s *server) seerrQuickConnectDone(w http.ResponseWriter, r *http.Request) {
 	}
 	// Not counted as a wrong password: the secret is Jellyfin's own long
 	// random one, which nobody guesses, and apps may ask again and again
-	// while the code waits to be approved.
+	// while the code waits to be approved (403).
 	u, err := s.jellyfin().QuickConnectUser(req.Secret)
+	if errors.Is(err, jellyfin.ErrNotFound) {
+		seerrError(w, http.StatusNotFound, "This Quick Connect code is no longer valid. Get a new one.")
+		return
+	}
 	s.startSession(w, r, u, err)
 }
 

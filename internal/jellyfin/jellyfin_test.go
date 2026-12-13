@@ -3,6 +3,7 @@ package jellyfin
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -179,9 +180,16 @@ func TestQuickConnect(t *testing.T) {
 		switch r.URL.Path {
 		case "/QuickConnect/Initiate":
 			w.Write([]byte(`{"Code":"123456","Secret":"s3cret"}`))
+		case "/QuickConnect/Connect":
+			if r.URL.Query().Get("Secret") != "s3cret" {
+				http.Error(w, "", http.StatusNotFound)
+				return
+			}
+			fmt.Fprintf(w, `{"Authenticated":%v}`, approved)
 		case "/Users/AuthenticateWithQuickConnect":
+			// Newer Jellyfin: a code not approved yet is not found.
 			if !approved {
-				http.Error(w, "", http.StatusUnauthorized)
+				http.Error(w, "", http.StatusNotFound)
 				return
 			}
 			w.Write([]byte(aliceJSON))
@@ -195,9 +203,13 @@ func TestQuickConnect(t *testing.T) {
 		t.Errorf("initiate call %+v", first)
 	}
 
-	// Not approved yet.
+	// Not approved yet; a code Jellyfin no longer knows is not found, and
+	// the secret is in neither error.
 	if _, err := c.QuickConnectUser(secret); !errors.Is(err, ErrDenied) {
 		t.Errorf("before approval: %v", err)
+	}
+	if _, err := c.QuickConnectUser("gone"); !errors.Is(err, ErrNotFound) || strings.Contains(err.Error(), "gone") {
+		t.Errorf("unknown code: %v", err)
 	}
 	approved = true
 	u, err := c.QuickConnectUser(secret)
