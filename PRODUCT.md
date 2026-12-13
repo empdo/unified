@@ -8,7 +8,7 @@ web
 
 ## Users
 
-One person: the owner who runs unified on their home server. They are technically capable (they run Docker, Prowlarr, a WireGuard VPN and Jellyfin) and use the web UI to keep the machine running. Everyone else in the household watches through Jellyfin and asks for things through Seerr apps (mako, Streamyfin); they do not open this UI and it is not designed for them.
+One person: the owner who runs unified on their home server. They are technically capable (they run Docker, Prowlarr, a WireGuard VPN and Jellyfin) and use the web UI to keep the machine running. Everyone else in the household watches through Jellyfin and asks for things through Seerr apps (mako, Streamyfin), or on the requests page (`requests/`), a separate small page signed in with Jellyfin: search, get it, see it arrive, remove what they asked for. They never open the owner's UI, which is not designed for them; the requests page is, and assumes no technical knowledge.
 
 The owner uses it on desktop and phone about equally: desktop for setup, quality profiles, picking a release by hand and digging into why something failed; phone for checking what is downloading, adding a title, and stepping in when something is stuck.
 

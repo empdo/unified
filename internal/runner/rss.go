@@ -110,7 +110,7 @@ func (r *Runner) grabFromFeed(f feed) error {
 	if err != nil {
 		return err
 	}
-	for _, g := range bySeason(r.settleUpgrades(wanted)) {
+	for _, g := range bySeason(r.settleUpgrades(r.notHeld(wanted))) {
 		items, err := r.stillWanted(g.items)
 		if err != nil || len(items) == 0 {
 			continue

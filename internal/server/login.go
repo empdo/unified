@@ -319,10 +319,10 @@ func (s *server) passwordPage(w http.ResponseWriter, r *http.Request) {
 		backToApp(w)
 		return
 	}
-	passwordForm(w, http.StatusOK, "")
+	s.passwordForm(w, http.StatusOK, "")
 }
 
-func passwordForm(w http.ResponseWriter, code int, problem string) {
+func (s *server) passwordForm(w http.ResponseWriter, code int, problem string) {
 	body := ""
 	if problem != "" {
 		body += `<p class="problem">` + html.EscapeString(problem) + `</p>`
@@ -331,6 +331,11 @@ func passwordForm(w http.ResponseWriter, code int, problem string) {
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button>Sign in</button>
 </form>`
+	// Someone who only asks for things to watch has no password, but a
+	// Jellyfin account, which the requests page signs in with.
+	if s.conf.Get().JellyfinURL != "" {
+		body += `<p class="muted">Here to ask for something to watch? <a href="../requests/">Sign in with your Jellyfin account</a>.</p>`
+	}
 	page(w, code, "Sign in to unified", body)
 }
 
@@ -343,17 +348,17 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if ok, wait := s.guesses.try(r); !ok {
 		w.Header().Set("Retry-After", retryAfter(wait))
-		passwordForm(w, http.StatusTooManyRequests, tooManyGuesses(wait))
+		s.passwordForm(w, http.StatusTooManyRequests, tooManyGuesses(wait))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<14)
 	if err := r.ParseForm(); err != nil || !s.checkPassword(login.Hash, r.PostForm.Get("password")) {
-		passwordForm(w, http.StatusUnauthorized, "Wrong password.")
+		s.passwordForm(w, http.StatusUnauthorized, "Wrong password.")
 		return
 	}
 	s.guesses.refund(r)
 	if err := s.startWebSession(w, r, store.PasswordSession); err != nil {
-		passwordForm(w, http.StatusInternalServerError, err.Error())
+		s.passwordForm(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	backToApp(w)

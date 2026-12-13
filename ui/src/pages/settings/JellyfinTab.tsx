@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { api, type JellyfinCheck, type Naming, type OwnLimits, type RequestLimits, type RequestUser, type Settings } from '../../api'
+import { api, type JellyfinCheck, type Naming, type RequestUser, type Settings } from '../../api'
 import { Busy, Notice, Spinner } from '../../components'
+import { bytes } from '../../format'
 import { useAction, useData } from '../../hooks'
-import { whole, type Form, type Update } from './form'
+import { type Form, type Update } from './form'
 import { Field, More, SecretInput, Section } from './shared'
 
 /** Everything to do with Jellyfin: the server, file names it matches, and requests from its users. */
@@ -10,10 +11,9 @@ export default function JellyfinTab(props: {
   form: Form
   update: Update<Form>
   updateNaming: Update<Naming>
-  updateRequests: Update<RequestLimits>
   settings: Settings
 }) {
-  const { form, update, updateNaming, updateRequests, settings } = props
+  const { form, update, updateNaming } = props
   return (
     <>
       <Section title="Jellyfin server" hint="Where unified reaches Jellyfin.">
@@ -107,62 +107,19 @@ export default function JellyfinTab(props: {
         hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
       >
         <p className="small">
-          Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests.
+          Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Without
+          an app, they can use the simple page at <a href="requests/">/requests</a>. Below, each person can be given a
+          space limit.
         </p>
-        <More>
-          In the app, enter this server's address where it asks for Seerr. Requests are on while a Jellyfin address is
-          set.
-        </More>
-        <Field label="Movies" group help="How many movies each person may request within this many days. 0 is no limit.">
-          <span className="quota-inputs">
-            <input
-              type="number"
-              min={0}
-              aria-label="Movie limit"
-              value={form.requests.movieLimit}
-              onChange={(e) => updateRequests({ movieLimit: whole(Number(e.target.value)) })}
-            />
-            <span>per</span>
-            <input
-              type="number"
-              min={1}
-              aria-label="Movie window in days"
-              value={form.requests.movieDays}
-              onChange={(e) => updateRequests({ movieDays: Math.max(1, whole(Number(e.target.value))) })}
-            />
-            <span>days</span>
-          </span>
-        </Field>
-        <Field label="Seasons" group help="How many seasons of shows each person may request within this many days. 0 is no limit.">
-          <span className="quota-inputs">
-            <input
-              type="number"
-              min={0}
-              aria-label="Season limit"
-              value={form.requests.seasonLimit}
-              onChange={(e) => updateRequests({ seasonLimit: whole(Number(e.target.value)) })}
-            />
-            <span>per</span>
-            <input
-              type="number"
-              min={1}
-              aria-label="Season window in days"
-              value={form.requests.seasonDays}
-              onChange={(e) => updateRequests({ seasonDays: Math.max(1, whole(Number(e.target.value))) })}
-            />
-            <span>days</span>
-          </span>
-        </Field>
-        <UserLimits defaults={settings.requests} />
+        <UserLimits />
       </Section>
     </>
   )
 }
 
-/** The people who requested, with limits of their own that replace the defaults; blank uses the default. */
-function UserLimits({ defaults }: { defaults: RequestLimits }) {
-  // The same people after the defaults are saved, so the table stays while it reloads.
-  const users = useData(api.users, [defaults], undefined, { keep: true })
+/** The people who requested, each with a space limit of their own; blank is no limit. */
+function UserLimits() {
+  const users = useData(api.users, [], undefined, { keep: true })
   if (users.error) return <Notice kind="error">{users.error}</Notice>
   if (!users.data) return <Spinner label="Loading people…" />
   if (users.data.length === 0) return <p className="muted small">Nobody has signed in through the Seerr API yet.</p>
@@ -172,17 +129,15 @@ function UserLimits({ defaults }: { defaults: RequestLimits }) {
         <thead>
           <tr>
             <th>Person</th>
-            <th>Movies</th>
-            <th>Days</th>
-            <th>Seasons</th>
-            <th>Days</th>
+            <th>Takes</th>
+            <th>Space limit (GB)</th>
             <th />
           </tr>
         </thead>
         <tbody>
           {users.data.map((u) => (
-            // Keyed by the saved limits too: a row starts again from what the server holds whenever they change.
-            <UserLimitsRow key={`${u.id}:${JSON.stringify(u.own)}`} user={u} defaults={defaults} reload={users.reload} />
+            // Keyed by the saved limit too: a row starts again from what the server holds whenever it changes.
+            <UserLimitsRow key={`${u.id}:${u.spaceGB}`} user={u} reload={users.reload} />
           ))}
         </tbody>
       </table>
@@ -190,58 +145,34 @@ function UserLimits({ defaults }: { defaults: RequestLimits }) {
   )
 }
 
-type OwnText = Record<keyof OwnLimits, string>
-
-const toText = (o: OwnLimits): OwnText => ({
-  movieLimit: o.movieLimit?.toString() ?? '',
-  movieDays: o.movieDays?.toString() ?? '',
-  seasonLimit: o.seasonLimit?.toString() ?? '',
-  seasonDays: o.seasonDays?.toString() ?? '',
-})
-
-function UserLimitsRow({ user, defaults, reload }: { user: RequestUser; defaults: RequestLimits; reload: () => void }) {
-  const [text, setText] = useState<OwnText>(toText(user.own))
+function UserLimitsRow({ user, reload }: { user: RequestUser; reload: () => void }) {
+  const saved = user.spaceGB?.toString() ?? ''
+  const [text, setText] = useState(saved)
   const save = useAction()
-  const dirty = JSON.stringify(text) !== JSON.stringify(toText(user.own))
-  const number = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.round(Number(v))))
-  const field = (key: keyof OwnLimits, label: string, fallback: number) => (
-    <td>
-      <input
-        type="number"
-        min={key.endsWith('Days') ? 1 : 0}
-        aria-label={`${label} for ${user.name}`}
-        placeholder={String(fallback)}
-        disabled={user.admin && !key.endsWith('Days')}
-        value={text[key]}
-        onChange={(e) => setText({ ...text, [key]: e.target.value })}
-      />
-    </td>
-  )
   const submit = async () => {
-    const own: OwnLimits = {
-      movieLimit: number(text.movieLimit),
-      movieDays: number(text.movieDays),
-      seasonLimit: number(text.seasonLimit),
-      seasonDays: number(text.seasonDays),
-    }
-    if (await save.run(() => api.saveUser(user.id, own))) reload()
+    const gb = text.trim() === '' ? null : Math.max(0, Math.round(Number(text)))
+    if (await save.run(() => api.saveUser(user.id, gb || null))) reload()
   }
   return (
     <tr>
       <td>
         <div className="release-name">{user.name}</div>
-        <div className="muted small">
-          {user.admin ? 'Admin, no limits. ' : ''}
-          Used {user.movieUsed} movies, {user.seasonUsed} seasons
-        </div>
+        {user.admin && <div className="muted small">Jellyfin admin</div>}
         {save.error && <div className="error small">{save.error}</div>}
       </td>
-      {field('movieLimit', 'Movie limit', defaults.movieLimit)}
-      {field('movieDays', 'Movie days', defaults.movieDays)}
-      {field('seasonLimit', 'Season limit', defaults.seasonLimit)}
-      {field('seasonDays', 'Season days', defaults.seasonDays)}
+      <td className="num">{bytes(user.spaceUsed)}</td>
       <td>
-        <button type="button" className="button small" disabled={!dirty || save.busy} onClick={submit}>
+        <input
+          type="number"
+          min={0}
+          aria-label={`Space limit in GB for ${user.name}`}
+          placeholder="None"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </td>
+      <td>
+        <button type="button" className="button small" disabled={text === saved || save.busy} onClick={submit}>
           Save
         </button>
       </td>

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -125,6 +126,10 @@ func (a *activeDownload) measureUpload(now time.Time) float64 {
 // Runner drives items through wanted -> downloading -> imported. Everything
 // except the snapshot and the request channels belongs to the loop goroutine.
 type Runner struct {
+	// Says why a wanted item waits rather than being searched for or
+	// grabbed, or "" (see SetHold).
+	hold atomic.Pointer[func(store.Item) string]
+
 	ctx    context.Context
 	cfg    func() *config.Config // the current config; it can change while running
 	st     *store.Store

@@ -64,6 +64,8 @@ type server struct {
 	splits splitCache
 	// When Seerr API users were last checked with Jellyfin; see checkUser.
 	checks userChecks
+	// How much space the people who request take; see space.go.
+	space spaceCache
 
 	// Whether the web UI listens on more than this machine's loopback
 	// address, so that others on the network can reach it.
@@ -95,6 +97,7 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	s.exposed = !loopbackOnly(ln.Addr())
 	r.OnImported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
 	r.OnChanged = s.jelly.Changed
+	r.SetHold(s.holdBack)
 	s.subs.changed = s.jelly.Changed
 	// Only the header read and idle keep-alive connections are limited. A whole-
 	// request ReadTimeout or a WriteTimeout would cut off the handlers that run
@@ -206,8 +209,28 @@ func (s *server) routes() http.Handler {
 	// Web apps on other sites use it too, so seerrRoutes decides itself
 	// which sites may.
 	outer.Handle("/api/v1/", s.seerrRoutes())
+	// The requests page, for people who sign in with Jellyfin rather than
+	// the web UI's password (members.go), and the scripts, styles and fonts
+	// it shares with the app, which hold nothing private.
+	outer.HandleFunc("GET /requests", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "requests/")
+		w.WriteHeader(http.StatusMovedPermanently)
+	})
+	outer.Handle("GET /requests/", http.FileServerFS(s.ui))
+	outer.Handle("GET /assets/", noListing(http.FileServerFS(s.ui)))
 	outer.Handle("/", sameSite.Handler(s.requireLogin(api)))
 	return outer
+}
+
+// noListing serves files, but not lists of a folder's files.
+func noListing(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // health is for container health checks: 200 while torrents can run, 503
@@ -567,6 +590,7 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 	if m, err := s.st.Media(id); err == nil {
 		s.record(store.EventAdded, id, library.Describe(m, nil), "")
 	}
+	s.ownerWants(id, store.WholeTitle)
 	s.run.Wake()
 	writeJSON(w, map[string]int64{"id": id})
 }
@@ -712,6 +736,7 @@ func (s *server) wantSeason(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Want {
+		s.ownerWants(id, int(season))
 		s.run.Wake()
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -731,6 +756,9 @@ func (s *server) wantItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Want {
+		if it, err := s.st.Item(id); err == nil {
+			s.ownerWants(it.MediaID, tvdbSeason(it))
+		}
 		s.run.Wake()
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -994,9 +1022,6 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      s.passwordSet(),
 		"oidcIssuer":       oidcIssuer(live),
-		"requests": requestSettings{
-			c.Requests.MovieLimit, c.Requests.MovieDays, c.Requests.SeasonLimit, c.Requests.SeasonDays,
-		},
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
@@ -1050,7 +1075,6 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		StrmURL       *string             `json:"strmUrl"`
 		Naming        *namingView         `json:"naming"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
-		Requests      *requestSettings    `json:"requests"`
 		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
@@ -1176,11 +1200,6 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if n := req.Naming; n != nil {
 			c.Naming = config.Naming(*n)
-		}
-		if rq := req.Requests; rq != nil {
-			c.Requests = config.Requests{
-				MovieLimit: rq.MovieLimit, MovieDays: rq.MovieDays, SeasonLimit: rq.SeasonLimit, SeasonDays: rq.SeasonDays,
-			}
 		}
 		if req.Numbering != nil {
 			c.EpisodeNumbering = *req.Numbering
@@ -1364,27 +1383,17 @@ func oidcIssuer(c *config.Config) string {
 	return ""
 }
 
-// requestSettings are the request limits of people without limits of their
-// own; 0 is no limit.
-type requestSettings struct {
-	MovieLimit  int `json:"movieLimit"`
-	MovieDays   int `json:"movieDays"`
-	SeasonLimit int `json:"seasonLimit"`
-	SeasonDays  int `json:"seasonDays"`
-}
-
-// userView is a person who requests through the Seerr API, with the limits
-// that count for them and what they have used of them.
+// userView is a person who requests through the Seerr API, with their
+// space limit and how much of it they use.
 type userView struct {
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Admin bool   `json:"admin"`
-	// Own are the limits set for this person; null ones use the defaults.
-	Own store.Limits `json:"own"`
-	// Limits are the ones in effect, though admins have none.
-	Limits     requestSettings `json:"limits"`
-	MovieUsed  int             `json:"movieUsed"`
-	SeasonUsed int             `json:"seasonUsed"`
+	// GB the files of what they asked for may take; null for no limit.
+	// Admins have none, whatever is set.
+	SpaceGB *int `json:"spaceGB"`
+	// Bytes the files of what they asked for take; see space.go.
+	SpaceUsed uint64 `json:"spaceUsed"`
 }
 
 // users lists the people who signed in through the Seerr API.
@@ -1394,29 +1403,24 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	use, _, err := s.spaceOf()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	out := []userView{}
 	for _, u := range users {
-		own, err := s.st.UserLimits(u.ID)
+		l, err := s.st.UserLimits(u.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		l := effectiveLimits(s.conf.Get().Requests, own)
-		movie, tv, err := s.quotasOf(u)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		out = append(out, userView{
-			ID: u.ID, Name: u.Name, Admin: u.Admin, Own: own,
-			Limits:    requestSettings{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays},
-			MovieUsed: movie.Used, SeasonUsed: tv.Used,
-		})
+		out = append(out, userView{ID: u.ID, Name: u.Name, Admin: u.Admin, SpaceGB: l.SpaceGB, SpaceUsed: use[u.ID].Used})
 	}
 	writeJSON(w, out)
 }
 
-// saveUser sets a person's own request limits; null ones use the defaults.
+// saveUser sets a person's space limit; null, or 0, is no limit.
 func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -1426,17 +1430,9 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &l) {
 		return
 	}
-	for _, v := range []*int{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays} {
-		if v != nil && *v < 0 {
-			writeError(w, http.StatusBadRequest, errors.New("limits cannot be negative"))
-			return
-		}
-	}
-	for _, v := range []*int{l.MovieDays, l.SeasonDays} {
-		if v != nil && *v == 0 {
-			writeError(w, http.StatusBadRequest, errors.New("a window needs at least one day"))
-			return
-		}
+	if l.SpaceGB != nil && *l.SpaceGB < 0 {
+		writeError(w, http.StatusBadRequest, errors.New("a space limit cannot be negative"))
+		return
 	}
 	if err := s.st.SetUserLimits(id, l); errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, errors.New("no such user"))
@@ -1445,6 +1441,8 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.spaceChanged()
+	s.run.Wake()
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -39,7 +39,9 @@ It has a web UI and a command line, and runs as a Docker image.
 - Downloads on an SSD and the library on an HDD, with a limit on the
   download folder.
 - Subtitles from OpenSubtitles.com and Subdl.
-- Requests from Seerr apps with quotas, signed in with Jellyfin accounts.
+- Requests from Seerr apps, signed in with Jellyfin accounts,
+  and a simple requests page of its own for friends and family, with
+  seasons to manage and a space limit per person.
 - Jellyfin library updates, and TheTVDB season numbering for anime.
 - Discover (TMDB) and lists (Trakt watchlists and lists, public TMDB lists).
 - Sign in with a password or with OpenID Connect.
@@ -104,7 +106,7 @@ Everything else is in [docs/guide.md](docs/guide.md):
   [sharing the network](docs/guide.md#sharing-the-network)
 - [Storage and disk limits](docs/guide.md#storage-and-disk-limits)
 - [Subtitles](docs/guide.md#subtitles)
-- [Requests from Seerr apps and quotas](docs/guide.md#requests-from-seerr-apps-and-quotas)
+- [Requests from Seerr apps and space limits](docs/guide.md#requests-from-seerr-apps-and-space-limits)
 - [Jellyfin updates and TheTVDB numbering](docs/guide.md#jellyfin-updates-and-thetvdb-numbering)
 - [Lists and Discover](docs/guide.md#lists-and-discover)
 - [Calendar and history](docs/guide.md#calendar-and-history)

@@ -50,6 +50,7 @@ listen_port = 0
 	}
 	t.Cleanup(r.Close)
 	s := &server{conf: conf, st: st, run: r, ui: testUI}
+	r.SetHold(s.holdBack)
 	s.subs = newSubtitler(conf.Get, st, s.run.Logf, s.run.Warnf)
 	s.jelly = newJellyfinSync(conf.Get, s.run.Warnf)
 	s.subs.changed = s.jelly.Changed
@@ -62,7 +63,9 @@ listen_port = 0
 
 // testUI stands in for the built web UI, which main embeds.
 var testUI = fstest.MapFS{
-	"index.html": {Data: []byte(`<!doctype html><title>unified</title><div id="root"></div>`)},
+	"index.html":          {Data: []byte(`<!doctype html><title>unified</title><div id="root"></div>`)},
+	"requests/index.html": {Data: []byte(`<!doctype html><title>Requests</title><div id="root"></div>`)},
+	"assets/app.js":       {Data: []byte(`console.log("unified")`)},
 }
 
 // do sends a request as the web UI does, opened at localhost: without a
@@ -208,7 +211,7 @@ func TestSeerrOriginsSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The settings page doesn't have the field yet; its saves keep it.
-	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p"]},"requests":{"movieLimit":3}}`, ""); w.Code != 204 {
+	if w := do(h, "PUT", "/api/settings", `{"quality":{"resolutions":["1080p"]}}`, ""); w.Code != 204 {
 		t.Fatalf("save: %d %s", w.Code, w.Body)
 	}
 	var got struct{ SeerrOrigins []string }

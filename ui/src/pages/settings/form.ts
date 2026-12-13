@@ -1,4 +1,4 @@
-import type { DownloadFolder, Indexer, Naming, Profile, Quality, RequestLimits, Transfer } from '../../api'
+import type { DownloadFolder, Indexer, Naming, Profile, Quality, Transfer } from '../../api'
 
 /** The settings as they are being edited. The page holds it, and each tab
  * gets the parts it shows and the functions that change them. */
@@ -22,7 +22,6 @@ export interface Form {
   strmUrl: string
   naming: Naming
   subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
-  requests: RequestLimits
   transfer: Transfer
   newPassword: string
   removePassword: boolean

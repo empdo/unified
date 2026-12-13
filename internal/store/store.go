@@ -256,6 +256,8 @@ func warnRead(what string, err error) {
 // AddMedia inserts the media if it is new, or refreshes its details, and
 // returns its id either way.
 func (s *Store) AddMedia(m Media) (int64, error) {
+	var known int64
+	s.db.QueryRow(`SELECT id FROM media WHERE kind = ? AND tmdb_id = ?`, m.Kind, m.TMDBID).Scan(&known)
 	// An existing one keeps its profile; SetProfile changes it.
 	_, err := s.db.Exec(`INSERT INTO media (kind, tmdb_id, title, year, poster, overview, profile) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (kind, tmdb_id) DO UPDATE SET
@@ -266,8 +268,16 @@ func (s *Store) AddMedia(m Media) (int64, error) {
 		return 0, err
 	}
 	var id int64
-	err = s.db.QueryRow(`SELECT id FROM media WHERE kind = ? AND tmdb_id = ?`, m.Kind, m.TMDBID).Scan(&id)
-	return id, err
+	if err := s.db.QueryRow(`SELECT id FROM media WHERE kind = ? AND tmdb_id = ?`, m.Kind, m.TMDBID).Scan(&id); err != nil {
+		return 0, err
+	}
+	// A new title is the owner's, unless a request hands it over (HandOver).
+	if known == 0 {
+		if err := s.AddSeasonRequests(id, Owner, []int{WholeTitle}); err != nil {
+			return id, err
+		}
+	}
+	return id, nil
 }
 
 // SetFolder records a movie's or show's folder in the library.

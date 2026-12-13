@@ -628,3 +628,38 @@ func TestSaveRandomEdits(t *testing.T) {
 		t.Errorf("comments lost after many saves:\n%s", got)
 	}
 }
+
+// Earlier versions had request quotas in [requests]. A file that still has
+// them loads, and loses them at the next save.
+func TestRequestQuotasDropped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte(`data_dir = "/d"
+download_dir = "/m/downloads"
+movies_dir = "/m/movies"
+tv_dir = "/m/tv"
+
+# How much each person may request.
+[requests]
+movie_limit = 5
+movie_days = 7
+season_limit = 0
+season_days = 7
+
+[subtitles]
+languages = ["sv"]
+`), 0o600)
+	l, err := NewLive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Update(func(c *Config) error { c.TMDBKey = "key"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	written, _ := os.ReadFile(path)
+	if strings.Contains(string(written), "[requests]") || strings.Contains(string(written), "movie_limit") {
+		t.Errorf("the quotas are still in the file:\n%s", written)
+	}
+	if c, err := Load(path); err != nil || c.TMDBKey != "key" || len(c.Subtitles.Languages) != 1 {
+		t.Errorf("reads back as %+v, %v", c, err)
+	}
+}

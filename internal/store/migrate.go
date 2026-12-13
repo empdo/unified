@@ -85,6 +85,28 @@ var migrations = []migration{
 	// play it from while it downloads, one path a line, so they are
 	// removed once it is done, also after a restart; '' for none.
 	statements(`ALTER TABLE downloads ADD COLUMN strm_files TEXT NOT NULL DEFAULT ''`),
+	// 19: whose request brought a title into the library. Since 21 it is
+	// only read once, by 21; season_requests says who asked for what.
+	statements(`ALTER TABLE media ADD COLUMN added_by INTEGER NOT NULL DEFAULT 0`),
+	// 20: who asked for each season of a title (see season_requests in
+	// requesters.go), which decides who may remove it and whose space its
+	// files take.
+	statements(`CREATE TABLE season_requests (
+		media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+		season   INTEGER NOT NULL,  -- as TheTVDB numbers it; -1 for the whole title
+		user_id  INTEGER NOT NULL,  -- users.id, or 0 for the owner
+		PRIMARY KEY (media_id, season, user_id)
+	)`),
+	// 21: what was in the library before is the owner's, unless a request
+	// brought it in (added_by), and also, whole, that of anyone who
+	// requested it through the Seerr API.
+	statements(`INSERT INTO season_requests (media_id, season, user_id)
+			SELECT id, -1, added_by FROM media;
+		INSERT OR IGNORE INTO season_requests (media_id, season, user_id)
+			SELECT DISTINCT l.media_id, -1, l.user_id FROM request_log l JOIN media m ON m.id = l.media_id`),
+	// 22: how much space, in GB, the files of what a person asked for may
+	// take; NULL for no limit.
+	statements(`ALTER TABLE users ADD COLUMN space_limit_gb INTEGER`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { api, type Naming, type Quality, type RequestLimits, type Settings, type Transfer } from '../api'
+import { api, type Naming, type Quality, type Settings, type Transfer } from '../api'
 import { Busy, Notice, Spinner } from '../components'
 import { useConfirm } from '../confirm'
 import { useAction, useData, usePageTitle } from '../hooks'
@@ -37,7 +37,6 @@ const toForm = (s: Settings): Form => ({
   strmUrl: s.strmUrl,
   naming: s.naming,
   subtitles: { ...s.subtitles, languages: s.subtitles.languages.join(', ') },
-  requests: s.requests,
   transfer: s.transfer,
   newPassword: '',
   removePassword: false,
@@ -51,7 +50,7 @@ const TABS = [
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, free space', keys: ['seedRatio', 'seedWhileInLibrary', 'seedDays', 'minSeedHours', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord, after import', keys: ['notifyURL', 'onImportUrl'] },
-  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'strmUrl', 'episodeNumbering', 'naming', 'requests'] },
+  { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'strmUrl', 'episodeNumbering', 'naming'] },
   { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'storage', label: 'Storage', hint: 'Disk use, folders', keys: [] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
@@ -176,7 +175,6 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
   const updateTransfer = (change: Partial<Transfer>) => update({ transfer: { ...form.transfer, ...change } })
   const updateSubs = (change: Partial<Form['subtitles']>) => update({ subtitles: { ...form.subtitles, ...change } })
   const updateNaming = (change: Partial<Naming>) => update({ naming: { ...form.naming, ...change } })
-  const updateRequests = (change: Partial<RequestLimits>) => update({ requests: { ...form.requests, ...change } })
 
   const submit = async () => {
     const ok = await save.run(() =>
@@ -211,7 +209,6 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
           openSubtitlesUser: form.subtitles.openSubtitlesUser.trim(),
           subdlKey: form.subtitles.subdlKey.trim(),
         },
-        requests: form.requests,
         transfer: { ...form.transfer, altSchedule: form.transfer.altSchedule.trim() },
         password: form.removePassword ? '' : form.newPassword || undefined,
       }),
@@ -256,7 +253,6 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               form={form}
               update={update}
               updateNaming={updateNaming}
-              updateRequests={updateRequests}
               settings={s}
             />
           )}

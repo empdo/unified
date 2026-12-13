@@ -21,13 +21,11 @@ CREATE INDEX IF NOT EXISTS request_log_user ON request_log (user_id, kind, at);
 CREATE INDEX IF NOT EXISTS request_log_media ON request_log (media_id);
 `
 
-// Limits are a person's own request limits. A nil one is not set, so the
-// default from the config applies. A limit of 0 is no limit.
+// Limits are what a person may have.
 type Limits struct {
-	MovieLimit  *int `json:"movieLimit"`
-	MovieDays   *int `json:"movieDays"`
-	SeasonLimit *int `json:"seasonLimit"`
-	SeasonDays  *int `json:"seasonDays"`
+	// How many GB the files of what they asked for may take; nil, or 0,
+	// for no limit. There is no default.
+	SpaceGB *int `json:"spaceGB"`
 }
 
 // Users returns everyone who has signed in, by name.
@@ -56,19 +54,18 @@ func (s *Store) User(id int64) (User, error) {
 	return u, err
 }
 
-// UserLimits returns a user's own request limits.
+// UserLimits returns a user's limits. (The users table also keeps the
+// movie and season request limits of earlier versions, no longer used.)
 func (s *Store) UserLimits(id int64) (Limits, error) {
 	var l Limits
-	err := s.db.QueryRow(`SELECT movie_limit, movie_days, season_limit, season_days FROM users WHERE id = ?`, id).
-		Scan(&l.MovieLimit, &l.MovieDays, &l.SeasonLimit, &l.SeasonDays)
+	err := s.db.QueryRow(`SELECT space_limit_gb FROM users WHERE id = ?`, id).Scan(&l.SpaceGB)
 	return l, err
 }
 
-// SetUserLimits replaces a user's own request limits; nil ones fall back to
-// the defaults. It returns sql.ErrNoRows for an unknown user.
+// SetUserLimits replaces a user's limits. It returns sql.ErrNoRows for an
+// unknown user.
 func (s *Store) SetUserLimits(id int64, l Limits) error {
-	res, err := s.db.Exec(`UPDATE users SET movie_limit = ?, movie_days = ?, season_limit = ?, season_days = ? WHERE id = ?`,
-		l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays, id)
+	res, err := s.db.Exec(`UPDATE users SET space_limit_gb = ? WHERE id = ?`, l.SpaceGB, id)
 	if err != nil {
 		return err
 	}
@@ -79,20 +76,33 @@ func (s *Store) SetUserLimits(id int64, l Limits) error {
 }
 
 // LogRequest records that a user requested count movies, or seasons of a
-// show, at a time, which request quotas count.
+// show, at a time: when they last asked for a title, and who did
+// (Requester).
 func (s *Store) LogRequest(userID, mediaID int64, kind string, count int, at time.Time) error {
 	_, err := s.db.Exec(`INSERT INTO request_log (user_id, media_id, kind, count, at) VALUES (?, ?, ?, ?, ?)`,
 		userID, mediaID, kind, count, at.UTC().Format(time.RFC3339))
 	return err
 }
 
-// RequestsSince adds up what a user requested of a kind ("movie" or
-// "show") since a time.
-func (s *Store) RequestsSince(userID int64, kind string, since time.Time) (int, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT coalesce(sum(count), 0) FROM request_log WHERE user_id = ? AND kind = ? AND at >= ?`,
-		userID, kind, since.UTC().Format(time.RFC3339)).Scan(&n)
-	return n, err
+// LastRequests returns when a user last requested each title they did.
+func (s *Store) LastRequests(userID int64) (map[int64]time.Time, error) {
+	rows, err := s.db.Query(`SELECT media_id, max(at) FROM request_log WHERE user_id = ? GROUP BY media_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]time.Time{}
+	for rows.Next() {
+		var (
+			id int64
+			at string
+		)
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id], _ = time.Parse(time.RFC3339, at)
+	}
+	return out, rows.Err()
 }
 
 // Requester returns who requested a title last, and false when nobody is

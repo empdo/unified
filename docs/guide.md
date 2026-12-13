@@ -21,7 +21,7 @@ short version is in the [README](../README.md).
 8. [VPN](#vpn)
 9. [Storage and disk limits](#storage-and-disk-limits)
 10. [Subtitles](#subtitles)
-11. [Requests from Seerr apps and quotas](#requests-from-seerr-apps-and-quotas)
+11. [Requests from Seerr apps and space limits](#requests-from-seerr-apps-and-space-limits)
 12. [Jellyfin updates and TheTVDB numbering](#jellyfin-updates-and-thetvdb-numbering)
 13. [Lists and Discover](#lists-and-discover)
 14. [Calendar and history](#calendar-and-history)
@@ -461,7 +461,7 @@ pick one yourself, delete one, or find the missing ones now, and a show's page
 finds them for every episode at once. New subtitles are reported to Jellyfin
 (see [Jellyfin updates](#jellyfin-updates-and-thetvdb-numbering)).
 
-## Requests from Seerr apps and quotas
+## Requests from Seerr apps and space limits
 
 unified answers the part of Seerr's API that apps use to search and request,
 so an app made for Seerr or Jellyseerr, such as mako or Streamyfin, can
@@ -480,14 +480,41 @@ if nothing of it is there yet. Specials and 4K requests aren't supported. (A
 request's `profileId` and `is4k` still pick a profile, see
 [quality profiles](#quality-profiles-sizes-and-upgrades).)
 
-**Quotas** work as in Seerr: `[requests]` in the config (Settings → Jellyfin)
-limits how many movies and how many seasons of shows each person may request
-within a number of days, for example `movie_limit = 5` with `movie_days = 7`;
-0 is no limit. The same page gives a person limits of their own, and shows
-what each has used. A request over the limit is refused with "Movie Quota
-exceeded." or "Series Quota exceeded."; Jellyfin admins have no limits. A show
-counts the seasons the request adds. Apps read their quota from
-`/api/v1/user/{id}/quota`, and requests show who made them.
+There are no request quotas. Instead each person can be given a space limit
+(see **Space limits** below); apps that read their quota from
+`/api/v1/user/{id}/quota` are told there is no limit. Requests show who made
+them.
+
+**The requests page.** For someone who doesn't use a Seerr app, unified has
+a simple page of its own at `http://host:8080/requests/`. Send them that
+address. They sign in with their Jellyfin account (by password, or with a
+Quick Connect code), search for a movie or show, and press **Get it**; for a
+show they pick the seasons. The page shows what they asked for, with its
+progress, and below it the rest of the library. A show's **Seasons** (on its
+card, or in search results once it is in the library) lists every season and
+where it stands, and edits them at any time, also while they are wanted or
+downloading: **Get** asks for a season nobody asked for yet, **Remove** takes
+one out again.
+
+They can remove a movie, a show or a season, files and all, that only they
+asked for: not what you added or asked for more of in the web UI, nor what
+someone else requested too. Jellyfin admins can remove anything there.
+Removing asks Jellyfin first, as deleting files does below. Everything in
+the library before this was kept counts as yours, and also as asked for by
+whoever had requested it. The page uses the same sign-in and rights as the
+Seerr API, and nothing of the web UI's own API, so it needs neither
+your password nor OIDC. While requests are on, the password page links to
+it.
+
+**Space limits.** Under Settings → Jellyfin each person can be given a space
+limit in GB (there is no default; blank is no limit), Jellyfin admins
+included. Every season they asked for counts in full, also when someone
+else wants it too, and so do its downloads while they run. The requests page
+shows how much they use. At the limit they can't ask for anything new
+(through the page or a Seerr app), and what only they, and others at their
+limits, want waits: unified doesn't search for it or grab it until they
+remove something. What you want too never waits. The people table shows
+what each person takes.
 
 **Staying in step with Jellyfin.** A sign-in lasts 30 days, but once an hour
 unified asks Jellyfin whether each signed-in person may still sign in, and
@@ -756,7 +783,7 @@ Layout:
                            RSS, downloads, seeding, queue, storage, hooks
     internal/server        the web UI's JSON API, the Seerr-compatible API,
                            OIDC and password sign-in, Jellyfin sync, subtitles,
-                           lists, quotas
+                           lists, the requests page and space limits
     internal/library       adding to the library, scanning, quality rules,
                            backing off indexers that fail
     internal/password      password hashing
@@ -862,20 +889,6 @@ It is on when `issuer` and `client_id` are set.
 | `client_secret` | `""` | Its secret. |
 | `users` | `[]` | Who may sign in, by email or user name; empty lets in anyone the provider signs in for this client. |
 | `redirect_url` | not set | Where the provider sends people back. Empty: the address unified is opened at plus `/auth/callback`. |
-
-### [requests]
-
-How much each person requesting through the Seerr API may request, as
-Seerr's limits. Jellyfin admins have none; each person can be given limits of
-their own in the settings. See
-[Requests](#requests-from-seerr-apps-and-quotas).
-
-| Key | Default | What it does |
-|---|---|---|
-| `movie_limit` | `0` | Movies a person may request within `movie_days`; 0 is no limit. |
-| `movie_days` | `7` | The window for movies, in days (0 means 7). |
-| `season_limit` | `0` | Seasons of shows a person may request within `season_days`; 0 is no limit. |
-| `season_days` | `7` | The window for seasons, in days (0 means 7). |
 
 ### [subtitles]
 

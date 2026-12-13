@@ -78,6 +78,11 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/media/{id}/file", s.signedIn(s.seerrDeleteFiles))
 	mux.HandleFunc("GET /api/v1/service/{kind}", s.signedIn(s.seerrServices))
 	mux.HandleFunc("GET /api/v1/service/{kind}/{id}", s.signedIn(s.seerrService))
+	// unified's own, for its requests page (members.go).
+	mux.HandleFunc("GET /api/v1/unified/library", s.signedIn(s.memberLibrary))
+	mux.HandleFunc("DELETE /api/v1/unified/media/{id}", s.signedIn(s.memberRemove))
+	mux.HandleFunc("POST /api/v1/unified/media/{id}/seasons/{season}", s.signedIn(s.memberWantSeason))
+	mux.HandleFunc("DELETE /api/v1/unified/media/{id}/seasons/{season}", s.signedIn(s.memberRemoveSeason))
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		seerrError(w, http.StatusNotFound, "unified does not offer this part of Seerr's API")
 	})
@@ -1054,14 +1059,8 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
 	}
-	if !u.Admin {
-		if msg, err := s.overQuota(u, kind, req.MediaID, all, seasons, before, len(upgradeSeasons), sp); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
-		} else if msg != "" {
-			seerrError(w, http.StatusForbidden, msg)
-			return
-		}
+	if s.outOfSpace(w, u) {
+		return
 	}
 	if len(upgradeIDs) > 0 {
 		if err := s.st.SetProfile(existing, profile); err != nil {
@@ -1077,6 +1076,13 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	if err != nil {
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// Brought into the library by this request, it is the requester's,
+	// not the owner's (see store.AddMedia).
+	if existing == 0 {
+		if err := s.st.HandOver(id); err != nil {
+			s.run.Warnf("could not record who requested %s: %v", pick.Title, err)
+		}
 	}
 	m, err := s.st.Media(id)
 	if err != nil {
@@ -1098,6 +1104,18 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusConflict, "Request for this media already exists.")
 		return
 	}
+	// Every season asked for is theirs too, also what of it someone else
+	// wanted first: its files count towards their space.
+	var asked []int
+	for _, it := range items {
+		if n := tvdbSeason(it); it.State != store.Ignored && want(it.Season, it.Episode) && !slices.Contains(asked, n) {
+			asked = append(asked, n)
+		}
+	}
+	if err := s.st.AddSeasonRequests(id, u.ID, asked); err != nil {
+		s.run.Warnf("could not record what %s requested of %s: %v", u.Name, m.Title, err)
+	}
+	s.spaceChanged()
 	if len(upgradeIDs) > 0 {
 		s.record(store.EventAdded, id, library.Describe(m, nil),
 			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, len(upgradeIDs)))
@@ -1122,6 +1140,9 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	s.run.Wake()
 	s.writeRequest(w, http.StatusCreated, m)
 }
+
+// spaceFull is the answer to a request from someone at their space limit.
+const spaceFull = "You're out of space. Remove something you asked for to make room, then ask again."
 
 // seerrWithdraw stops wanting what of a title is not in the library yet, and
 // stops its downloads. A title with nothing in the library is removed from
