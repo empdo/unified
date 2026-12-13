@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -85,6 +86,56 @@ func (c *Client) do(method, path, token string, body, out any) error {
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// PublicUser is someone Jellyfin shows on its login screen: every user not
+// hidden from it ("Hide this user from login screens").
+type PublicUser struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// They have a profile picture.
+	HasImage bool `json:"hasImage"`
+}
+
+// PublicUsers lists the users Jellyfin shows on its login screen, which
+// needs no sign-in.
+func (c *Client) PublicUsers() ([]PublicUser, error) {
+	var list []struct {
+		ID              string `json:"Id"`
+		Name            string `json:"Name"`
+		PrimaryImageTag string `json:"PrimaryImageTag"`
+	}
+	if err := c.do("GET", "/Users/Public", "", nil, &list); err != nil {
+		return nil, err
+	}
+	out := []PublicUser{}
+	for _, u := range list {
+		out = append(out, PublicUser{ID: u.ID, Name: u.Name, HasImage: u.PrimaryImageTag != ""})
+	}
+	return out, nil
+}
+
+// UserImage fetches a user's profile picture, at most size pixels wide, as
+// its bytes and media type.
+func (c *Client) UserImage(id string, size int) ([]byte, string, error) {
+	req, err := http.NewRequest("GET", fmt.Sprintf("%s/Users/%s/Images/Primary?fillWidth=%d&fillHeight=%d&quality=90", c.Base, url.PathEscape(id), size, size), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", authHeader(""))
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, "", fmt.Errorf("%w: picture of %s", ErrNotFound, id)
+	case resp.StatusCode >= 300:
+		return nil, "", fmt.Errorf("jellyfin: %s for the picture of %s", resp.Status, id)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	return b, resp.Header.Get("Content-Type"), err
 }
 
 // userDTO is a user as Jellyfin's API gives one.

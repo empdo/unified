@@ -79,6 +79,8 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("GET /api/v1/service/{kind}", s.signedIn(s.seerrServices))
 	mux.HandleFunc("GET /api/v1/service/{kind}/{id}", s.signedIn(s.seerrService))
 	// unified's own, for its requests page (members.go).
+	mux.HandleFunc("GET /api/v1/unified/users", s.memberUsers)
+	mux.HandleFunc("GET /api/v1/unified/users/{id}/image", s.memberUserImage)
 	mux.HandleFunc("GET /api/v1/unified/library", s.signedIn(s.memberLibrary))
 	mux.HandleFunc("DELETE /api/v1/unified/media/{id}", s.signedIn(s.memberRemove))
 	mux.HandleFunc("POST /api/v1/unified/media/{id}/seasons/{season}", s.signedIn(s.memberWantSeason))

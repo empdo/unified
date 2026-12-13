@@ -31,6 +31,38 @@ main.req { padding-bottom: 64px; animation: rise var(--dur-enter) var(--ease-out
 }
 @keyframes req-stamp { from { scale: 1.18; rotate: -3deg; opacity: 0; } }
 
+/* Who's watching: Jellyfin's people, as on its own login screen. */
+.req-people { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.req-person {
+  width: 100%;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 14px 8px 12px;
+  border: 0; border-radius: var(--radius);
+  background: none; color: var(--text); font: inherit; cursor: pointer;
+  transition: background-color var(--dur-fast) ease, scale var(--dur-press) var(--ease-out);
+}
+.req-person:hover { background: var(--surface); }
+.req-person:active { scale: 0.96; }
+.req-person:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.req-person-name { font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.req-avatar {
+  display: block; width: 88px; height: 88px; flex: none;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  box-shadow: var(--shadow-poster-sm);
+  transition: translate var(--dur-base) var(--ease-out), rotate var(--dur-base) var(--ease-out);
+}
+.req-avatar-empty { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); font: 800 34px/1 var(--display); box-shadow: none; }
+@media (hover: hover) and (pointer: fine) {
+  .req-person:hover .req-avatar { translate: 0 -3px; rotate: -1.5deg; }
+}
+/* The one picked is laid down on the sheet, as a poster on the front page. */
+.req-signin-form { animation: rise var(--dur-enter) var(--ease-out) backwards; --rise: 8px; }
+.req-picked { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 2px; }
+.req-picked .req-avatar { width: 104px; height: 104px; animation: lay-poster 460ms var(--ease-out) 60ms backwards; }
+.req-picked h2 { margin: 0; font: 700 20px/1.25 var(--serif); }
+.req-signin .panel .req-back { align-self: flex-start; margin: -6px 0 -4px -8px; gap: 4px; }
+
 /* The search field: the page's one big control. */
 .req-search { position: relative; max-width: 640px; margin: 0 0 8px; }
 .req-search input { width: 100%; min-height: 52px; padding: 0 48px; font-size: 17px; border-color: var(--ink); }
@@ -113,6 +145,9 @@ main.req { padding-bottom: 64px; animation: rise var(--dur-enter) var(--ease-out
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .req-signin-form, .req-picked .req-avatar { animation: fade-in 150ms ease-out; }
+  .req-person, .req-avatar { transition: none; }
+  .req-person:hover .req-avatar { translate: none; rotate: none; }
   .req-meter > span { transition: none; animation: none; }
   main.req { animation: fade-in 150ms ease-out; }
   .req-code { animation: fade-in 150ms ease-out; }

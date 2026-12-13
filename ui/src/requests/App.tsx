@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { Layers, LogOut, Plus, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Layers, LogOut, Plus, Search, Trash2, UserRound, X } from 'lucide-react'
 import { Busy, Notice, Poster, Spinner, StateBadge } from '../components'
 import { ConfirmProvider, useConfirm } from '../confirm'
 import { bytes, num, plural } from '../format'
 import { useAction, useData } from '../hooks'
 import { EASE_OUT, reducedMotion, useEntrance, useOnChange } from '../motion'
-import { api, ApiError, posterURL, type Me, type Progress, type SearchResult, type Season, type ShowDetails, type Space, type Title } from './api'
+import { api, ApiError, posterURL, type Me, type Person, type Progress, type SearchResult, type Season, type ShowDetails, type Space, type Title } from './api'
 
 /**
  * The requests page: for people who watch through Jellyfin and want
@@ -73,12 +73,23 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
   const qc = useAction()
   const [code, setCode] = useState<{ code: string; secret: string }>()
   const [qcError, setQcError] = useState<string>()
-  const entering = useEntrance()
+  // Who Jellyfin shows on its login screen, to pick from as there; without
+  // them (or for someone not shown), a name is typed instead.
+  const people = useData(api.people, [])
+  const [picked, setPicked] = useState<Person | 'other'>()
+  const entering = useEntrance(!people.loading)
 
+  const pick = (p: Person | 'other' | undefined) => {
+    setPicked(p)
+    setPassword('')
+    setName(p && p !== 'other' ? p.name : '')
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault()
     action.run(async () => onSignedIn(await api.signIn(name, password)))
   }
+  const list = people.data ?? []
+  const choosing = list.length > 0 && picked === undefined
 
   const startQuickConnect = () =>
     qc.run(async () => {
@@ -117,28 +128,76 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
     }
   }, [code, onSignedIn])
 
+  const person = picked && picked !== 'other' ? picked : undefined
+  if (people.loading) return <Spinner label="Loading…" />
   return (
     <div className="req-signin" data-enter={entering || undefined}>
       <div className="enter">
-        <h1>Sign in</h1>
-        <p className="muted">Use your Jellyfin account: the same name and password you watch with.</p>
+        <h1>{choosing ? "Who's watching?" : 'Sign in'}</h1>
+        <p className="muted">
+          {choosing
+            ? 'Pick yourself, then enter your Jellyfin password.'
+            : person
+              ? 'Enter the password you use in Jellyfin.'
+              : 'Use your Jellyfin account: the same name and password you watch with.'}
+        </p>
       </div>
-      <form className="panel enter" onSubmit={submit}>
-        <label className="field">
-          <span className="field-label">Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" autoFocus required />
-        </label>
-        <label className="field">
-          <span className="field-label">Password</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-        </label>
-        {action.error && <p className="error-text">{action.error}</p>}
-        <button className="button primary" disabled={action.busy}>
-          <Busy on={action.busy} label="Signing in…">
-            Sign in
-          </Busy>
-        </button>
-      </form>
+      {choosing ? (
+        <ul className="req-people enter-each" aria-label="People on this Jellyfin">
+          {list.map((p) => (
+            <li key={p.id}>
+              <button type="button" className="req-person" onClick={() => pick(p)}>
+                <Avatar person={p} />
+                <span className="req-person-name">{p.name}</span>
+              </button>
+            </li>
+          ))}
+          <li>
+            <button type="button" className="req-person" onClick={() => pick('other')}>
+              <span className="req-avatar req-avatar-empty" aria-hidden="true">
+                <UserRound size={34} strokeWidth={1.75} />
+              </span>
+              <span className="req-person-name muted">Someone else</span>
+            </button>
+          </li>
+        </ul>
+      ) : (
+        <form className="panel enter req-signin-form" onSubmit={submit} key={person?.id ?? 'other'}>
+          {list.length > 0 && (
+            <button type="button" className="button quiet small req-back" onClick={() => pick(undefined)}>
+              <ArrowLeft size={16} aria-hidden="true" />
+              {person ? 'Not you?' : 'Back'}
+            </button>
+          )}
+          {person ? (
+            <div className="req-picked">
+              <Avatar person={person} />
+              <h2>{person.name}</h2>
+            </div>
+          ) : (
+            <label className="field">
+              <span className="field-label">Name</span>
+              <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" autoFocus required />
+            </label>
+          )}
+          <label className="field">
+            <span className="field-label">Password</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              autoFocus={!!person}
+            />
+          </label>
+          {action.error && <p className="error-text">{action.error}</p>}
+          <button className="button primary" disabled={action.busy}>
+            <Busy on={action.busy} label="Signing in…">
+              Sign in
+            </Busy>
+          </button>
+        </form>
+      )}
       <div className="panel enter req-qc">
         {code ? (
           <>
@@ -170,6 +229,20 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
       </div>
     </div>
   )
+}
+
+/** Someone's Jellyfin profile picture, or their initial when they have none. */
+function Avatar({ person }: { person: Person }) {
+  const [failed, setFailed] = useState(false)
+  if (!person.hasImage || failed) {
+    const initial = person.name.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase() ?? '?'
+    return (
+      <span className="req-avatar req-avatar-empty" aria-hidden="true">
+        {initial}
+      </span>
+    )
+  }
+  return <img className="req-avatar" src={api.personImage(person.id)} alt="" onError={() => setFailed(true)} />
 }
 
 /** Waits until value has held still for ms before passing it on. */

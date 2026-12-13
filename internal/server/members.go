@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"unified/internal/jellyfin"
 	"unified/internal/library"
 	"unified/internal/runner"
 	"unified/internal/store"
@@ -293,6 +294,47 @@ func (s *server) memberWantSeason(w http.ResponseWriter, r *http.Request, u stor
 	s.spaceChanged()
 	s.run.Wake()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// memberUsers lists the people Jellyfin shows on its login screen, for the
+// requests page to sign in by picking one, as Jellyfin's own page does. It
+// needs no sign-in, and lists no one Jellyfin hides from its login screen.
+func (s *server) memberUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := s.jellyfin().PublicUsers()
+	if err != nil {
+		s.jellyfinError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, users)
+}
+
+// memberUserImage passes on the profile picture of someone Jellyfin shows on
+// its login screen; the browser can't reach Jellyfin at jellyfin_url itself.
+func (s *server) memberUserImage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	c := s.jellyfin()
+	users, err := c.PublicUsers()
+	if err != nil {
+		s.jellyfinError(w, err)
+		return
+	}
+	if !slices.ContainsFunc(users, func(u jellyfin.PublicUser) bool { return u.ID == id && u.HasImage }) {
+		seerrError(w, http.StatusNotFound, "No such picture.")
+		return
+	}
+	img, kind, err := c.UserImage(id, 192)
+	if err != nil {
+		s.jellyfinError(w, err)
+		return
+	}
+	if !strings.HasPrefix(kind, "image/") {
+		kind = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(img)
 }
 
 // memberChecked asks Jellyfin again whether someone may still sign in, and

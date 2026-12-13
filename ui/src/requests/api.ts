@@ -9,6 +9,13 @@ export interface Me {
 
 export const isAdmin = (me: Me) => (me.permissions & 2) !== 0
 
+/** Someone Jellyfin shows on its login screen. */
+export interface Person {
+  id: string
+  name: string
+  hasImage: boolean
+}
+
 /** Where a movie, show or season stands for someone waiting to watch it. */
 export interface Progress {
   state: 'ready' | 'partly' | 'downloading' | 'queued' | 'looking' | 'coming'
@@ -131,6 +138,8 @@ export const posterURL = (path?: string | null) => (path ? `https://image.tmdb.o
 
 export const api = {
   me: () => call<Me>('GET', 'auth/me'),
+  people: () => call<Person[]>('GET', 'unified/users').catch(() => [] as Person[]),
+  personImage: (id: string) => `../api/v1/unified/users/${encodeURIComponent(id)}/image`,
   signIn: (username: string, password: string) => call<Me>('POST', 'auth/jellyfin', { username, password }),
   quickConnect: () => call<{ code: string; secret: string }>('POST', 'auth/jellyfin/quickconnect/initiate'),
   quickConnectDone: (secret: string) => call<Me>('POST', 'auth/jellyfin/quickconnect/authenticate', { secret }),

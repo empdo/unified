@@ -16,6 +16,18 @@ export default function JellyfinTab(props: {
   const { form, update, updateNaming } = props
   return (
     <>
+      <Section
+        title="Requests"
+        hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
+      >
+        <p className="small">
+          Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Without
+          an app, they can use the simple page at <a href="requests/">/requests</a>. Below, each person can be given a
+          space limit.
+        </p>
+        <UserLimits />
+      </Section>
+
       <Section title="Jellyfin server" hint="Where unified reaches Jellyfin.">
         <Field
           label="Address"
@@ -100,18 +112,6 @@ export default function JellyfinTab(props: {
             <input value={form.naming.movieFile} onChange={(e) => updateNaming({ movieFile: e.target.value })} />
           </Field>
         </div>
-      </Section>
-
-      <Section
-        title="Requests"
-        hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
-      >
-        <p className="small">
-          Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Without
-          an app, they can use the simple page at <a href="requests/">/requests</a>. Below, each person can be given a
-          space limit.
-        </p>
-        <UserLimits />
       </Section>
     </>
   )

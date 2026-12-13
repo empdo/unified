@@ -487,10 +487,15 @@ them.
 
 **The requests page.** For someone who doesn't use a Seerr app, unified has
 a simple page of its own at `http://host:8080/requests/`. Send them that
-address. They sign in with their Jellyfin account (by password, or with a
-Quick Connect code), search for a movie or show, and press **Get it**; for a
-show they pick the seasons. The page shows what they asked for, with its
-progress, and below it the rest of the library. A show's **Seasons** (on its
+address. They sign in with their Jellyfin account: they pick themselves
+among the people Jellyfin shows on its own login screen, with their profile
+pictures, and enter their password (or type a name, or use a Quick Connect
+code). Like Jellyfin's login screen, that list is shown to anyone who opens
+the page; hide someone from it in Jellyfin (the user's "Hide this user from
+login screens") to leave them out here too. Signed in, they search for a
+movie or show and press **Get it**; for a show they pick the seasons. The
+page shows what they asked for, with its progress, and below it the rest of
+the library. A show's **Seasons** (on its
 card, or in search results once it is in the library) lists every season and
 where it stands, and edits them at any time, also while they are wanted or
 downloading: **Get** asks for a season nobody asked for yet, **Remove** takes

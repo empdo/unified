@@ -100,6 +100,15 @@ func fakeJellyfin(t *testing.T) *fakeJF {
 				}
 			}
 			w.WriteHeader(204)
+		case "/Users/Public":
+			// Bob has no picture; carol is hidden from the login screen.
+			json.NewEncoder(w).Encode([]map[string]string{
+				{"Id": "aaaa1111", "Name": "alice", "PrimaryImageTag": "t1"},
+				{"Id": "bbbb2222", "Name": "bob"},
+			})
+		case "/Users/aaaa1111/Images/Primary", "/Users/cccc3333/Images/Primary":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("\x89PNG picture"))
 		case "/System/Info":
 			if token != "jfkey" {
 				http.Error(w, "", 401)

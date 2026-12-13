@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"unified/internal/config"
+	"unified/internal/jellyfin"
 	"unified/internal/store"
 )
 
@@ -371,6 +372,28 @@ func TestMemberSpace(t *testing.T) {
 	for _, u := range users {
 		if u.ID == bobID && (u.SpaceGB == nil || *u.SpaceGB != 1 || u.SpaceUsed != 1000) {
 			t.Errorf("bob in the owner's list: %+v", u)
+		}
+	}
+}
+
+// The requests page signs in by picking someone, as Jellyfin's login screen
+// does: who it shows, with their pictures, needs no sign-in.
+func TestMemberPublicUsers(t *testing.T) {
+	_, h := newSeerrServer(t)
+	c := &client{t: t, h: h}
+	var users []jellyfin.PublicUser
+	c.json("GET", "/api/v1/unified/users", "", 200, &users)
+	if len(users) != 2 || users[0].Name != "alice" || !users[0].HasImage || users[1].HasImage {
+		t.Errorf("users: %+v", users)
+	}
+	w := c.do("GET", "/api/v1/unified/users/aaaa1111/image", "")
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/png" || !strings.Contains(w.Body.String(), "picture") {
+		t.Errorf("alice's picture: %d %q %q", w.Code, w.Header().Get("Content-Type"), w.Body)
+	}
+	// Not someone without one, nor someone hidden from the login screen.
+	for _, id := range []string{"bbbb2222", "cccc3333", "..%2F..%2FSystem%2FInfo"} {
+		if w := c.do("GET", "/api/v1/unified/users/"+id+"/image", ""); w.Code != 404 {
+			t.Errorf("picture of %s: %d", id, w.Code)
 		}
 	}
 }
