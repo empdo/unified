@@ -233,7 +233,8 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
           <button type="button" className="link" onClick={() => pick('other')}>
             Someone else
           </button>{' '}
-          and type your Jellyfin name, or use Quick Connect.
+          and type your Jellyfin name, or use Quick Connect. To be listed, ask whoever runs Jellyfin to untick “Hide this
+          user from login screens” for you.
         </p>
       )}
     </div>
