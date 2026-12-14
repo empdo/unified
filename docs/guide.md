@@ -149,6 +149,11 @@ Jellyfin loses them here within the hour. Signing out ends both sign-ins.
 - remove a movie, a show or a season, files and all, or stop a season, that
   only they asked for. What someone else, or you, wants too stays, and
   removing asks Jellyfin first;
+- withdraw from what someone else, or you, wants too: a season, or all they
+  asked for of a movie or show. Their request goes and no longer counts
+  towards their space; nothing is deleted or stops, as it stays for the
+  others. What only they asked for can't be withdrawn, only removed, so
+  nothing is ever left that nobody asked for;
 - find and add subtitles.
 
 Everything else is for admins only, and unified refuses it to members
@@ -158,7 +163,10 @@ Search now, failing downloads, the blocklist, lists (which download by
 themselves, past anyone's space limit), scanning, storage and the log.
 Members don't see the log, where files are on disk, addresses with their
 keys, or the VPN's details beyond whether it is up, nor who else asked for
-what. The web UI's API says who is signed in at `GET /api/me`.
+what. The web UI's API says who is signed in at `GET /api/me`; removing
+is `DELETE /api/media/{id}` (and `/seasons/{season}`), withdrawing
+`DELETE /api/media/{id}/request` (and `/seasons/{season}/request`), which
+never deletes anything and answers `{"done":"withdrawn"}`.
 
 What an admin signed in with their Jellyfin account adds or wants in the web
 UI is recorded as theirs, as for anyone who asks; admins have no space
@@ -544,7 +552,9 @@ and unified searches for it at once; it is approved right away. Everything
 wanted in the library shows in the apps as requested, also what was added in
 the web UI or from a list, with download progress. Jellyfin admins can
 withdraw a request, which stops its downloads and removes it from the library
-if nothing of it is there yet. Specials and 4K requests aren't supported. (A
+if nothing of it is there yet. Everyone else can withdraw their own request
+for a title someone else wants too: it stays for the others, and no longer
+counts towards their space. Specials and 4K requests aren't supported. (A
 request's `profileId` and `is4k` still pick a profile, see
 [quality profiles](#quality-profiles-sizes-and-upgrades).)
 
@@ -584,11 +594,12 @@ makes it the way in to all of unified.
 **Space limits.** Under Settings → Jellyfin each person can be given a space
 limit in GB (there is no default; blank is no limit). Jellyfin's admins have
 none, whatever is set. Every season they asked for counts in full, also when
-someone else wants it too, and so do its downloads while they run. The
+someone else wants it too, and so do its downloads while they run, until they
+withdraw from it, which frees the space at once. The
 requests page shows how much they use. At the limit they can't ask for
 anything new (through the page, the web UI or a Seerr app), and what only
 they, and others at their limits, want waits: unified doesn't search for it
-or grab it until they remove something. What you or an admin want too never
+or grab it until they remove or withdraw from something. What you or an admin want too never
 waits. The people table shows what each person takes.
 
 **Staying in step with Jellyfin.** A sign-in lasts 30 days, but once an hour

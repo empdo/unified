@@ -1206,18 +1206,39 @@ const requestExists = "Request for this media already exists."
 // spaceFull is the answer to a request from someone at their space limit.
 const spaceFull = "You're out of space. Remove something you asked for to make room, then ask again."
 
-// seerrWithdraw stops wanting what of a title is not in the library yet, and
-// stops its downloads. A title with nothing in the library is removed from
-// it, as though never requested.
+// seerrWithdraw, for admins, stops wanting what of a title is not in the
+// library yet, and stops its downloads. A title with nothing in the library
+// is removed from it, as though never requested. Others may withdraw their
+// own request where someone else wants the title too (withdraw): it stays
+// for the others.
 func (s *server) seerrWithdraw(w http.ResponseWriter, r *http.Request, u store.User) {
-	if !u.Admin {
-		// Seerr lets people withdraw their own requests only while they
-		// await approval, and requests here are approved at once.
-		seerrError(w, http.StatusForbidden, "You do not have permission to delete this request.")
-		return
-	}
 	m, ok := s.requestFor(w, r)
 	if !ok {
+		return
+	}
+	if !u.Admin {
+		// Seerr lets people withdraw their own requests only while they
+		// await approval, and requests here are approved at once; what
+		// only they asked for they remove on unified's own pages instead.
+		items, err := s.st.Items(m.ID)
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		reqs, err := s.st.Requesters()
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !yoursOf(viewer{User: u, Via: viaJellyfin}, reqs, m, items, nil).CanWithdraw {
+			seerrError(w, http.StatusForbidden, "You do not have permission to delete this request.")
+			return
+		}
+		if err := s.withdraw(u, m, items, reqs, store.WholeTitle); err != nil {
+			seerrFail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	items, err := s.st.Items(m.ID)

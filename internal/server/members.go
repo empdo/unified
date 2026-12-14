@@ -11,6 +11,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -440,7 +441,7 @@ func (s *server) removeTitle(ctx context.Context, u store.User, m store.Media, i
 		}
 	}
 	if !u.Admin && !onlyBy(reqs, m, items, u.ID) {
-		return refuse(http.StatusForbidden, "Only what you asked for, and nobody else wants, can be removed here. Ask the owner to remove "+m.Title+".")
+		return refuse(http.StatusForbidden, "Someone else wants "+m.Title+" too, so you can't remove it. You can withdraw your request instead: it stays for them, and no longer counts towards your space.")
 	}
 	if err := s.run.Remove(ctx, m.ID, true, true); err != nil {
 		return err
@@ -533,7 +534,7 @@ func (s *server) maySeason(u store.User, m store.Media, reqs store.Requesters, n
 		}
 	}
 	if !u.Admin && !reqs.OnlyBy(m.ID, n, u.ID) {
-		return refuse(http.StatusForbidden, "Only seasons you asked for, and nobody else wants, can be removed here. Ask the owner to remove it.")
+		return refuse(http.StatusForbidden, "Someone else wants this season too, so you can't remove it. You can withdraw your request instead: it stays for them, and no longer counts towards your space.")
 	}
 	return nil
 }
@@ -552,4 +553,106 @@ func (s *server) wantedBy(v viewer, m store.Media, season int) {
 		}
 	}
 	s.spaceChanged()
+}
+
+// seasonsWithSomething are the seasons of a title, as season_requests
+// numbers them, with anything wanted or in the library; a movie's is 0.
+func seasonsWithSomething(items []store.Item) []int {
+	var out []int
+	for _, it := range items {
+		if n := tvdbSeason(it); (it.State != store.Ignored || it.Path != "") && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// withdraw takes back someone's request for a season of a show, or with
+// store.WholeTitle for all they asked for of a title, where someone else
+// wants it too. Nothing is deleted and nothing stops: it stays for the
+// others, and no longer counts towards their space. What only they asked
+// for is not withdrawn but removed (removeSeason, removeTitle), which
+// deletes its files, so withdrawing refuses it: the others may have
+// withdrawn meanwhile, and nothing should be left that nobody asked for.
+func (s *server) withdraw(u store.User, m store.Media, items []store.Item, reqs store.Requesters, n int) error {
+	seasons := seasonsWithSomething(items)
+	var mine []int
+	if n == store.WholeTitle {
+		for _, k := range seasons {
+			if slices.Contains(reqs.Of(m.ID, k), u.ID) {
+				mine = append(mine, k)
+			}
+		}
+	} else {
+		if !m.IsShow() || !slices.Contains(seasons, n) {
+			return refuse(http.StatusNotFound, "Nothing of that season is in the library.")
+		}
+		if slices.Contains(reqs.Of(m.ID, n), u.ID) {
+			mine = []int{n}
+		}
+	}
+	what := m.Title
+	if n != store.WholeTitle {
+		what = fmt.Sprintf("season %d of %s", n, m.Title)
+	}
+	if len(mine) == 0 {
+		return refuse(http.StatusConflict, "You haven't asked for "+what+", so there is nothing to withdraw.")
+	}
+	for _, k := range mine {
+		if !reqs.OnlyBy(m.ID, k, u.ID) {
+			continue
+		}
+		if n == store.WholeTitle && m.IsShow() {
+			return refuse(http.StatusConflict, fmt.Sprintf("Nobody else wants season %d of %s, so you can't withdraw from all of it. Remove that season first, which deletes its files, then withdraw from the rest.", k, m.Title))
+		}
+		return refuse(http.StatusConflict, "Nobody else wants "+what+" any more, so withdrawing would leave it with no one. Remove it instead, which deletes its files.")
+	}
+	if err := s.st.Withdraw(m.ID, u.ID, n, seasons); err != nil {
+		return err
+	}
+	s.spaceChanged()
+	title := library.Describe(m, nil)
+	if n != store.WholeTitle {
+		title = fmt.Sprintf("%s season %d", m.Title, n)
+	}
+	s.record(store.EventWithdrawn, m.ID, title, u.Name+" no longer asks for it; it stays for the others who want it")
+	s.run.Logf("%s withdrew their request for %s, which stays for the others who want it", u.Name, what)
+	return nil
+}
+
+// withdrawTitle takes back the viewer's request for all they asked for of
+// a title, which others want too (withdraw).
+func (s *server) withdrawTitle(w http.ResponseWriter, r *http.Request) {
+	s.withdrawFrom(w, r, store.WholeTitle)
+}
+
+// withdrawSeason takes back the viewer's request for a season of a show,
+// which others want too (withdraw).
+func (s *server) withdrawSeason(w http.ResponseWriter, r *http.Request) {
+	season, ok := pathID(w, r, "season")
+	if !ok {
+		return
+	}
+	s.withdrawFrom(w, r, int(season))
+}
+
+// withdrawnView answers a withdrawal, which never removes anything:
+// removing is a request of its own (DELETE /api/media/{id}, and of a
+// season), so the UI can't mistake one for the other.
+type withdrawnView struct {
+	// Always "withdrawn": the request went, the files stay for the others.
+	Done string `json:"done"`
+}
+
+func (s *server) withdrawFrom(w http.ResponseWriter, r *http.Request, n int) {
+	m, items, reqs, err := s.titleFor(r)
+	if err == nil {
+		err = s.withdraw(viewerOf(r).user(), m, items, reqs, n)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, withdrawnView{Done: "withdrawn"})
 }

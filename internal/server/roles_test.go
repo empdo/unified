@@ -25,6 +25,8 @@ var memberEndpoints = []string{
 	"DELETE /api/media/{id}",
 	"POST /api/media/{id}/seasons/{season}",
 	"DELETE /api/media/{id}/seasons/{season}",
+	"DELETE /api/media/{id}/request",
+	"DELETE /api/media/{id}/seasons/{season}/request",
 	"GET /api/profiles",
 	"POST /api/media/{id}/seasons/{season}/cancel",
 	"GET /api/items/{id}/subtitles",
@@ -487,5 +489,131 @@ func TestMemberRedaction(t *testing.T) {
 	body, _ = json.Marshal(history)
 	if !strings.Contains(string(body), "SECRET") || !strings.Contains(string(body), "added by alice") {
 		t.Errorf("alice's history: %s", body)
+	}
+}
+
+// A member may withdraw from what others want too: their request goes, at
+// once from their space, and the files and wanting stay for the others.
+// What only they asked for they remove instead, and withdrawing refuses it.
+func TestMemberWithdraws(t *testing.T) {
+	s, h, _, bob, alice := membersServer(t)
+	aliceID, bobID := sessionUser(t, s, alice).ID, sessionUser(t, s, bob).ID
+
+	// Bob asks for seasons 1 and 2; alice wants season 2 too.
+	var added struct{ ID int64 }
+	webJSON(t, bob, "POST", "/api/media", `{"kind":"show","tmdbId":100,"seasons":[1,2]}`, 200, &added)
+	id := added.ID
+	show := "/api/media/" + strconv.FormatInt(id, 10)
+	webJSON(t, alice, "POST", show+"/seasons/2", `{"want":true}`, 204, nil)
+	e := libraryOf(t, bob)[id]
+	if e.CanRemove || e.CanWithdraw || !slices.Equal(e.RemovableSeasons, []int{1}) || !slices.Equal(e.WithdrawableSeasons, []int{2}) {
+		t.Errorf("show for bob: %+v", e)
+	}
+
+	// A file of season 2 in the library counts towards his space.
+	items, _ := s.st.Items(id)
+	var s2 store.Item
+	for _, it := range items {
+		if it.Season == 2 && it.Episode == 1 {
+			s2 = it
+		}
+	}
+	file := filepath.Join(s.conf.Get().TVDir, "Show", "S02E01.mkv")
+	sparseFile(t, file, 3000)
+	s.st.SetImported(s2.ID, file)
+	s.spaceChanged()
+	var me meView
+	webJSON(t, bob, "GET", "/api/me", "", 200, &me)
+	if me.Space.Used != 3000 {
+		t.Fatalf("bob's space before: %+v", me.Space)
+	}
+
+	// Not what is his alone, by the season or the whole show.
+	for _, p := range []string{show + "/seasons/1/request", show + "/request"} {
+		if w := web(bob, "DELETE", p, ""); w.Code != 409 {
+			t.Errorf("DELETE %s: %d %s", p, w.Code, w.Body)
+		}
+	}
+	// Season 2 he may: nothing is deleted, nothing stops being wanted, and
+	// his space is reckoned again at once.
+	var done withdrawnView
+	webJSON(t, bob, "DELETE", show+"/seasons/2/request", "", 200, &done)
+	if done.Done != "withdrawn" {
+		t.Errorf("answer: %+v", done)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("the file went: %v", err)
+	}
+	items, _ = s.st.Items(id)
+	for _, it := range items {
+		if it.Season == 2 && it.State == store.Ignored {
+			t.Errorf("season 2 no longer wanted: %+v", it)
+		}
+	}
+	reqs, _ := s.st.Requesters()
+	if who := reqs.Of(id, 2); !slices.Equal(who, []int64{aliceID}) {
+		t.Errorf("season 2 asked for by %v", who)
+	}
+	webJSON(t, bob, "GET", "/api/me", "", 200, &me)
+	if me.Space.Used != 0 {
+		t.Errorf("bob's space after: %+v", me.Space)
+	}
+	if e := libraryOf(t, bob)[id]; !slices.Equal(e.MySeasons, []int{1}) || len(e.WithdrawableSeasons) != 0 || e.CanRemove || e.CanWithdraw {
+		t.Errorf("show for bob after: %+v", e)
+	}
+	// Again, there is nothing of his to withdraw.
+	if w := web(bob, "DELETE", show+"/seasons/2/request", ""); w.Code != 409 {
+		t.Errorf("again: %d %s", w.Code, w.Body)
+	}
+	// The history says so, without saying who to members.
+	var history struct{ Events []store.Event }
+	webJSON(t, alice, "GET", "/api/history?events=withdrawn", "", 200, &history)
+	if len(history.Events) != 1 || history.Events[0].Title != "Show season 2" || !strings.Contains(history.Events[0].Detail, "bob") {
+		t.Errorf("alice's history: %+v", history.Events)
+	}
+	history.Events = nil
+	webJSON(t, bob, "GET", "/api/history?events=withdrawn", "", 200, &history)
+	if len(history.Events) != 1 || history.Events[0].Detail != "" {
+		t.Errorf("bob's history: %+v", history.Events)
+	}
+
+	// Of the owner's show, which asks for all of it, his seasons go and
+	// the owner's request stays.
+	if w := do(h, "POST", "/api/media", `{"kind":"show","tmdbId":200,"wantAll":true}`, "hunter2"); w.Code != 200 {
+		t.Fatalf("owner adds: %d %s", w.Code, w.Body)
+	}
+	anime := s.st.MediaByTMDB("show", 200)
+	s.st.AddSeasonRequests(anime, bobID, []int{1, 2})
+	webJSON(t, bob, "DELETE", "/api/media/"+strconv.FormatInt(anime, 10)+"/request", "", 200, nil)
+	reqs, _ = s.st.Requesters()
+	if reqs.Asked(anime, bobID) || !slices.Equal(reqs.Of(anime, 1), []int64{store.Owner}) {
+		t.Errorf("after withdrawing from all of it: %v", reqs[anime])
+	}
+
+	// A request for a whole title is split: the season goes, the others
+	// stay his.
+	s.st.AddSeasonRequests(id, bobID, []int{store.WholeTitle})
+	s.st.AddSeasonRequests(id, aliceID, []int{1})
+	webJSON(t, bob, "DELETE", show+"/seasons/1/request", "", 200, nil)
+	reqs, _ = s.st.Requesters()
+	if !slices.Equal(reqs.Of(id, 1), []int64{aliceID}) || !slices.Contains(reqs.Of(id, 2), bobID) {
+		t.Errorf("after withdrawing season 1 of a whole request: %v", reqs[id])
+	}
+
+	// A movie he asked for that alice wants too, by the Seerr API as well.
+	webJSON(t, bob, "POST", "/api/media", `{"kind":"movie","tmdbId":603,"wantAll":true}`, 200, &added)
+	movie := strconv.FormatInt(added.ID, 10)
+	bob.json("DELETE", "/api/v1/request/"+movie, "", 403, nil)
+	webJSON(t, alice, "POST", "/api/media", `{"kind":"movie","tmdbId":603,"wantAll":true}`, 200, nil)
+	if e := libraryOf(t, bob)[added.ID]; e.CanRemove || !e.CanWithdraw {
+		t.Errorf("shared movie for bob: %+v", e)
+	}
+	bob.json("DELETE", "/api/v1/request/"+movie, "", 204, nil)
+	reqs, _ = s.st.Requesters()
+	if reqs.Asked(added.ID, bobID) || !reqs.Asked(added.ID, aliceID) {
+		t.Errorf("movie after bob withdrew: %v", reqs[added.ID])
+	}
+	if _, err := s.st.Media(added.ID); err != nil {
+		t.Error("the movie went from the library")
 	}
 }

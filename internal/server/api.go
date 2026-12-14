@@ -142,6 +142,10 @@ func (s *server) apiRoutes() []apiRoute {
 		{"DELETE /api/media/{id}/files", f(s.deleteFiles), forAdmins},
 		{"POST /api/media/{id}/seasons/{season}", f(s.wantSeason), forMembers},
 		{"DELETE /api/media/{id}/seasons/{season}", f(s.removeSeasonOf), forMembers},
+		// Taking back one's own request for what others want too, which
+		// deletes nothing; removing is the two above.
+		{"DELETE /api/media/{id}/request", f(s.withdrawTitle), forMembers},
+		{"DELETE /api/media/{id}/seasons/{season}/request", f(s.withdrawSeason), forMembers},
 		{"PUT /api/media/{id}/profile", f(s.setProfile), forAdmins},
 		{"POST /api/media/{id}/upgrade", f(s.upgradeMedia), forAdmins},
 		{"GET /api/profiles", f(s.profiles), forMembers},

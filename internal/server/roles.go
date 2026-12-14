@@ -233,7 +233,7 @@ func redactJob(j *subtitleJob) *subtitleJob {
 // what, and where files are, are not theirs to see.
 func redactEvent(e store.Event) store.Event {
 	switch e.Event {
-	case store.EventAdded, store.EventScanned:
+	case store.EventAdded, store.EventScanned, store.EventWithdrawn:
 		e.Detail = ""
 	case store.EventImported:
 		if e.Detail != "" {
@@ -262,6 +262,15 @@ type yoursView struct {
 	// remove, or stop wanting: for admins all, for members those only they
 	// asked for.
 	RemovableSeasons []int `json:"removableSeasons"`
+	// The seasons of a show they asked for that someone else wants too,
+	// which they may withdraw from: their request goes, the files stay for
+	// the others (DELETE /api/media/{id}/seasons/{season}/request).
+	WithdrawableSeasons []int `json:"withdrawableSeasons"`
+	// They asked for some of it, and everything of it they asked for
+	// someone else wants too, so they may withdraw from all of it at once
+	// (DELETE /api/media/{id}/request). Never with CanRemove for members:
+	// what only they asked for is removed instead, files and all.
+	CanWithdraw bool `json:"canWithdraw"`
 	// For admins alone, who asked for any of it: the owner as id 0, with
 	// no name.
 	RequestedBy []requesterView `json:"requestedBy,omitempty"`
@@ -278,27 +287,34 @@ type requesterView struct {
 func yoursOf(v viewer, reqs store.Requesters, m store.Media, items []store.Item, names map[int64]string) yoursView {
 	y := yoursView{
 		Mine:      reqs.Asked(m.ID, v.ID),
-		MySeasons: []int{}, RemovableSeasons: []int{},
+		MySeasons: []int{}, RemovableSeasons: []int{}, WithdrawableSeasons: []int{},
 		CanRemove: v.Admin || onlyBy(reqs, m, items, v.ID),
 	}
-	if m.IsShow() {
-		seen := map[int]bool{}
-		for _, it := range items {
-			n := tvdbSeason(it)
-			if it.State == store.Ignored && it.Path == "" || seen[n] {
-				continue
-			}
-			seen[n] = true
-			if slices.Contains(reqs.Of(m.ID, n), v.ID) {
-				y.MySeasons = append(y.MySeasons, n)
-			}
-			if v.Admin || reqs.OnlyBy(m.ID, n, v.ID) {
+	// Whether they asked for any of it, and whether only they want any of
+	// what they asked for, season by season (a movie's is 0).
+	asked, alone := false, false
+	for _, n := range seasonsWithSomething(items) {
+		if !slices.Contains(reqs.Of(m.ID, n), v.ID) {
+			if m.IsShow() && v.Admin {
 				y.RemovableSeasons = append(y.RemovableSeasons, n)
 			}
+			continue
 		}
-		slices.Sort(y.MySeasons)
-		slices.Sort(y.RemovableSeasons)
+		asked = true
+		only := reqs.OnlyBy(m.ID, n, v.ID)
+		alone = alone || only
+		if !m.IsShow() {
+			continue
+		}
+		y.MySeasons = append(y.MySeasons, n)
+		if v.Admin || only {
+			y.RemovableSeasons = append(y.RemovableSeasons, n)
+		}
+		if !only {
+			y.WithdrawableSeasons = append(y.WithdrawableSeasons, n)
+		}
 	}
+	y.CanWithdraw = asked && !alone
 	if v.Admin {
 		var ids []int64
 		for _, users := range reqs[m.ID] {
