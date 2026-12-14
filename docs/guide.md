@@ -49,9 +49,11 @@ and port; a second one stops at once with "another unified (serve, run or
 get) is running". It knows by a lock on `unified.lock` in `data_dir`.
 
 The UI has five tabs: Library (what is downloading now, the latest arrivals,
-and every movie and show with its state), Discover, Calendar, Activity
-(downloads with progress, history, the blocklist and the log) and Settings
-(including Storage). Each movie or show has a page, and the releases found
+what you asked for when signed in with your Jellyfin account, and every movie
+and show with its state), Discover, Calendar, Activity (downloads with
+progress, history, the blocklist and the log) and Settings (including
+Storage). Members, signed in with Jellyfin, get the first four, without the
+machinery (see [below](#signing-in-with-jellyfin-accounts)). Each movie or show has a page, and the releases found
 for anything can be listed (Grab downloads one of them yourself, even one the
 ranking rejected). Press / anywhere to search. On a phone the tabs sit at the
 bottom of the screen.
@@ -131,24 +133,33 @@ Jellyfin's admins get the whole web UI, everyone else, the members, the part
 of it for asking for things to watch. Turn it on under Settings → Login once
 `jellyfin_url` and `jellyfin_api_key` are set and Jellyfin answers; unified
 needs the key to check on whoever signs in. Opening unified then goes to the
-requests page's sign-in: pick yourself and enter your Jellyfin password, use
-Quick Connect, or single sign-on (below). Who is an admin follows Jellyfin,
+sign-in page, at `http://host:8080/signin/`: pick yourself and enter your
+Jellyfin password, use Quick Connect, or single sign-on (below). Like
+Jellyfin's login screen, the people listed there are shown to anyone who
+opens the page; hide someone in Jellyfin ("Hide this user from login
+screens") to leave them out here too. Signed in, everyone goes on to the
+web UI, which shows each what they may use. Old links to `requests/`, the
+page members had before, go to the sign-in page. Who is an admin follows Jellyfin,
 checked once an hour as for the Seerr API: an admin who loses the rights in
 Jellyfin loses them here within the hour. Signing out ends both sign-ins.
 
-**What members may do.** In the web UI members may, as on the
-[requests page](#requests-from-seerr-apps-and-space-limits):
+**What members may do.** In the web UI members may:
 
 - look around: the library and each movie or show in it, the front page,
   Discover, the calendar, search, the history and what is downloading, and
   play something while it downloads;
 - get a movie or show, or more seasons of a show in the library, within
   their [space limit](#requests-from-seerr-apps-and-space-limits), always
-  in the default quality profile. What they get is theirs, as though asked
-  for on the requests page;
+  in the default quality profile, choosing a show's seasons. What they get
+  is theirs, as though asked for from a Seerr app;
 - remove a movie, a show or a season, files and all, or stop a season, that
   only they asked for. What someone else, or you, wants too stays, and
   removing asks Jellyfin first;
+- withdraw from what someone else, or you, wants too: a season, or all they
+  asked for of a movie or show. Their request goes and no longer counts
+  towards their space; nothing is deleted or stops, as it stays for the
+  others. What only they asked for can't be withdrawn, only removed, so
+  nothing is ever left that nobody asked for;
 - find and add subtitles.
 
 Everything else is for admins only, and unified refuses it to members
@@ -158,7 +169,10 @@ Search now, failing downloads, the blocklist, lists (which download by
 themselves, past anyone's space limit), scanning, storage and the log.
 Members don't see the log, where files are on disk, addresses with their
 keys, or the VPN's details beyond whether it is up, nor who else asked for
-what. The web UI's API says who is signed in at `GET /api/me`.
+what. The web UI's API says who is signed in at `GET /api/me`; removing
+is `DELETE /api/media/{id}` (and `/seasons/{season}`), withdrawing
+`DELETE /api/media/{id}/request` (and `/seasons/{season}/request`), which
+never deletes anything and answers `{"done":"withdrawn"}`.
 
 What an admin signed in with their Jellyfin account adds or wants in the web
 UI is recorded as theirs, as for anyone who asks; admins have no space
@@ -544,7 +558,9 @@ and unified searches for it at once; it is approved right away. Everything
 wanted in the library shows in the apps as requested, also what was added in
 the web UI or from a list, with download progress. Jellyfin admins can
 withdraw a request, which stops its downloads and removes it from the library
-if nothing of it is there yet. Specials and 4K requests aren't supported. (A
+if nothing of it is there yet. Everyone else can withdraw their own request
+for a title someone else wants too: it stays for the others, and no longer
+counts towards their space. Specials and 4K requests aren't supported. (A
 request's `profileId` and `is4k` still pick a profile, see
 [quality profiles](#quality-profiles-sizes-and-upgrades).)
 
@@ -553,42 +569,39 @@ There are no request quotas. Instead each person can be given a space limit
 `/api/v1/user/{id}/quota` are told there is no limit. Requests show who made
 them.
 
-**The requests page.** For someone who doesn't use a Seerr app, unified has
-a simple page of its own at `http://host:8080/requests/`. Send them that
-address. They sign in with their Jellyfin account: they pick themselves
-among the people Jellyfin shows on its own login screen, with their profile
-pictures, and enter their password (or type a name, or use a Quick Connect
-code). Like Jellyfin's login screen, that list is shown to anyone who opens
-the page; hide someone from it in Jellyfin (the user's "Hide this user from
-login screens") to leave them out here too. Signed in, they search for a
-movie or show and press **Get it**; for a show they pick the seasons. The
-page shows what they asked for, with its progress, and below it the rest of
-the library. A show's **Seasons** (on its
-card, or in search results once it is in the library) lists every season and
-where it stands, and edits them at any time, also while they are wanted or
-downloading: **Get** asks for a season nobody asked for yet, **Remove** takes
-one out again.
+**Without an app.** For someone who doesn't use a Seerr app, send them
+`http://host:8080/signin/`. They sign in with their Jellyfin account (see
+[Signing in with Jellyfin accounts](#signing-in-with-jellyfin-accounts) for
+the ways in) and use the web UI as a member: what they asked for comes first
+in the library, under For you, with how much of their space it takes; they
+search for a movie or show and press **Get it**, picking a show's seasons;
+and on a title's page they ask for more seasons, **Remove** what only they
+asked for, or **Withdraw** from what someone else wants too. Each says first
+what happens to the files.
 
 They can remove a movie, a show or a season, files and all, that only they
 asked for: not what you, or an admin, added or asked for more of in the web
-UI, nor what someone else requested too. Jellyfin admins can remove anything
-there.
-Removing asks Jellyfin first, as deleting files does below. Everything in
-the library before this was kept counts as yours, and also as asked for by
-whoever had requested it. The page uses the same sign-in and rights as the
-Seerr API, and nothing of the web UI's own API, so it needs neither
-your password nor OIDC. While requests are on, the password page links to
-it. [Signing in with Jellyfin accounts](#signing-in-with-jellyfin-accounts)
-makes it the way in to all of unified.
+UI, nor what someone else requested too; from that they can withdraw.
+Jellyfin admins can remove anything. Removing asks Jellyfin first, as
+deleting files does below. Everything in the library before this was kept
+counts as yours, and also as asked for by whoever had requested it.
+
+This works whichever way you sign in yourself: with the password or OIDC as
+the way in, people who sign in with Jellyfin on the sign-in page still get
+the web UI as members (Jellyfin's admins among them too, as you chose
+another way in for admins), and the password page links to the sign-in
+page. [Signing in with Jellyfin accounts](#signing-in-with-jellyfin-accounts)
+makes the sign-in page the way in to all of unified.
 
 **Space limits.** Under Settings → Jellyfin each person can be given a space
 limit in GB (there is no default; blank is no limit). Jellyfin's admins have
 none, whatever is set. Every season they asked for counts in full, also when
-someone else wants it too, and so do its downloads while they run. The
-requests page shows how much they use. At the limit they can't ask for
+someone else wants it too, and so do its downloads while they run, until they
+withdraw from it, which frees the space at once. The
+web UI shows them how much they use. At the limit they can't ask for
 anything new (through the page, the web UI or a Seerr app), and what only
 they, and others at their limits, want waits: unified doesn't search for it
-or grab it until they remove something. What you or an admin want too never
+or grab it until they remove or withdraw from something. What you or an admin want too never
 waits. The people table shows what each person takes.
 
 **Staying in step with Jellyfin.** A sign-in lasts 30 days, but once an hour
@@ -858,7 +871,7 @@ Layout:
                            RSS, downloads, seeding, queue, storage, hooks
     internal/server        the web UI's JSON API, the Seerr-compatible API,
                            OIDC and password sign-in, Jellyfin sync, subtitles,
-                           lists, the requests page and space limits
+                           lists, members' rights and space limits
     internal/library       adding to the library, scanning, quality rules,
                            backing off indexers that fail
     internal/password      password hashing

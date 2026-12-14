@@ -54,6 +54,8 @@ func privateHost(host string) bool {
 // whom a request comes from (withViewer):
 //   - signing in with Jellyfin accounts, everyone signed in with one, and
 //     with the password if one is kept (see jellyfinGate);
+//   - otherwise too, with requests on, people signed in with Jellyfin on the
+//     sign-in page, as members, beside the owner's way in (asMember);
 //   - with OIDC set up, whom it signed in;
 //   - with allow_no_password, everyone, as something in front decides;
 //   - with a password, a browser signed in with it, or a script sending it
@@ -78,6 +80,9 @@ func (s *server) requireLogin(next http.Handler) http.Handler {
 				next.ServeHTTP(w, withViewer(r, ownerViewer(viaOIDC, name)))
 				return
 			}
+			if s.asMember(w, r, next) {
+				return
+			}
 			signInNeeded(w, r, "oidc", "auth/login")
 			return
 		}
@@ -88,6 +93,9 @@ func (s *server) requireLogin(next http.Handler) http.Handler {
 		}
 		switch login.Mode {
 		case store.LoginPassword:
+			if _, _, basic := r.BasicAuth(); !basic && !s.passwordSession(r) && s.asMember(w, r, next) {
+				return
+			}
 			if s.passwordSignedIn(w, r, login.Hash) {
 				next.ServeHTTP(w, withViewer(r, ownerViewer(viaPassword, "")))
 			}
@@ -111,7 +119,25 @@ func (s *server) requireLogin(next http.Handler) http.Handler {
 	})
 }
 
-// jellyfinGate lets in everyone signed in with Jellyfin as on the requests
+// asMember lets in, as a member, someone signed in with Jellyfin on the
+// sign-in page while Jellyfin accounts are not the way in to all of
+// unified: whatever Jellyfin makes them, they may use only what members may
+// (roles.go), as the owner chose another way in for admins. It reports
+// whether it let them in; without such a sign-in it answers nothing.
+func (s *server) asMember(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
+	if s.conf.Get().JellyfinURL == "" {
+		return false
+	}
+	u, err := s.member(r)
+	if err != nil {
+		return false
+	}
+	u.Admin = false
+	next.ServeHTTP(w, withViewer(r, viewer{User: u, Via: viaJellyfin}))
+	return true
+}
+
+// jellyfinGate lets in everyone signed in with Jellyfin on the sign-in
 // page: its admins to all of the web UI, everyone else as members, with
 // what rights gives them. Without a Jellyfin sign-in, or beside a member's,
 // the password signs in, if one is kept.
@@ -135,7 +161,7 @@ func (s *server) jellyfinGate(w http.ResponseWriter, r *http.Request, next http.
 		}
 	}
 	if err != nil {
-		signInNeeded(w, r, "jellyfin", "requests/")
+		signInNeeded(w, r, "jellyfin", "signin/")
 		return
 	}
 	// Signed in, but not as an admin.
@@ -446,11 +472,11 @@ func (s *server) passwordForm(w http.ResponseWriter, code int, problem string) {
 <button>Sign in</button>
 </form>`
 	// Someone who only asks for things to watch has no password, but a
-	// Jellyfin account, which the requests page signs in with.
+	// Jellyfin account, which the sign-in page signs in with.
 	if s.jellyfinSignIn() {
-		body += `<p class="muted"><a href="../requests/">Sign in with your Jellyfin account instead</a>.</p>`
+		body += `<p class="muted"><a href="../signin/">Sign in with your Jellyfin account instead</a>.</p>`
 	} else if s.conf.Get().JellyfinURL != "" {
-		body += `<p class="muted">Here to ask for something to watch? <a href="../requests/">Sign in with your Jellyfin account</a>.</p>`
+		body += `<p class="muted">Here to ask for something to watch? <a href="../signin/">Sign in with your Jellyfin account</a>.</p>`
 	}
 	page(w, code, "Sign in to unified", body)
 }

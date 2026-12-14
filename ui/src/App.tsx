@@ -6,17 +6,19 @@ import {
   CalendarDays,
   Compass,
   Library as LibraryIcon,
+  LogOut,
   Search,
   Search as SearchIcon,
   Settings as SettingsIcon,
   X,
 } from 'lucide-react'
-import { api } from './api'
-import { Poster } from './components'
+import { api, type Me } from './api'
+import { Poster, Spinner } from './components'
 import { ConfirmProvider } from './confirm'
 import { useData, usePageTitle } from './hooks'
 import { href, navigate, useRoute } from './router'
 import { StatusContext, useStatus } from './status'
+import { MeContext, useMe } from './me'
 import Library from './pages/Library'
 import MediaPage from './pages/Media'
 import Add from './pages/Add'
@@ -52,6 +54,9 @@ const TAB_OF: Record<string, string> = {
   settings: '/settings',
 }
 
+// Pages for admins alone: members are told so rather than shown a page that can't load.
+const ADMINS_ONLY = new Set(['releases', 'settings', 'scan'])
+
 // Addresses from before the tabs were merged, kept working.
 const MOVED: Record<string, string> = {
   downloads: '/activity',
@@ -59,7 +64,36 @@ const MOVED: Record<string, string> = {
   storage: '/settings/storage',
 }
 
+/**
+ * Who is signed in comes first: what the app shows, and which of the API it
+ * asks, depends on whether they are an admin or a member.
+ */
 export default function App() {
+  const me = useData(api.me, [], 60000)
+  if (!me.data) {
+    return (
+      <main>
+        {me.error ? (
+          <div className="offline" role="alert">
+            Can't reach unified: {me.error}{' '}
+            <button type="button" className="link" onClick={me.reload}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          <Spinner label="Loading…" />
+        )}
+      </main>
+    )
+  }
+  return (
+    <MeContext.Provider value={{ me: me.data, reload: me.reload }}>
+      <Shell me={me.data} />
+    </MeContext.Provider>
+  )
+}
+
+function Shell({ me }: { me: Me }) {
   const route = useRoute()
   const status = useData(api.status, [], 3000)
   const [section] = route.parts
@@ -76,7 +110,10 @@ export default function App() {
   useEffect(() => setSearching(false), [route.parts.join('/')])
 
   let page
-  switch (section) {
+  switch (!me.admin && section && ADMINS_ONLY.has(section) ? 'admins-only' : section) {
+    case 'admins-only':
+      page = <AdminsOnly />
+      break
     case undefined:
       page = <Library params={route.params} />
       break
@@ -114,6 +151,7 @@ export default function App() {
   const active = status.data?.status.active.length ?? 0
   const lowSpace = status.data?.status.disk.low ?? false
   const current = TAB_OF[section ?? '']
+  const visibleTabs = me.admin ? TABS : TABS.filter((t) => t.to !== '/settings')
   const main = useRef<HTMLElement>(null)
   const tabs = useRef<HTMLElement>(null)
   useTabMarker(tabs, current)
@@ -135,7 +173,7 @@ export default function App() {
               onClose={() => setSearching(false)}
             />
             <div className="masthead-status">
-              <VpnStatus />
+              {me.admin ? <VpnStatus /> : <Account />}
               <button
                 type="button"
                 className="search-toggle"
@@ -149,7 +187,7 @@ export default function App() {
           </div>
           <nav className="tabs" aria-label="Sections" ref={tabs}>
             <span className="tab-marker" aria-hidden="true" />
-            {TABS.map(({ to, label, icon: Icon }) => (
+            {visibleTabs.map(({ to, label, icon: Icon }) => (
               <a key={to} className="tab" href={href(to)} aria-current={current === to ? 'page' : undefined}>
                 <Icon size={22} strokeWidth={1.75} aria-hidden="true" />
                 {label}
@@ -163,7 +201,7 @@ export default function App() {
             ))}
             <div className="machine">
               <TransferRates />
-              <VpnStatus />
+              {me.admin ? <VpnStatus /> : <Account />}
             </div>
           </nav>
         </header>
@@ -259,6 +297,44 @@ function usePageFade(main: RefObject<HTMLElement | null>, path: string) {
   }, [path])
 }
 
+/** A page only admins may open, opened by a member. */
+function AdminsOnly() {
+  usePageTitle('For admins')
+  return (
+    <div className="empty">
+      <h2>This page is for whoever runs unified</h2>
+      <p>Only Jellyfin's admins can open it. Everything you can ask for is in the library, search and Discover.</p>
+      <div className="actions">
+        <a className="button" href={href('/')}>
+          Go to the library
+        </a>
+      </div>
+    </div>
+  )
+}
+
+/** Who is signed in, and a way out: for members, who have no settings to sign out from. */
+function Account() {
+  const me = useMe()
+  const [busy, setBusy] = useState(false)
+  const signOut = async () => {
+    setBusy(true)
+    await api.signOut().catch(() => undefined)
+    window.location.href = 'signin/'
+  }
+  return (
+    <span className="account">
+      <span className="account-name" title={`Signed in as ${me.name}`}>
+        {me.name}
+      </span>
+      <button type="button" className="button quiet small" onClick={signOut} disabled={busy} aria-label={`Sign out ${me.name}`}>
+        <LogOut size={16} aria-hidden="true" />
+        <span className="account-out">Sign out</span>
+      </button>
+    </span>
+  )
+}
+
 function NotFound() {
   usePageTitle('Not found')
   return (
@@ -279,6 +355,7 @@ function NotFound() {
  * shows, and offers to look up the title on TMDB to add something new.
  */
 function SearchBox(props: { query: string; open: boolean; onOpen: () => void; onClose: () => void }) {
+  const admin = useMe().admin
   const [query, setQuery] = useState(props.query)
   const input = useRef<HTMLInputElement>(null)
   const onOpen = useRef(props.onOpen)
@@ -389,8 +466,8 @@ function SearchBox(props: { query: string; open: boolean; onOpen: () => void; on
           setOpen(true)
         }}
         onKeyDown={onKey}
-        placeholder="Search your library or add a title…"
-        aria-label="Search your library"
+        placeholder={admin ? 'Search your library or add a title…' : 'Search the library or ask for a title…'}
+        aria-label={admin ? 'Search your library' : 'Search the library'}
         role="combobox"
         aria-expanded={open}
         aria-controls="search-menu"
@@ -414,14 +491,14 @@ function SearchBox(props: { query: string; open: boolean; onOpen: () => void; on
           )}
           {matches.length === 0 && (
             <li className="search-empty">
-              {library.data?.length === 0 ? 'Your library is empty.' : 'Nothing in your library matches.'}
+              {library.data?.length === 0 ? (admin ? 'Your library is empty.' : 'The library is empty.') : admin ? 'Nothing in your library matches.' : 'Nothing in the library matches.'}
             </li>
           )}
           {q && (
             <>
               <li className="search-sep" aria-hidden="true" />
-              {option(matches.length, <>Find movies matching “{q}” to add</>, 'search-add')}
-              {option(matches.length + 1, <>Find shows matching “{q}” to add</>, 'search-add')}
+              {option(matches.length, <>Find movies matching “{q}”{admin ? ' to add' : ' to ask for'}</>, 'search-add')}
+              {option(matches.length + 1, <>Find shows matching “{q}”{admin ? ' to add' : ' to ask for'}</>, 'search-add')}
             </>
           )}
         </ul>
@@ -443,8 +520,10 @@ const today = () => new Date().toLocaleDateString('en-GB', { weekday: 'long', da
 /** Today's date and today's news: what arrived, and what is on its way. */
 function Dateline({ downloading }: { downloading: number }) {
   const status = useStatus()
+  const admin = useMe().admin
   const arrived = status?.arrivedToday ?? 0
-  const news = arrived > 0 || downloading > 0 || !!status?.status.vpnError
+  const vpnDown = admin && !!status?.status.vpnError
+  const news = arrived > 0 || downloading > 0 || vpnDown
   return (
     <span className={`dateline${news ? ' has-news' : ''}`}>
       {today()}
@@ -464,7 +543,7 @@ function Dateline({ downloading }: { downloading: number }) {
           </a>
         </>
       )}
-      {status?.status.vpnError && (
+      {vpnDown && (
         <>
           {' · '}
           <a className="alarm" href={href('/activity')}>
@@ -472,7 +551,7 @@ function Dateline({ downloading }: { downloading: number }) {
           </a>
         </>
       )}
-      {arrived === 0 && downloading === 0 && !status?.status.vpnError && ' · TV & film'}
+      {arrived === 0 && downloading === 0 && !vpnDown && ' · TV & film'}
     </span>
   )
 }

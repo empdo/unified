@@ -21,9 +21,10 @@ export default function JellyfinTab(props: {
         hint="Apps made for Seerr or Jellyseerr, such as mako and Streamyfin, can search and request movies and shows here."
       >
         <p className="small">
-          Jellyfin's users sign in to request, as they would in Seerr; Jellyfin admins can also withdraw requests. Without
-          an app, they can use the simple page at <a href="requests/">/requests</a>. Below, each person can be given a
-          space limit.
+          Jellyfin's users sign in to request, as they would in Seerr, and can withdraw what someone else wants too;
+          Jellyfin admins can withdraw any request. Without an app, they sign in to unified itself at{' '}
+          <a href="signin/">/signin</a>, and see the library, ask for things and follow them as they download, without
+          the settings or the machinery. Below, each person can be given a space limit.
         </p>
         <UserLimits />
       </Section>

@@ -1,6 +1,8 @@
 import { Check, Circle } from 'lucide-react'
 import { useRef, type CSSProperties } from 'react'
-import { api, type FrontStory, type MediaSummary, type Progress } from '../api'
+import { api, type FrontStory, type LibraryEntry, type MediaSummary, type Progress } from '../api'
+import { OutOfSpace, SpaceMeter } from '../asking'
+import { useMe, useMember } from '../me'
 import { Busy, Notice, Poster, ProgressBar, Spinner, Stack, StateBadge, stuckReason } from '../components'
 import { DiskWarning } from '../disk'
 import { num, plural, rate, timeLeft } from '../format'
@@ -11,10 +13,15 @@ import { useActiveByMedia, useStatus } from '../status'
 
 export default function Library({ params }: { params: URLSearchParams }) {
   usePageTitle('Library')
+  const me = useMe()
   const library = useData(api.library, [], 10000)
   const front = useData(api.frontPage, [], 30000)
   const status = useStatus()
   const all = library.data ?? []
+  // Someone signed in with their own Jellyfin account sees what they asked
+  // for first; the owner's is the whole library, which needs no section.
+  const split = me.via === 'jellyfin'
+  const rest = split ? all.filter((m) => !m.mine) : all
 
   // The setup list, the Now strip and the front page sit above the shelf, and
   // whether each shows is known only once its data is in; the page is laid
@@ -28,27 +35,76 @@ export default function Library({ params }: { params: URLSearchParams }) {
 
   return (
     <div className="library" data-enter={entering || undefined}>
-      <Setup />
-      <DiskWarning />
+      {me.admin && <Setup />}
+      {me.admin && <DiskWarning />}
+      <OutOfSpace />
       <Now titles={new Map(all.map((m) => [m.id, m.title]))} wanted={all.reduce((n, m) => n + (m.counts.wanted ?? 0), 0)} />
       <FrontPage stories={front.data ?? []} />
       {library.error && <Notice kind="error">{library.error}</Notice>}
-      {library.data?.length === 0 && (
-        <div className="empty">
-          <h2>Your library is empty</h2>
-          <p>Search for a movie or show at the top of the page, browse what's popular, or import what is already in your movie and TV folders.</p>
-          <div className="actions">
-            <a className="button ink" href={href('/discover')}>
-              Browse Discover
-            </a>
-            <a className="button" href={href('/scan')}>
-              Find files on disk
-            </a>
+      {split && <ForYou mine={all.filter((m) => m.mine)} reload={library.reload} />}
+      {library.data?.length === 0 &&
+        (me.admin ? (
+          <div className="empty">
+            <h2>Your library is empty</h2>
+            <p>Search for a movie or show at the top of the page, browse what's popular, or import what is already in your movie and TV folders.</p>
+            <div className="actions">
+              <a className="button ink" href={href('/discover')}>
+                Browse Discover
+              </a>
+              <a className="button" href={href('/scan')}>
+                Find files on disk
+              </a>
+            </div>
           </div>
-        </div>
-      )}
-      {all.length > 0 && <Shelf all={all} params={params} reload={library.reload} />}
+        ) : null)}
+      {rest.length > 0 && <Shelf all={rest} params={params} reload={library.reload} title={split ? 'From everyone else' : 'Library'} />}
     </div>
+  )
+}
+
+/**
+ * What the viewer asked for with their Jellyfin account, before the rest of
+ * the library, in the shelf's order: what can be watched first. Empty, it
+ * says how to ask for something.
+ */
+function ForYou({ mine, reload }: { mine: LibraryEntry[]; reload: () => void }) {
+  const member = useMember()
+  const active = useActiveByMedia()
+  const shown = mine
+    .map((m) => ({ media: m, downloads: active.get(m.id) ?? [], state: shelfState(m, active.get(m.id) ?? []) }))
+    .sort((a, b) => shelfRank(a) - shelfRank(b))
+  return (
+    <section className="for-you" aria-labelledby="for-you-title">
+      <div className="section-head enter">
+        <h2 id="for-you-title">For you</h2>
+        {shown.length > 0 && (
+          <span className="count">
+            <CountUp value={shown.length} />
+          </span>
+        )}
+      </div>
+      <div className="for-you-intro enter">
+        <p className="section-intro">
+          {member ? "What you've asked for." : "What you've asked for with your Jellyfin account."}
+          {shown.length === 0 &&
+            ` Nothing yet: search for a movie or show at the top of the page, or browse Discover, and ask for it. It shows up here while it downloads, and you can watch it in Jellyfin once it's ready.`}
+        </p>
+        <SpaceMeter />
+      </div>
+      {shown.length === 0 ? (
+        <div className="actions enter">
+          <a className="button" href={href('/discover')}>
+            Browse Discover
+          </a>
+        </div>
+      ) : (
+        <ul className="tgrid enter-each">
+          {shown.map((t) => (
+            <TicketCard key={t.media.id} media={t.media} downloads={t.downloads} state={t.state} reload={reload} />
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
@@ -85,6 +141,7 @@ function Setup() {
  * strip; when nothing runs, a single line saying so.
  */
 function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }) {
+  const member = useMember()
   const status = useStatus()
   const action = useAction()
   const settled = useSettled()
@@ -110,14 +167,16 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
         <p className="now-summary" aria-live="polite">
           {summary}
         </p>
-        <div className="now-search">
-          <span className="small">{action.error ?? 'Searches every 30 minutes'}</span>
-          <button className="button small" disabled={action.busy || !!search.current} onClick={() => action.run(api.searchNow)}>
-            <Busy on={action.busy} label="Starting…">
-              <Stack show={search.current ? 1 : 0}>{['Search now', 'Searching…']}</Stack>
-            </Busy>
-          </button>
-        </div>
+        {!member && (
+          <div className="now-search">
+            <span className="small">{action.error ?? 'Searches every 30 minutes'}</span>
+            <button className="button small" disabled={action.busy || !!search.current} onClick={() => action.run(api.searchNow)}>
+              <Busy on={action.busy} label="Starting…">
+                <Stack show={search.current ? 1 : 0}>{['Search now', 'Searching…']}</Stack>
+              </Busy>
+            </button>
+          </div>
+        )}
       </div>
       {!idle && (
         <ul className="now-items" data-settled={settled || undefined}>
@@ -131,13 +190,13 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
                   <div />
                 </div>
                 <span className="now-meta">
-                  {['Looking on the indexers', search.queued > 0 && `${num(search.queued)} more waiting`].filter(Boolean).join(' · ')}
+                  {[member ? 'Looking for it' : 'Looking on the indexers', search.queued > 0 && `${num(search.queued)} more waiting`].filter(Boolean).join(' · ')}
                 </span>
               </a>
             </li>
           )}
           {shown.map((p) => {
-            const stuck = stuckReason(p)
+            const stuck = member ? undefined : stuckReason(p)
             return (
               <li key={p.id} className="now-item">
                 <a href={href(`/media/${p.mediaId}`)}>
@@ -149,11 +208,13 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
                       </strong>
                     )}
                   </span>
-                  <span className="now-release" title={p.name}>
-                    {p.name}
-                  </span>
+                  {!member && (
+                    <span className="now-release" title={p.name}>
+                      {p.name}
+                    </span>
+                  )}
                   <ProgressBar percent={p.hasInfo ? p.percent : 0} live={p.rate > 0} label={`${titles.get(p.mediaId) ?? p.name} downloaded`} />
-                  <span className={`now-meta${stuck ? ' stuck' : ''}`}>{stuck ?? nowMeta(p)}</span>
+                  <span className={`now-meta${stuck ? ' stuck' : ''}`}>{stuck ?? nowMeta(p, member)}</span>
                 </a>
               </li>
             )
@@ -171,9 +232,9 @@ function Now({ titles, wanted }: { titles: Map<number, string>; wanted: number }
   )
 }
 
-function nowMeta(p: Progress): string {
-  if (!p.hasInfo) return `Starting · ${plural(p.peers, 'peer')}`
-  return [rate(p.rate), timeLeft(p.done, p.total, p.rate), plural(p.peers, 'peer')].filter(Boolean).join(' · ')
+function nowMeta(p: Progress, member: boolean): string {
+  if (!p.hasInfo) return member ? 'Starting' : `Starting · ${plural(p.peers, 'peer')}`
+  return [rate(p.rate), timeLeft(p.done, p.total, p.rate), !member && plural(p.peers, 'peer')].filter(Boolean).join(' · ')
 }
 
 /** The movies and shows that arrived last, laid out as a front page: a lead story and up to three more. */
@@ -300,7 +361,8 @@ function setParam(params: URLSearchParams, key: string, value: string, fallback:
 }
 
 /** Every movie and show as a ticket, filtered by state and kind. */
-function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearchParams; reload: () => void }) {
+function Shelf({ all, params, reload, title }: { all: MediaSummary[]; params: URLSearchParams; reload: () => void; title: string }) {
+  const admin = useMe().admin
   const active = useActiveByMedia()
   const filter = (params.get('state') ?? 'all') as ShelfState | 'all'
   const kind = params.get('kind') ?? 'all'
@@ -333,13 +395,15 @@ function Shelf({ all, params, reload }: { all: MediaSummary[]; params: URLSearch
   return (
     <section aria-labelledby="shelf-title">
       <div className="section-head enter shelf-head">
-        <h2 id="shelf-title">Library</h2>
+        <h2 id="shelf-title">{title}</h2>
         <span className="count">
           {plural(all.filter((m) => m.kind === 'movie').length, 'movie')} · {plural(all.filter((m) => m.kind === 'show').length, 'show')}
         </span>
-        <a className="section-link" href={href('/scan')}>
-          Import files already on disk
-        </a>
+        {admin && (
+          <a className="section-link" href={href('/scan')}>
+            Import files already on disk
+          </a>
+        )}
       </div>
       <div className="shelf-controls enter shelf-head">
         <div className="pills" role="group" aria-label="Show" ref={underline}>
@@ -434,6 +498,7 @@ function ticketMeta(m: MediaSummary): string {
  */
 function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: ShelfState; reload: () => void }) {
   const { media, downloads, state } = props
+  const admin = useMe().admin
   const action = useAction()
   // The running download, if any; a show whose downloads all wait for a slot is queued, not downloading.
   const p = downloads.find((d) => !d.position) ?? downloads[0]
@@ -482,12 +547,12 @@ function TicketCard(props: { media: MediaSummary; downloads: Progress[]; state: 
           ) : (
             <StateBadge state={state} label={ticketLabel(media, state, p)} percent={state === 'downloading' && p?.hasInfo ? p.percent : undefined} />
           )}
-          {media.kind === 'movie' && state === 'ignored' && (
+          {admin && media.kind === 'movie' && state === 'ignored' && (
             <button className="button quiet small" disabled={action.busy} onClick={() => want(true)}>
               <Busy on={action.busy}>Download</Busy>
             </button>
           )}
-          {media.kind === 'movie' && state === 'wanted' && (
+          {admin && media.kind === 'movie' && state === 'wanted' && (
             <button className="button quiet small" disabled={action.busy} onClick={() => want(false)}>
               <Busy on={action.busy}>Stop wanting</Busy>
             </button>

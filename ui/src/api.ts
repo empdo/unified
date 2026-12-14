@@ -157,6 +157,7 @@ export type HistoryEventKind =
   | 'removed'
   | 'seeded'
   | 'subtitle'
+  | 'withdrawn'
 
 export interface HistoryEvent {
   id: number
@@ -249,6 +250,41 @@ export interface FrontStory extends MediaSummary {
 /** An episode of a show in the library, with the show, for the calendar. */
 export interface CalendarEpisode extends Item {
   show: { id: number; title: string; poster: string }
+}
+
+/** Who is signed in to the web UI. */
+export interface Me {
+  /** Their users.id; 0 for the owner (the password, OIDC without Jellyfin accounts, or no sign-in). */
+  id: number
+  name: string
+  /** All of unified is theirs to use; members only what is for them. */
+  admin: boolean
+  via: 'jellyfin' | 'password' | 'oidc' | ''
+  /** For those signed in with Jellyfin, the space what they asked for takes; null for the owner. */
+  space: Space | null
+}
+
+/** Bytes the files of what someone asked for take, and may take (0: no limit). */
+export interface Space {
+  used: number
+  limit: number
+}
+
+/** What of a movie or show is the viewer's: what they asked for, and what they may remove or withdraw from. */
+export interface Yours {
+  /** They asked for some or all of it. */
+  mine: boolean
+  /** The seasons they asked for, numbered as the library numbers them. */
+  mySeasons: number[]
+  /** They may remove it, files and all: admins anything, members what only they asked for. */
+  canRemove: boolean
+  removableSeasons: number[]
+  /** Seasons they asked for that others want too: withdrawing keeps them for the others. */
+  withdrawableSeasons: number[]
+  /** Everything of it they asked for, others want too: they may withdraw from all of it. */
+  canWithdraw: boolean
+  /** For admins alone, who asked for any of it; the owner is id 0, with no name. */
+  requestedBy?: { id: number; name: string }[]
 }
 
 export interface MediaSummary {
@@ -348,7 +384,10 @@ export interface RequestUser {
   spaceUsed: number
 }
 
-export interface MediaDetail extends MediaSummary {
+/** A movie or show as the library lists it. */
+export type LibraryEntry = MediaSummary & Yours
+
+export interface MediaDetail extends MediaSummary, Yours {
   movie?: Item
   seasons: { number: number; episodes: Item[] }[]
   /** The latest search for its missing subtitles, while running and a while after. */
@@ -506,7 +545,7 @@ export interface Settings {
   transfer: Transfer
   passwordSet: boolean
   passwordFromEnv: boolean
-  /** People sign in with Jellyfin: its admins get all of unified, everyone else the requests page. */
+  /** People sign in with Jellyfin: its admins get all of unified, everyone else what members may. */
   jellyfinSignIn: boolean
   /** The OIDC provider the web UI signs in with; empty when the password is used. */
   oidcIssuer: string
@@ -565,7 +604,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   })
   // Signed out, or not set up yet: go to the page for it. The app is always
   // at its root, so these relative paths work under any prefix.
-  const signIn = { oidc: 'auth/login', password: 'auth/password', setup: 'auth/setup', jellyfin: 'requests/' }[
+  const signIn = { oidc: 'auth/login', password: 'auth/password', setup: 'auth/setup', jellyfin: 'signin/' }[
     res.status === 401 ? (res.headers.get('X-Unified-Login') ?? '') : ''
   ]
   if (signIn) {
@@ -575,7 +614,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (!res.ok) {
     let message = res.statusText
     try {
-      message = (await res.json()).error ?? message
+      const body = await res.json()
+      // The app's API says error; the Seerr API, message.
+      message = body.error ?? body.message ?? message
     } catch {
       // Not a JSON error body; keep the status text.
     }
@@ -592,6 +633,7 @@ const q = (params: Record<string, string | number | undefined>) => {
 }
 
 export const api = {
+  me: () => request<Me>('GET', 'api/me'),
   status: () => request<StatusResponse>('GET', 'api/status'),
   signOut: () => request<void>('POST', 'auth/logout'),
   itemSubtitles: (id: number) => request<ItemSubtitles>('GET', `api/items/${id}/subtitles`),
@@ -607,10 +649,22 @@ export const api = {
   findMediaSubtitles: (mediaId: number, only: { season?: number; item?: number } = {}) =>
     request<{ job: SubtitleJob | null; message?: string }>('POST', `api/media/${mediaId}/subtitles/find?${q(only)}`),
   subtitleJob: (mediaId: number) => request<{ job: SubtitleJob | null }>('GET', `api/media/${mediaId}/subtitles/job`),
-  library: () => request<MediaSummary[]>('GET', 'api/library'),
+  library: () => request<LibraryEntry[]>('GET', 'api/library'),
   media: (id: number) => request<MediaDetail>('GET', `api/media/${id}`),
   addMedia: (kind: Kind, tmdbId: number, wantAll: boolean, profile = '') =>
     request<{ id: number }>('POST', 'api/media', { kind, tmdbId, wantAll, profile }),
+  /** A member asking for a movie, or seasons of a show as TMDB numbers them (showSeasons). */
+  askFor: (kind: Kind, tmdbId: number, seasons?: number[]) =>
+    request<{ id: number }>('POST', 'api/media', { kind, tmdbId, wantAll: kind === 'movie', ...(seasons ? { seasons } : {}) }),
+  /** A show's seasons on TMDB, and which are wanted or in the library already, as asking for seasons numbers them. */
+  showSeasons: (tmdbId: number) => request<ShowSeasons>('GET', `api/v1/tv/${tmdbId}`),
+  /** Removes a season of a show, files and all (members: only one they alone asked for). */
+  removeSeason: (id: number, season: number) => request<void>('DELETE', `api/media/${id}/seasons/${season}`),
+  /** Takes back the viewer's request for everything of it others want too; nothing is deleted. */
+  withdraw: (id: number) => request<{ done: 'withdrawn' }>('DELETE', `api/media/${id}/request`),
+  /** Takes back the viewer's request for a season others want too; nothing is deleted. */
+  withdrawSeason: (id: number, season: number) =>
+    request<{ done: 'withdrawn' }>('DELETE', `api/media/${id}/seasons/${season}/request`),
   profiles: () => request<Profile[]>('GET', 'api/profiles'),
   setProfile: (mediaId: number, profile: string) => request<void>('PUT', `api/media/${mediaId}/profile`, { profile }),
   /** Wants files in the library again in the profile's best resolution; they stay until replaced. */
@@ -668,6 +722,12 @@ export const api = {
     request<SyncResult>('POST', 'api/lists', { kind, source, want }),
   removeList: (id: number) => request<void>('DELETE', `api/lists/${id}`),
   syncList: (id: number) => request<SyncResult>('POST', `api/lists/${id}/sync`),
+}
+
+/** A show's seasons as the Seerr API lists them; status 1 is neither wanted nor in the library. */
+export interface ShowSeasons {
+  seasons: { seasonNumber: number; name: string; episodeCount: number; airDate?: string | null }[]
+  mediaInfo?: { id: number; seasons: { seasonNumber: number; status: number }[] } | null
 }
 
 /** Whether a Jellyfin address and API key work, and where Jellyfin has unified's folders. */

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,100 +15,106 @@ import (
 	"unified/internal/store"
 )
 
-type memberList struct {
-	Mine, Others []memberTitle
-}
-
-// The requests page and the files it loads open without the web UI's
-// password; the app and its API do not.
-func TestRequestsPageOpen(t *testing.T) {
+// The sign-in page and the files it loads open without the web UI's
+// password; the app and its API do not. Links to the requests page, which
+// the app took over, go to the sign-in page.
+func TestSignInPageOpen(t *testing.T) {
 	s, h := newTestServer(t, "hunter2")
 	for path, want := range map[string]int{
-		"/requests/":     200,
-		"/requests":      301,
-		"/assets/app.js": 200,
-		"/assets/":       404,
-		"/":              302,
-		"/api/library":   401,
+		"/signin/":              200,
+		"/signin":               301,
+		"/requests":             301,
+		"/requests/":            301,
+		"/requests/index.html":  301,
+		"/requests/assets/a.js": 301,
+		"/assets/app.js":        200,
+		"/assets/":              404,
+		"/":                     302,
+		"/api/library":          401,
 	} {
 		if got := do(h, "GET", path, "", "").Code; got != want {
 			t.Errorf("GET %s: %d, want %d", path, got, want)
 		}
 	}
-	if body := do(h, "GET", "/requests/", "", "").Body.String(); !strings.Contains(body, "<title>Requests</title>") {
-		t.Errorf("requests page: %s", body)
+	if body := do(h, "GET", "/signin/", "", "").Body.String(); !strings.Contains(body, "<title>Sign in</title>") {
+		t.Errorf("sign-in page: %s", body)
+	}
+	for path, want := range map[string]string{
+		"/requests":             "signin/",
+		"/requests/":            "../signin/",
+		"/requests/index.html":  "../signin/",
+		"/requests/assets/a.js": "../../signin/",
+	} {
+		if got := do(h, "GET", path, "", "").Header().Get("Location"); got != want {
+			t.Errorf("GET %s goes to %q, want %q", path, got, want)
+		}
 	}
 	// The password page points there only while requests are on.
 	s.conf.Update(func(c *config.Config) error { c.JellyfinURL = ""; return nil })
-	if body := do(h, "GET", "/auth/password", "", "").Body.String(); strings.Contains(body, "requests/") {
-		t.Errorf("password page links to requests without Jellyfin: %s", body)
+	if body := do(h, "GET", "/auth/password", "", "").Body.String(); strings.Contains(body, "signin/") {
+		t.Errorf("password page links to the sign-in page without Jellyfin: %s", body)
 	}
 	_, h = newSeerrServer(t)
-	if body := do(h, "GET", "/auth/password", "", "").Body.String(); !strings.Contains(body, `href="../requests/"`) {
-		t.Errorf("password page doesn't link to requests: %s", body)
+	if body := do(h, "GET", "/auth/password", "", "").Body.String(); !strings.Contains(body, `href="../signin/"`) {
+		t.Errorf("password page doesn't link to the sign-in page: %s", body)
 	}
 }
 
-func TestMemberLibrary(t *testing.T) {
-	s, h := newSeerrServer(t)
-	bob := signIn(t, h, false)
-	var l memberList
-	bob.json("GET", "/api/v1/unified/library", "", 200, &l)
-	if len(l.Mine)+len(l.Others) != 0 {
-		t.Fatalf("empty library: %+v", l)
+// With the password as the way in, people who sign in with Jellyfin on the
+// sign-in page use the web UI as members, admins in Jellyfin too; the
+// password still signs in as the owner.
+func TestMembersBesidePassword(t *testing.T) {
+	s, h, _ := newSeerrServerJF(t, "jfkey")
+	bob, alice := signIn(t, h, false), signIn(t, h, true)
+	anon := &client{t: t, h: h}
+	var o struct{ Front, OIDC, Password, OwnerSSO bool }
+	anon.json("GET", "/api/v1/unified/signin", "", 200, &o)
+	if o.Front || o.OIDC || !o.Password || o.OwnerSSO {
+		t.Errorf("sign-in options: %+v", o)
 	}
 
-	// The owner adds the movie; bob asks for the show.
-	if w := do(h, "POST", "/api/media", `{"kind":"movie","tmdbId":603,"wantAll":true}`, "hunter2"); w.Code != 200 {
-		t.Fatalf("owner adds: %d %s", w.Code, w.Body)
-	}
-	var req seerrRequestOut
-	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":100,"seasons":[1]}`, 201, &req)
-	bob.json("GET", "/api/v1/unified/library", "", 200, &l)
-	if len(l.Mine) != 1 || l.Mine[0].TMDBID != 100 || l.Mine[0].State != "looking" || !l.Mine[0].CanRemove || l.Mine[0].Total != 2 {
-		t.Errorf("mine: %+v", l.Mine)
-	}
-	if len(l.Others) != 1 || l.Others[0].TMDBID != 603 || l.Others[0].CanRemove {
-		t.Errorf("others: %+v", l.Others)
-	}
-
-	// An episode in: partly there; both: ready.
-	items, _ := s.st.Items(req.ID)
-	var wanted []store.Item
-	for _, it := range items {
-		if it.State == store.Wanted {
-			wanted = append(wanted, it)
+	for _, c := range []*client{bob, alice} {
+		var me meView
+		webJSON(t, c, "GET", "/api/me", "", 200, &me)
+		if me.Admin || me.Via != viaJellyfin || me.ID != sessionUser(t, s, c).ID {
+			t.Errorf("me: %+v", me)
+		}
+		if w := web(c, "GET", "/api/library", ""); w.Code != 200 {
+			t.Errorf("library: %d", w.Code)
+		}
+		if w := web(c, "GET", "/api/settings", ""); w.Code != 403 {
+			t.Errorf("settings: %d", w.Code)
+		}
+		if w := c.do("GET", "/", ""); w.Code != 200 {
+			t.Errorf("app: %d %q", w.Code, w.Header().Get("Location"))
 		}
 	}
-	s.st.SetImported(wanted[0].ID, "/tv/1.mkv")
-	bob.json("GET", "/api/v1/unified/library", "", 200, &l)
-	if l.Mine[0].State != "partly" || l.Mine[0].Have != 1 {
-		t.Errorf("one of two in: %+v", l.Mine[0])
+	var me meView
+	json.Unmarshal(do(h, "GET", "/api/me", "", "hunter2").Body.Bytes(), &me)
+	if !me.Admin || me.ID != store.Owner {
+		t.Errorf("password: %+v", me)
 	}
-	s.st.SetImported(wanted[1].ID, "/tv/2.mkv")
-	bob.json("GET", "/api/v1/unified/library", "", 200, &l)
-	if l.Mine[0].State != "ready" || l.Mine[0].Have != 2 {
-		t.Errorf("both in: %+v", l.Mine[0])
+	// Without a sign-in, the owner's.
+	if w := anon.do("GET", "/", ""); w.Code != 302 || w.Header().Get("Location") != "auth/password" {
+		t.Errorf("app before signing in: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := anon.do("GET", "/api/library", ""); w.Code != 401 || w.Header().Get("X-Unified-Login") != "password" {
+		t.Errorf("API before signing in: %d %q", w.Code, w.Header().Get("X-Unified-Login"))
+	}
+	// Without Jellyfin there are no members.
+	s.conf.Update(func(c *config.Config) error { c.JellyfinURL = ""; return nil })
+	if w := web(bob, "GET", "/api/library", ""); w.Code != 401 {
+		t.Errorf("without Jellyfin: %d", w.Code)
 	}
 }
 
 func TestMemberRemove(t *testing.T) {
-	s, h, jf := newSeerrServerJF(t, "jfkey")
-	bob, alice := signIn(t, h, false), signIn(t, h, true)
+	s, h, jf, bob, alice := membersServer(t)
 	remove := func(c *client, id int64, want int) {
 		t.Helper()
-		c.json("DELETE", "/api/v1/unified/media/"+strconv.FormatInt(id, 10), "", want, nil)
+		webJSON(t, c, "DELETE", "/api/media/"+strconv.FormatInt(id, 10), "", want, nil)
 	}
-	canRemove := func(c *client, id int64) bool {
-		var l memberList
-		c.json("GET", "/api/v1/unified/library", "", 200, &l)
-		for _, t := range append(l.Mine, l.Others...) {
-			if t.ID == id {
-				return t.CanRemove
-			}
-		}
-		return false
-	}
+	canRemove := func(c *client, id int64) bool { return libraryOf(t, c)[id].CanRemove }
 
 	// What bob's request brought in, bob may remove, files and all.
 	var movie seerrRequestOut
@@ -143,7 +150,7 @@ func TestMemberRemove(t *testing.T) {
 	}
 	remove(alice, show.ID, 204)
 
-	// What the owner added, or wanted more of in the web UI, is not his.
+	// What the owner added, or wanted more of, is not his.
 	if w := do(h, "POST", "/api/media", `{"kind":"movie","tmdbId":603}`, "hunter2"); w.Code != 200 {
 		t.Fatalf("owner adds: %d %s", w.Code, w.Body)
 	}
@@ -171,50 +178,22 @@ func TestMemberRemove(t *testing.T) {
 	}
 }
 
-// seasonOf finds a season of a title in what the requests page lists.
-func seasonOf(t *testing.T, c *client, id int64, n int) (memberTitle, *memberSeason) {
-	t.Helper()
-	var l memberList
-	c.json("GET", "/api/v1/unified/library", "", 200, &l)
-	for _, m := range append(l.Mine, l.Others...) {
-		if m.ID != id {
-			continue
-		}
-		for i := range m.Seasons {
-			if m.Seasons[i].Number == n {
-				return m, &m.Seasons[i]
-			}
-		}
-		return m, nil
-	}
-	t.Fatalf("title %d not listed", id)
-	return memberTitle{}, nil
-}
-
 func TestMemberSeasons(t *testing.T) {
-	s, h, _ := newSeerrServerJF(t, "jfkey")
-	bob := signIn(t, h, false)
+	s, h, _, bob, _ := membersServer(t)
 	var show seerrRequestOut
 	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":100,"seasons":[1]}`, 201, &show)
-	path := "/api/v1/unified/media/" + strconv.FormatInt(show.ID, 10) + "/seasons/"
+	path := "/api/media/" + strconv.FormatInt(show.ID, 10) + "/seasons/"
 
 	// The owner wants season 2 as well: bob's season 1 stays his to remove,
 	// season 2 and the whole show are not.
-	if w := do(h, "POST", "/api/media/"+strconv.FormatInt(show.ID, 10)+"/seasons/2", `{"want":true}`, "hunter2"); w.Code != 204 {
+	if w := do(h, "POST", path+"2", `{"want":true}`, "hunter2"); w.Code != 204 {
 		t.Fatalf("owner wants season 2: %d %s", w.Code, w.Body)
 	}
-	title, one := seasonOf(t, bob, show.ID, 1)
-	_, two := seasonOf(t, bob, show.ID, 2)
-	if one == nil || !one.Asked || !one.CanRemove || one.State != "looking" || one.Total != 2 {
-		t.Errorf("season 1: %+v", one)
+	e := libraryOf(t, bob)[show.ID]
+	if e.CanRemove || !slices.Equal(e.MySeasons, []int{1}) || !slices.Equal(e.RemovableSeasons, []int{1}) {
+		t.Errorf("bob's seasons: %+v", e)
 	}
-	if two == nil || two.Asked || two.CanRemove {
-		t.Errorf("season 2: %+v", two)
-	}
-	if title.CanRemove {
-		t.Error("bob may remove the whole show")
-	}
-	bob.json("DELETE", path+"2", "", 403, nil)
+	webJSON(t, bob, "DELETE", path+"2", "", 403, nil)
 
 	// Removing season 1 deletes its files and stops wanting it.
 	items, _ := s.st.Items(show.ID)
@@ -226,7 +205,7 @@ func TestMemberSeasons(t *testing.T) {
 			s.st.SetImported(it.ID, file)
 		}
 	}
-	bob.json("DELETE", path+"1", "", 204, nil)
+	webJSON(t, bob, "DELETE", path+"1", "", 204, nil)
 	if _, err := os.Stat(file); err == nil {
 		t.Error("the season's file is still there")
 	}
@@ -236,38 +215,37 @@ func TestMemberSeasons(t *testing.T) {
 			t.Errorf("season 1 after removing it: %+v", it)
 		}
 	}
-	if _, s1 := seasonOf(t, bob, show.ID, 1); s1 == nil || s1.State != "" || s1.Asked || s1.CanRemove || s1.NotWanted != 2 {
-		t.Errorf("season 1 after removing it: %+v", s1)
+	if e := libraryOf(t, bob)[show.ID]; e.Mine || len(e.RemovableSeasons) != 0 {
+		t.Errorf("after removing season 1: %+v", e)
 	}
-	bob.json("DELETE", path+"1", "", 404, nil)
+	webJSON(t, bob, "DELETE", path+"1", "", 404, nil)
 
-	// He can ask for it again from the show's seasons, once.
-	bob.json("POST", path+"1", "", 204, nil)
-	bob.json("POST", path+"1", "", 409, nil)
-	bob.json("POST", path+"9", "", 404, nil)
-	if _, s1 := seasonOf(t, bob, show.ID, 1); s1 == nil || s1.State != "looking" || !s1.Asked || !s1.CanRemove || s1.NotWanted != 0 {
-		t.Errorf("season 1 asked for again: %+v", s1)
+	// He can ask for it again, once.
+	webJSON(t, bob, "POST", path+"1", `{"want":true}`, 204, nil)
+	webJSON(t, bob, "POST", path+"1", `{"want":true}`, 409, nil)
+	webJSON(t, bob, "POST", path+"9", `{"want":true}`, 404, nil)
+	if e := libraryOf(t, bob)[show.ID]; !e.Mine || !slices.Equal(e.MySeasons, []int{1}) || !slices.Equal(e.RemovableSeasons, []int{1}) {
+		t.Errorf("season 1 asked for again: %+v", e)
 	}
 	// Season 2, which the owner wants, he can't get more of, nor remove.
-	bob.json("POST", path+"2", "", 409, nil)
+	webJSON(t, bob, "POST", path+"2", `{"want":true}`, 409, nil)
 
 	// A show of his alone goes from the library with its last season.
 	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":"all"}`, 201, &show)
-	path = "/api/v1/unified/media/" + strconv.FormatInt(show.ID, 10) + "/seasons/1"
-	bob.json("DELETE", path, "", 204, nil)
+	webJSON(t, bob, "DELETE", "/api/media/"+strconv.FormatInt(show.ID, 10)+"/seasons/1", "", 204, nil)
 	if _, err := s.st.Media(show.ID); err == nil {
 		t.Error("a show with nothing left is still in the library")
 	}
 }
 
 func TestMemberSpace(t *testing.T) {
-	s, h := newSeerrServer(t)
-	bob, alice := signIn(t, h, false), signIn(t, h, true)
+	s, h, _, bob, alice := membersServer(t)
 	bobID := sessionUser(t, s, bob).ID
 	space := func() spaceUse {
-		var l struct{ Space spaceUse }
-		bob.json("GET", "/api/v1/unified/library", "", 200, &l)
-		return l.Space
+		t.Helper()
+		var me meView
+		webJSON(t, bob, "GET", "/api/me", "", 200, &me)
+		return *me.Space
 	}
 	if got := space(); got != (spaceUse{}) {
 		t.Errorf("nothing asked for: %+v", got)
@@ -277,11 +255,7 @@ func TestMemberSpace(t *testing.T) {
 	var movie seerrRequestOut
 	bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603}`, 201, &movie)
 	file := filepath.Join(s.conf.Get().MoviesDir, "m.mkv")
-	os.MkdirAll(filepath.Dir(file), 0o755)
-	if f, err := os.Create(file); err == nil {
-		f.Truncate(2 << 30) // sparse
-		f.Close()
-	}
+	sparseFile(t, file, 2<<30)
 	items, _ := s.st.Items(movie.ID)
 	s.st.SetImported(items[0].ID, file)
 	if w := do(h, "PUT", "/api/users/"+strconv.FormatInt(bobID, 10), `{"spaceGB":1}`, "hunter2"); w.Code != 204 {
@@ -298,7 +272,7 @@ func TestMemberSpace(t *testing.T) {
 	if w.Code != 403 || !strings.Contains(w.Body.String(), "out of space") {
 		t.Errorf("request when full: %d %s", w.Code, w.Body)
 	}
-	w = bob.do("POST", "/api/v1/unified/media/"+strconv.FormatInt(show.ID, 10)+"/seasons/2", "")
+	w = web(bob, "POST", "/api/media/"+strconv.FormatInt(show.ID, 10)+"/seasons/2", `{"want":true}`)
 	if w.Code != 403 || !strings.Contains(w.Body.String(), "out of space") {
 		t.Errorf("season when full: %d %s", w.Code, w.Body)
 	}
@@ -330,10 +304,6 @@ func TestMemberSpace(t *testing.T) {
 			t.Errorf("alice's season 1 waits: %s", why)
 		}
 	}
-	_, two := seasonOf(t, bob, show.ID, 2)
-	if two == nil || !two.Paused {
-		t.Errorf("season 2 not shown paused: %+v", two)
-	}
 	// The loop leaves its aired episode alone, and says why.
 	var waiting store.Item
 	for _, it := range items {
@@ -353,9 +323,14 @@ func TestMemberSpace(t *testing.T) {
 		t.Errorf("the loop's note on a waiting episode: %q", note)
 	}
 
-	// Removing his movie makes room, and season 2 goes ahead.
-	bob.json("DELETE", "/api/v1/unified/media/"+strconv.FormatInt(movie.ID, 10), "", 204, nil)
-	if got := space(); got.Used != 1000 {
+	// Withdrawing from season 1, which alice wants, makes room for its
+	// file; removing his movie for the rest, and season 2 goes ahead.
+	webJSON(t, bob, "DELETE", "/api/media/"+strconv.FormatInt(show.ID, 10)+"/seasons/1/request", "", 200, nil)
+	if got := space(); got.Used != 2<<30 {
+		t.Errorf("after withdrawing: %+v", got)
+	}
+	webJSON(t, bob, "DELETE", "/api/media/"+strconv.FormatInt(movie.ID, 10), "", 204, nil)
+	if got := space(); got.Used != 0 {
 		t.Errorf("after removing: %+v", got)
 	}
 	for _, it := range items {
@@ -370,13 +345,13 @@ func TestMemberSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range users {
-		if u.ID == bobID && (u.SpaceGB == nil || *u.SpaceGB != 1 || u.SpaceUsed != 1000) {
+		if u.ID == bobID && (u.SpaceGB == nil || *u.SpaceGB != 1 || u.SpaceUsed != 0) {
 			t.Errorf("bob in the owner's list: %+v", u)
 		}
 	}
 }
 
-// The requests page signs in by picking someone, as Jellyfin's login screen
+// The sign-in page signs in by picking someone, as Jellyfin's login screen
 // does: who it shows, with their pictures, needs no sign-in.
 func TestMemberPublicUsers(t *testing.T) {
 	_, h := newSeerrServer(t)

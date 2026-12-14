@@ -5,7 +5,9 @@ package server
 // password or basic auth; without them, everyone let in does. Everyone
 // else Jellyfin signs in is a member: they may look around the library, ask
 // for movies and shows within their space limit, remove what only they
-// asked for and add subtitles, as on the requests page, and nothing else.
+// asked for, withdraw from what others want too and add subtitles, and
+// nothing else. Without Jellyfin accounts signing in, people who sign in
+// with Jellyfin on the sign-in page are members too (asMember).
 // Every endpoint of the API is for admins alone unless apiRoutes says
 // members may use it too, and the handlers of those keep members to their
 // rules: hiding a button is no right.
@@ -52,8 +54,8 @@ func (v viewer) member() bool { return !v.Admin }
 // so that what they ask for is recorded as theirs rather than the owner's.
 func (v viewer) jellyfin() bool { return v.Via == viaJellyfin }
 
-// user is the viewer as the requests page's code takes people, named for
-// the log and the history.
+// user is the viewer as the code for members' requests takes people, named
+// for the log and the history.
 func (v viewer) user() store.User {
 	u := v.User
 	if u.Name == "" {
@@ -137,7 +139,7 @@ type meView struct {
 	Via string `json:"via"`
 	// For those signed in with Jellyfin, the space the files of what they
 	// asked for take, and their limit, in bytes (0 for none, as for
-	// admins), as the requests page shows it; null for the owner.
+	// admins); null for the owner.
 	Space *spaceUse `json:"space"`
 }
 
@@ -233,7 +235,7 @@ func redactJob(j *subtitleJob) *subtitleJob {
 // what, and where files are, are not theirs to see.
 func redactEvent(e store.Event) store.Event {
 	switch e.Event {
-	case store.EventAdded, store.EventScanned:
+	case store.EventAdded, store.EventScanned, store.EventWithdrawn:
 		e.Detail = ""
 	case store.EventImported:
 		if e.Detail != "" {
@@ -262,6 +264,15 @@ type yoursView struct {
 	// remove, or stop wanting: for admins all, for members those only they
 	// asked for.
 	RemovableSeasons []int `json:"removableSeasons"`
+	// The seasons of a show they asked for that someone else wants too,
+	// which they may withdraw from: their request goes, the files stay for
+	// the others (DELETE /api/media/{id}/seasons/{season}/request).
+	WithdrawableSeasons []int `json:"withdrawableSeasons"`
+	// They asked for some of it, and everything of it they asked for
+	// someone else wants too, so they may withdraw from all of it at once
+	// (DELETE /api/media/{id}/request). Never with CanRemove for members:
+	// what only they asked for is removed instead, files and all.
+	CanWithdraw bool `json:"canWithdraw"`
 	// For admins alone, who asked for any of it: the owner as id 0, with
 	// no name.
 	RequestedBy []requesterView `json:"requestedBy,omitempty"`
@@ -278,27 +289,34 @@ type requesterView struct {
 func yoursOf(v viewer, reqs store.Requesters, m store.Media, items []store.Item, names map[int64]string) yoursView {
 	y := yoursView{
 		Mine:      reqs.Asked(m.ID, v.ID),
-		MySeasons: []int{}, RemovableSeasons: []int{},
+		MySeasons: []int{}, RemovableSeasons: []int{}, WithdrawableSeasons: []int{},
 		CanRemove: v.Admin || onlyBy(reqs, m, items, v.ID),
 	}
-	if m.IsShow() {
-		seen := map[int]bool{}
-		for _, it := range items {
-			n := tvdbSeason(it)
-			if it.State == store.Ignored && it.Path == "" || seen[n] {
-				continue
-			}
-			seen[n] = true
-			if slices.Contains(reqs.Of(m.ID, n), v.ID) {
-				y.MySeasons = append(y.MySeasons, n)
-			}
-			if v.Admin || reqs.OnlyBy(m.ID, n, v.ID) {
+	// Whether they asked for any of it, and whether only they want any of
+	// what they asked for, season by season (a movie's is 0).
+	asked, alone := false, false
+	for _, n := range seasonsWithSomething(items) {
+		if !slices.Contains(reqs.Of(m.ID, n), v.ID) {
+			if m.IsShow() && v.Admin {
 				y.RemovableSeasons = append(y.RemovableSeasons, n)
 			}
+			continue
 		}
-		slices.Sort(y.MySeasons)
-		slices.Sort(y.RemovableSeasons)
+		asked = true
+		only := reqs.OnlyBy(m.ID, n, v.ID)
+		alone = alone || only
+		if !m.IsShow() {
+			continue
+		}
+		y.MySeasons = append(y.MySeasons, n)
+		if v.Admin || only {
+			y.RemovableSeasons = append(y.RemovableSeasons, n)
+		}
+		if !only {
+			y.WithdrawableSeasons = append(y.WithdrawableSeasons, n)
+		}
 	}
+	y.CanWithdraw = asked && !alone
 	if v.Admin {
 		var ids []int64
 		for _, users := range reqs[m.ID] {

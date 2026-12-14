@@ -1,0 +1,80 @@
+/* The sign-in page: the app's paper and masthead, for signing in with Jellyfin. */
+
+.signin-masthead .masthead-top { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+
+/* The page comes in as the app's pages do: it fades up. */
+main.signin-main { padding-bottom: 64px; animation: rise var(--dur-enter) var(--ease-out) backwards; --rise: 6px; }
+
+/* One narrow column. */
+.signin { max-width: 440px; margin: 16px auto 0; display: flex; flex-direction: column; gap: 16px; }
+.signin h1 { margin-bottom: 6px; }
+.signin p { margin: 0; }
+.signin .panel .button { align-self: stretch; }
+.signin[data-enter] .enter:nth-child(2) { --d: 60ms; }
+.signin[data-enter] .enter:nth-child(3) { --d: 110ms; }
+.signin-other .spinner-row { padding: 4px 0; }
+.signin-other .button.quiet { align-self: center; }
+/* The Quick Connect code, set like a ticket number to copy from. */
+.signin-code {
+  align-self: center;
+  margin: 4px 0;
+  padding: 10px 20px 8px;
+  font: 800 40px/1 var(--display);
+  letter-spacing: 0.18em;
+  font-variant-numeric: tabular-nums;
+  color: var(--bg);
+  background: var(--ink);
+  border-radius: var(--radius-sm);
+  animation: signin-stamp var(--dur-stamp) var(--ease-stamp);
+}
+@keyframes signin-stamp { from { scale: 1.18; rotate: -3deg; opacity: 0; } }
+
+/* Who's watching: Jellyfin's people, as on its own login screen. */
+.signin-people { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.signin-person {
+  width: 100%;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 14px 8px 12px;
+  border: 0; border-radius: var(--radius);
+  background: none; color: var(--text); font: inherit; cursor: pointer;
+  transition: background-color var(--dur-fast) ease, scale var(--dur-press) var(--ease-out);
+}
+.signin-person:hover { background: var(--surface); }
+.signin-person:active { scale: 0.96; }
+.signin-person:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.signin-person-name { font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.signin-avatar {
+  display: block; width: 88px; height: 88px; flex: none;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  box-shadow: var(--shadow-poster-sm);
+  transition: translate var(--dur-base) var(--ease-out), rotate var(--dur-base) var(--ease-out);
+}
+.signin-avatar-empty { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); font: 800 34px/1 var(--display); box-shadow: none; }
+@media (hover: hover) and (pointer: fine) {
+  .signin-person:hover .signin-avatar { translate: 0 -3px; rotate: -1.5deg; }
+}
+/* The one picked is laid down on the sheet, as a poster on the front page. */
+.signin-form { animation: rise var(--dur-enter) var(--ease-out) backwards; --rise: 8px; }
+.signin-picked { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 2px; }
+.signin-picked .signin-avatar { width: 104px; height: 104px; animation: lay-poster 460ms var(--ease-out) 60ms backwards; }
+.signin-picked h2 { margin: 0; font: 700 20px/1.25 var(--serif); }
+.signin-note { text-align: center; margin: 4px 0 0; }
+.signin-note .link { font: inherit; }
+.signin .panel .signin-back { align-self: flex-start; margin: -6px 0 -4px -8px; gap: 4px; }
+
+@media (max-width: 720px) {
+  /* No tab bar here, and the page's name stays beside the wordmark. */
+  :root { --tabbar: 0px; }
+  .signin-masthead .masthead-top { flex-wrap: nowrap; padding-bottom: 10px; }
+  .signin-masthead .dateline { order: 0; flex-basis: auto; }
+  .signin-code { font-size: 34px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signin-form, .signin-picked .signin-avatar { animation: fade-in 150ms ease-out; }
+  .signin-person, .signin-avatar { transition: none; }
+  .signin-person:hover .signin-avatar { translate: none; rotate: none; }
+  main.signin-main { animation: fade-in 150ms ease-out; }
+  .signin-code { animation: fade-in 150ms ease-out; }
+}

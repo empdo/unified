@@ -52,8 +52,8 @@ func TestJellyfinSignInGate(t *testing.T) {
 		t.Errorf("options: %+v", o)
 	}
 
-	// Nobody signed in goes to the requests page's sign-in.
-	if w := anon.do("GET", "/", ""); w.Code != 302 || w.Header().Get("Location") != "requests/" {
+	// Nobody signed in goes to the sign-in page.
+	if w := anon.do("GET", "/", ""); w.Code != 302 || w.Header().Get("Location") != "signin/" {
 		t.Errorf("app before signing in: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if w := anon.do("GET", "/api/library", ""); w.Code != 401 || w.Header().Get("X-Unified-Login") != "jellyfin" {
@@ -71,7 +71,7 @@ func TestJellyfinSignInGate(t *testing.T) {
 		t.Errorf("status user %q", st.User)
 	}
 
-	// Everyone else, the web UI as a member, and the requests page.
+	// Everyone else, the web UI as a member, and the Seerr API.
 	bob := signIn(t, h, false)
 	if w := bob.do("GET", "/", ""); w.Code != 200 {
 		t.Errorf("app for bob: %d %q", w.Code, w.Header().Get("Location"))
@@ -82,7 +82,7 @@ func TestJellyfinSignInGate(t *testing.T) {
 	if w := bob.do("GET", "/api/settings", ""); w.Code != 403 {
 		t.Errorf("settings for bob: %d", w.Code)
 	}
-	bob.json("GET", "/api/v1/unified/library", "", 200, nil)
+	bob.json("GET", "/api/v1/auth/me", "", 200, nil)
 
 	// The password still signs in, for scripts and when Jellyfin is down.
 	if w := do(h, "GET", "/api/library", "", "hunter2"); w.Code != 200 {
@@ -187,11 +187,11 @@ func TestJellyfinSignInWithOIDC(t *testing.T) {
 	// Carol, hidden from Jellyfin's login screen, with no password there.
 	b := &browser{h: h, cookies: map[string]string{}}
 	w := b.signIn(t, p, map[string]any{"preferred_username": "carol"})
-	if w.Code != 302 || w.Header().Get("Location") != "../requests/" {
+	if w.Code != 302 || w.Header().Get("Location") != "../" {
 		t.Fatalf("carol: %d %q %s", w.Code, w.Header().Get("Location"), w.Body)
 	}
-	if b.get("GET", "/api/v1/unified/library").Code != 200 {
-		t.Error("carol can't use the requests page")
+	if b.get("GET", "/api/v1/auth/me").Code != 200 {
+		t.Error("carol is not signed in to the Seerr API")
 	}
 	if got := b.get("GET", "/api/library").Code; got != 200 {
 		t.Errorf("carol in the web UI: %d", got)

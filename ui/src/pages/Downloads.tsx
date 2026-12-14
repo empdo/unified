@@ -8,11 +8,17 @@ import { useAction, useData, usePageTitle, useSettled, type Data } from '../hook
 import { CountUp, useEntrance } from '../motion'
 import { href } from '../router'
 import { useStatus } from '../status'
+import { useMember } from '../me'
 import { failureWords, tidy } from './History'
 
-/** What runs now: downloads, the queue, seeds, and seeds that just retired. */
+/**
+ * What runs now: downloads, the queue, seeds, and seeds that just retired.
+ * Members see what downloads and what waits, in plain words, and may play
+ * a download; giving up on one, the machinery and seeding are for admins.
+ */
 export default function NowView() {
   usePageTitle('Activity')
+  const member = useMember()
   const status = useStatus()
   const action = useAction()
   const confirm = useConfirm()
@@ -35,22 +41,23 @@ export default function NowView() {
     })
     if (ok) action.run(() => api.failDownload(p.id), `fail${p.id}`)
   }
-  const giveUpButton = (p: Progress) => (
-    <button
-      className="button quiet small"
-      onClick={() => giveUp(p)}
-      disabled={action.busy}
-      title="Blocks this release and searches for another one"
-    >
-      <Busy on={action.pending === `fail${p.id}`}>Give up on this release</Busy>
-    </button>
-  )
+  const giveUpButton = (p: Progress) =>
+    !member && (
+      <button
+        className="button quiet small"
+        onClick={() => giveUp(p)}
+        disabled={action.busy}
+        title="Blocks this release and searches for another one"
+      >
+        <Busy on={action.pending === `fail${p.id}`}>Give up on this release</Busy>
+      </button>
+    )
 
-  const idle = s.active.length === 0 && s.queued.length === 0 && s.seeding.length === 0 && !s.search.current
+  const idle = s.active.length === 0 && s.queued.length === 0 && (member || s.seeding.length === 0) && !s.search.current
 
   return (
     <div className="activity-now" data-enter={entering || undefined}>
-      {s.vpnError ? (
+      {member ? null : s.vpnError ? (
         <Notice kind="error">
           The VPN is down: {s.vpnError}. Torrents are stopped until it is back, so nothing leaks outside it.
         </Notice>
@@ -63,14 +70,15 @@ export default function NowView() {
         )
       )}
       {action.error && <Notice kind="error">{action.error}</Notice>}
-      <Wire />
+      {!member && <Wire />}
 
       {idle ? (
         <div className="empty">
           <h2>Nothing is downloading</h2>
           <p>
-            Wanted movies and episodes are searched for every 30 minutes. Mark something as wanted in the library, or
-            search for what is wanted now.
+            {member
+              ? 'What you ask for shows up here while it downloads. Search for a movie or show at the top of the page, or browse Discover, to ask for something.'
+              : 'Wanted movies and episodes are searched for every 30 minutes. Mark something as wanted in the library, or search for what is wanted now.'}
           </p>
           <div className="actions">
             <a className="button" href={href('/')}>
@@ -110,13 +118,13 @@ export default function NowView() {
                     <div />
                   </div>
                   <p className="dl-meta">
-                    Looking for releases on the indexers
+                    {member ? 'Looking for it' : 'Looking for releases on the indexers'}
                     {s.search.queued > 0 && ` · ${num(s.search.queued)} more wanted ${s.search.queued === 1 ? 'waits' : 'wait'} their turn`}
                   </p>
                 </li>
               )}
               {s.active.map((p) => {
-                const stuck = stuckReason(p)
+                const stuck = member ? stuckReason(p) && memberStuck : stuckReason(p)
                 return (
                   <li className="dl" key={p.id}>
                     <div className="dl-head">
@@ -127,7 +135,7 @@ export default function NowView() {
                             {title(p)}
                           </a>
                         </h3>
-                        <span className="release-name dl-release">{tidy(p.name)}</span>
+                        {!member && <span className="release-name dl-release">{tidy(p.name)}</span>}
                       </div>
                       <div className="actions dl-actions">
                         {p.hasInfo && p.status !== 'importing' && (
@@ -151,7 +159,7 @@ export default function NowView() {
                     ) : (
                       <ProgressBar percent={p.hasInfo ? p.percent : 0} live={p.rate > 0} label={`${title(p)} downloaded`} />
                     )}
-                    <p className="dl-meta">{progressWords(p)}</p>
+                    <p className="dl-meta">{progressWords(p, member)}</p>
                     {stuck && <p className="dl-stuck">{stuck}</p>}
                     {playing === p.id && <StreamLinks id={p.id} />}
                   </li>
@@ -185,7 +193,7 @@ export default function NowView() {
                   <a className="plain row-title" href={href(`/media/${p.mediaId}`)}>
                     {title(p)}
                   </a>
-                  <span className="release-name row-release">{tidy(p.name)}</span>
+                  {!member && <span className="release-name row-release">{tidy(p.name)}</span>}
                 </span>
                 <span className="row-side">
                   <StateBadge state="queued" label={(p.position ?? i + 1) === 1 ? 'Queued, next' : 'Queued'} />
@@ -198,7 +206,7 @@ export default function NowView() {
         </section>
       )}
 
-      {s.seeding.length > 0 && (
+      {!member && s.seeding.length > 0 && (
         <section aria-labelledby="seeding-title">
           <div className="section-head">
             <h2 id="seeding-title">Seeding</h2>
@@ -229,10 +237,13 @@ export default function NowView() {
         </section>
       )}
 
-      <Retired />
+      {!member && <Retired />}
     </div>
   )
 }
+
+/** A download that hasn't started, for members: what happens next, without the swarm. */
+const memberStuck = "Nothing has arrived yet. If it doesn't start soon, unified tries another copy by itself."
 
 /** The words on a running download's ticket. */
 function ticketLabel(p: Progress): string {
@@ -241,15 +252,18 @@ function ticketLabel(p: Progress): string {
   return `Downloading ${Math.floor(p.percent)}%`
 }
 
-/** A running download's progress in words: "1.20 GB of 2.80 GB · 3.4 MB/s · 12 min left · 12 peers, 2 seeders". */
-function progressWords(p: Progress): string {
+/**
+ * A running download's progress in words: "1.20 GB of 2.80 GB · 3.4 MB/s · 12 min left · 12 peers, 2 seeders";
+ * for members, without the peers.
+ */
+function progressWords(p: Progress, member: boolean): string {
   if (p.status === 'importing') return `Downloaded. Copying ${bytes(p.total)} into the library…`
-  if (!p.hasInfo) return `Asking peers for the list of files · ${plural(p.peers, 'peer')}`
+  if (!p.hasInfo) return member ? 'Starting' : `Asking peers for the list of files · ${plural(p.peers, 'peer')}`
   return [
     `${bytes(p.done)} of ${bytes(p.total)}`,
     rate(p.rate),
     timeLeft(p.done, p.total, p.rate),
-    `${plural(p.peers, 'peer')}, ${plural(p.seeders, 'seeder')}`,
+    !member && `${plural(p.peers, 'peer')}, ${plural(p.seeders, 'seeder')}`,
   ]
     .filter(Boolean)
     .join(' · ')

@@ -40,6 +40,45 @@ func (s *Store) ForgetSeason(mediaID int64, season int) error {
 	return err
 }
 
+// Withdraw takes back a user's request for a season of a title, or with
+// WholeTitle for all of it, leaving everyone else's. A request of theirs for
+// the whole title covered the season too: it is replaced by requests for
+// the seasons in keep, which the season is left out of.
+func (s *Store) Withdraw(mediaID, userID int64, season int, keep []int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if season == WholeTitle {
+		if _, err := tx.Exec(`DELETE FROM season_requests WHERE media_id = ? AND user_id = ?`, mediaID, userID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	res, err := tx.Exec(`DELETE FROM season_requests WHERE media_id = ? AND season = ? AND user_id = ?`, mediaID, WholeTitle, userID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n > 0 {
+		for _, k := range keep {
+			if k == season || k == WholeTitle {
+				continue
+			}
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO season_requests (media_id, season, user_id) VALUES (?, ?, ?)`,
+				mediaID, k, userID); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM season_requests WHERE media_id = ? AND season = ? AND user_id = ?`, mediaID, season, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Requesters is who asked for each season of each title, by title id.
 type Requesters map[int64]map[int][]int64
 

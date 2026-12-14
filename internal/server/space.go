@@ -3,7 +3,7 @@ package server
 // Space: each person who requests may be given a limit on how much the
 // files of what they asked for take; Jellyfin's admins have none. Every season they asked for counts in
 // full, also when someone else wants it too, as do the downloads still
-// running for it. At or over the limit they can't ask for more, and what
+// running for it, until they withdraw from it (withdraw in members.go). At or over the limit they can't ask for more, and what
 // only they and others over their limits want waits: nothing of it is
 // searched for or grabbed until they make room (Runner.SetHold).
 

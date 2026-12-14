@@ -142,6 +142,10 @@ func (s *server) apiRoutes() []apiRoute {
 		{"DELETE /api/media/{id}/files", f(s.deleteFiles), forAdmins},
 		{"POST /api/media/{id}/seasons/{season}", f(s.wantSeason), forMembers},
 		{"DELETE /api/media/{id}/seasons/{season}", f(s.removeSeasonOf), forMembers},
+		// Taking back one's own request for what others want too, which
+		// deletes nothing; removing is the two above.
+		{"DELETE /api/media/{id}/request", f(s.withdrawTitle), forMembers},
+		{"DELETE /api/media/{id}/seasons/{season}/request", f(s.withdrawSeason), forMembers},
 		{"PUT /api/media/{id}/profile", f(s.setProfile), forAdmins},
 		{"POST /api/media/{id}/upgrade", f(s.upgradeMedia), forAdmins},
 		{"GET /api/profiles", f(s.profiles), forMembers},
@@ -234,17 +238,30 @@ func (s *server) routes() http.Handler {
 	// Web apps on other sites use it too, so seerrRoutes decides itself
 	// which sites may.
 	outer.Handle("/api/v1/", s.seerrRoutes())
-	// The requests page, for people who sign in with Jellyfin rather than
-	// the web UI's password (members.go), and the scripts, styles and fonts
-	// it shares with the app, which hold nothing private.
-	outer.HandleFunc("GET /requests", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Location", "requests/")
+	// The sign-in page, for people who sign in with Jellyfin (members.go),
+	// and the scripts, styles and fonts it shares with the app, which hold
+	// nothing private.
+	outer.HandleFunc("GET /signin", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "signin/")
 		w.WriteHeader(http.StatusMovedPermanently)
 	})
-	outer.Handle("GET /requests/", http.FileServerFS(s.ui))
+	outer.Handle("GET /signin/", http.FileServerFS(s.ui))
 	outer.Handle("GET /assets/", noListing(http.FileServerFS(s.ui)))
+	// The requests page was folded into the app; its links go to the
+	// sign-in page, which sends whoever is signed in on to the app.
+	outer.HandleFunc("GET /requests", toSignIn)
+	outer.HandleFunc("GET /requests/{rest...}", toSignIn)
 	outer.Handle("/", sameSite.Handler(s.requireLogin(rights(api, table))))
 	return outer
+}
+
+// toSignIn sends an old link to the requests page, from before it was
+// folded into the app, to the sign-in page, relative to where it points, so
+// a path prefix in front of unified stays.
+func toSignIn(w http.ResponseWriter, r *http.Request) {
+	up := strings.Repeat("../", strings.Count(r.URL.Path, "/")-1)
+	w.Header().Set("Location", up+"signin/")
+	w.WriteHeader(http.StatusMovedPermanently)
 }
 
 // noListing serves files, but not lists of a folder's files.
@@ -711,8 +728,8 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]int64{"id": id})
 }
 
-// memberAdd is a member adding a movie or show: asking for it as on the
-// requests page (requestTitle), the movie, all of a show with wantAll, or
+// memberAdd is a member adding a movie or show: asking for it as through
+// the Seerr API (requestTitle), the movie, all of a show with wantAll, or
 // the seasons listed, in the default quality profile and within their space.
 func (s *server) memberAdd(w http.ResponseWriter, who viewer, kind string, tmdbID int, wantAll bool, list []int) {
 	all := kind == "movie" || wantAll && len(list) == 0
@@ -740,7 +757,8 @@ func (s *server) memberAdd(w http.ResponseWriter, who viewer, kind string, tmdbI
 
 // removeMedia removes a movie or show from the library, and with ?files=1
 // deletes its files too. Members may remove only what they alone asked
-// for, as on the requests page, and its files always go with it.
+// for, and its files always go with it; what others want too they may
+// withdraw from instead (withdrawTitle).
 func (s *server) removeMedia(w http.ResponseWriter, r *http.Request) {
 	if who := viewerOf(r); who.member() {
 		m, items, reqs, err := s.titleFor(r)
@@ -757,8 +775,8 @@ func (s *server) removeMedia(w http.ResponseWriter, r *http.Request) {
 	s.remove(w, r, r.FormValue("files") == "1", true)
 }
 
-// removeSeasonOf takes a season of a show out of the library, as on the
-// requests page (removeSeason): what of it downloads stops, its files are
+// removeSeasonOf takes a season of a show out of the library
+// (removeSeason): what of it downloads stops, its files are
 // deleted, and a show with nothing left goes. Members may remove only a
 // season they alone asked for.
 func (s *server) removeSeasonOf(w http.ResponseWriter, r *http.Request) {
@@ -923,7 +941,7 @@ func (s *server) wantSeason(w http.ResponseWriter, r *http.Request) {
 	}
 	who := viewerOf(r)
 	if who.member() && req.Want {
-		// Asking, as on the requests page, within their space.
+		// Asking, as through the Seerr API, within their space.
 		m, items, _, err := s.titleFor(r)
 		if err == nil {
 			err = s.askForSeason(who.User, m, items, int(season))
@@ -1609,7 +1627,7 @@ func (s *server) putJellyfinSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.On {
-		s.run.Logf("the web UI now signs in with Jellyfin accounts: its admins get everything, everyone else the requests page")
+		s.run.Logf("the web UI now signs in with Jellyfin accounts: its admins get everything, everyone else what members may")
 	} else {
 		s.run.Logf("the web UI no longer signs in with Jellyfin accounts")
 	}

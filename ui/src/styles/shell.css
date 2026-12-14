@@ -179,6 +179,14 @@
 .rates .moving-down svg, .wire-rates.moving .lucide-arrow-down { animation: drip 1.6s var(--ease-in-out) infinite; }
 @keyframes drip { 0%, 100% { translate: 0 -1px; } 50% { translate: 0 2px; } }
 
+/* Who is signed in, for members (who have no settings), with the way out. */
+.account { display: inline-flex; align-items: center; gap: 4px 6px; min-width: 0; }
+.account-name { font-size: 14px; font-weight: 600; color: var(--muted); max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) {
+  .account-name, .account-out { display: none; }
+  .account .button { width: 44px; padding: 0; justify-content: center; }
+}
+
 /* The server can't be reached: a red bar across the top. */
 .offline { max-width: 1280px; margin: 12px auto 0; background: var(--error-bg); color: var(--error-text); padding: 10px 24px; font-size: 14px; animation: notice-in var(--dur-base) var(--ease-out); }
 

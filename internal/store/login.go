@@ -11,7 +11,7 @@ const (
 	LoginPassword = "password" // with a password, kept as a hash
 	LoginNone     = "none"     // with none: anyone who reaches it may use it
 	// With Jellyfin accounts: its admins use the whole web UI, everyone
-	// else the requests page. A password, if kept, still signs in too, for
+	// else what members may of it. A password, if kept, still signs in too, for
 	// scripts and for when Jellyfin is down.
 	LoginJellyfin = "jellyfin"
 )
