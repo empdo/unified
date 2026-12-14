@@ -39,13 +39,13 @@ It has a web UI and a command line, and runs as a Docker image.
 - Downloads on an SSD and the library on an HDD, with a limit on the
   download folder.
 - Subtitles from OpenSubtitles.com and Subdl.
-- Requests from Seerr apps, signed in with Jellyfin accounts,
-  and a simple requests page of its own for friends and family, with
-  seasons to manage and a space limit per person.
+- Requests from Seerr apps, signed in with Jellyfin accounts, and for
+  friends and family the web UI itself without its machinery, to ask for
+  things, manage their seasons and withdraw, within a space limit per person.
 - Jellyfin library updates, and TheTVDB season numbering for anime.
 - Discover (TMDB) and lists (Trakt watchlists and lists, public TMDB lists).
-- Sign in with Jellyfin accounts (admins get everything, everyone else the
-  requests page), a password, or OpenID Connect.
+- Sign in with Jellyfin accounts (admins get everything, everyone else what
+  they need to ask for things to watch), a password, or OpenID Connect.
 - Notifications (ntfy, Discord, any URL), and a command or URL run after
   each import.
 - A backup of the database every day.

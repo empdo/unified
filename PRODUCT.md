@@ -8,7 +8,7 @@ web
 
 ## Users
 
-One person: the owner who runs unified on their home server. They are technically capable (they run Docker, Prowlarr, a WireGuard VPN and Jellyfin) and use the web UI to keep the machine running. Everyone else in the household watches through Jellyfin and asks for things through Seerr apps (mako, Streamyfin), or on the requests page (`requests/`), a separate small page signed in with Jellyfin: search, get it, see it arrive, remove what they asked for. They never open the owner's UI, which is not designed for them; the requests page is, and assumes no technical knowledge.
+One person: the owner who runs unified on their home server. They are technically capable (they run Docker, Prowlarr, a WireGuard VPN and Jellyfin) and use the web UI to keep the machine running. Everyone else in the household, the members, watches through Jellyfin and asks for things through Seerr apps (mako, Streamyfin), or in the same web UI, signed in with their Jellyfin account (at `signin/`). For them it is the owner's UI without its machinery: the library with what they asked for first ("For you"), search, Discover, the calendar and activity, to get a movie or seasons of a show, see it arrive, remove what only they asked for, withdraw from what others want too, and add subtitles, within a space limit. Where members see it, the UI assumes no technical knowledge: plain words instead of grab, release, indexer, seeding or quality profile, and every action says what happens to the files before it happens. The server enforces what members may do; the UI only hides what they can't.
 
 The owner uses it on desktop and phone about equally: desktop for setup, quality profiles, picking a release by hand and digging into why something failed; phone for checking what is downloading, adding a title, and stepping in when something is stuck.
 
@@ -26,7 +26,7 @@ One program and one UI instead of five *arr-style tools wired together. Its own 
 
 - Runs as a Docker image (also as a Home Assistant add-on behind ingress, so the UI must work under any path prefix; all paths are relative and routing is hash-based).
 - Works alongside Jellyfin (library updates, .strm placeholders while downloading), Prowlarr or other Torznab indexers, TMDB, Trakt and TMDB lists, OpenSubtitles and other subtitle sites, and ntfy or Discord notifications.
-- Requests arrive from Seerr apps; the web UI is where the owner manages, not where household members request.
+- Requests arrive from Seerr apps and from members in the web UI; the owner (and Jellyfin's admins) manage there too, with everything.
 - Also has a command line; the web UI is the main way to operate it day to day.
 
 ## Capabilities and Constraints
@@ -36,7 +36,7 @@ One program and one UI instead of five *arr-style tools wired together. Its own 
 - Terminology the product uses: wanted, not wanted, in library, downloading, queued, seeding, grab, release, indexer, quality profile, blocklist, upgrade.
 - Episodes have two numberings when TheTVDB and TMDB differ (TheTVDB splits seasons that TMDB keeps as one); the library uses TheTVDB's.
 - Deleting files is irreversible and also stops seeding.
-- Sign-in: a password, OIDC, or none on a private network.
+- Sign-in: Jellyfin accounts (admins get everything, everyone else is a member), a password, OIDC, or none on a private network. Members also sign in beside the password or OIDC, on the sign-in page.
 
 ## Brand Commitments
 
