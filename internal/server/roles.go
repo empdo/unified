@@ -5,7 +5,9 @@ package server
 // password or basic auth; without them, everyone let in does. Everyone
 // else Jellyfin signs in is a member: they may look around the library, ask
 // for movies and shows within their space limit, remove what only they
-// asked for and add subtitles, as on the requests page, and nothing else.
+// asked for, withdraw from what others want too and add subtitles, and
+// nothing else. Without Jellyfin accounts signing in, people who sign in
+// with Jellyfin on the sign-in page are members too (asMember).
 // Every endpoint of the API is for admins alone unless apiRoutes says
 // members may use it too, and the handlers of those keep members to their
 // rules: hiding a button is no right.
@@ -52,8 +54,8 @@ func (v viewer) member() bool { return !v.Admin }
 // so that what they ask for is recorded as theirs rather than the owner's.
 func (v viewer) jellyfin() bool { return v.Via == viaJellyfin }
 
-// user is the viewer as the requests page's code takes people, named for
-// the log and the history.
+// user is the viewer as the code for members' requests takes people, named
+// for the log and the history.
 func (v viewer) user() store.User {
 	u := v.User
 	if u.Name == "" {
@@ -137,7 +139,7 @@ type meView struct {
 	Via string `json:"via"`
 	// For those signed in with Jellyfin, the space the files of what they
 	// asked for take, and their limit, in bytes (0 for none, as for
-	// admins), as the requests page shows it; null for the owner.
+	// admins); null for the owner.
 	Space *spaceUse `json:"space"`
 }
 

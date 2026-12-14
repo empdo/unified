@@ -78,14 +78,10 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/media/{id}/file", s.signedIn(s.seerrDeleteFiles))
 	mux.HandleFunc("GET /api/v1/service/{kind}", s.signedIn(s.seerrServices))
 	mux.HandleFunc("GET /api/v1/service/{kind}/{id}", s.signedIn(s.seerrService))
-	// unified's own, for its requests page (members.go).
+	// unified's own, for its sign-in page (members.go).
 	mux.HandleFunc("GET /api/v1/unified/signin", s.memberSignInOptions)
 	mux.HandleFunc("GET /api/v1/unified/users", s.memberUsers)
 	mux.HandleFunc("GET /api/v1/unified/users/{id}/image", s.memberUserImage)
-	mux.HandleFunc("GET /api/v1/unified/library", s.signedIn(s.memberLibrary))
-	mux.HandleFunc("DELETE /api/v1/unified/media/{id}", s.signedIn(s.memberRemove))
-	mux.HandleFunc("POST /api/v1/unified/media/{id}/seasons/{season}", s.signedIn(s.memberWantSeason))
-	mux.HandleFunc("DELETE /api/v1/unified/media/{id}/seasons/{season}", s.signedIn(s.memberRemoveSeason))
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		seerrError(w, http.StatusNotFound, "unified does not offer this part of Seerr's API")
 	})

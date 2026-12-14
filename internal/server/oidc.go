@@ -252,7 +252,8 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 
 // oidcAsJellyfinUser signs in, after the provider did, as the Jellyfin
 // user of the same name, as Jellyfin's SSO plugin names them after
-// preferred_username: as admins get the web UI, the rest the requests page.
+// preferred_username: admins get all of the web UI, the rest what members
+// may of it.
 func (s *server) oidcAsJellyfinUser(w http.ResponseWriter, r *http.Request, username string) {
 	c := s.conf.Get()
 	if username == "" {
@@ -276,17 +277,13 @@ func (s *server) oidcAsJellyfinUser(w http.ResponseWriter, r *http.Request, user
 		loginPage(w, http.StatusForbidden, "Your Jellyfin account is disabled.")
 		return
 	}
-	u, err := s.startMemberSession(w, r, ju, "")
-	if err != nil {
+	if _, err := s.startMemberSession(w, r, ju, ""); err != nil {
 		loginPage(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// Relative, so a path prefix in front of unified stays.
-	if u.Admin {
-		w.Header().Set("Location", "../")
-	} else {
-		w.Header().Set("Location", "../requests/")
-	}
+	// Admins and members alike go on to the app, which shows each what
+	// they may use; relative, so a path prefix in front of unified stays.
+	w.Header().Set("Location", "../")
 	w.WriteHeader(http.StatusFound)
 }
 

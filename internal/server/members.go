@@ -1,12 +1,11 @@
 package server
 
-// The simple page for people who request (requests/ in the web UI): they
-// sign in with Jellyfin through the Seerr API, search and request with it,
-// and see here what they asked for, season by season, the rest of the
-// library, and how much of their space it takes. They may remove a title,
-// or a season of a show, that only they asked for (see store.Requesters).
-// Everything sits behind the Seerr API's sign-in (signedIn), not the web
-// UI's password, so it gives them nothing of the owner's API.
+// People who sign in with Jellyfin rather than as the owner, the members
+// (roles.go): the sign-in page's part of the Seerr API (who Jellyfin lists,
+// and how one signs in here), and what they do in the web UI: ask for
+// seasons, remove what only they asked for, which deletes its files, and
+// withdraw from what others want too, which deletes nothing. Who asked for
+// what is store.Requesters.
 
 import (
 	"context"
@@ -14,118 +13,14 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"unified/internal/jellyfin"
 	"unified/internal/library"
-	"unified/internal/runner"
 	"unified/internal/store"
-	"unified/internal/tmdb"
 )
-
-// memberProgress is where a movie, a show or a season stands for someone
-// waiting to watch it.
-type memberProgress struct {
-	// ready: all of it that is out can be watched; partly: some can, more
-	// is on its way; downloading; queued: waiting for a download slot;
-	// looking: wanted, with no download yet; coming: wanted, not out yet.
-	State string `json:"state"`
-	// How far its running downloads are, 0 to 100, while downloading.
-	Percent float64 `json:"percent,omitempty"`
-	// Episodes that can be watched, of those it has or wants.
-	Have  int `json:"have"`
-	Total int `json:"total"`
-	// What it still wants waits: everyone who asked for it is out of space.
-	Paused bool `json:"paused,omitempty"`
-}
-
-// memberSeason is a season of a show, numbered as the web UI numbers it.
-type memberSeason struct {
-	Number int `json:"number"`
-	memberProgress
-	// This person asked for it.
-	Asked     bool `json:"asked"`
-	CanRemove bool `json:"canRemove"`
-	// Episodes of it neither wanted nor in the library, which asking for
-	// the season gets.
-	NotWanted int `json:"notWanted"`
-}
-
-// memberTitle is a movie or show as the requests page shows it.
-type memberTitle struct {
-	ID     int64  `json:"id"`
-	TMDBID int    `json:"tmdbId"`
-	Kind   string `json:"kind"` // movie or show
-	Title  string `json:"title"`
-	Year   int    `json:"year"`
-	Poster string `json:"poster"`
-	memberProgress
-	// When this person last asked for it.
-	RequestedAt time.Time `json:"requestedAt,omitzero"`
-	CanRemove   bool      `json:"canRemove"`
-	// A show's seasons that are wanted or in the library.
-	Seasons []memberSeason `json:"seasons,omitempty"`
-}
-
-// progressOf is where some items of a title stand, given the downloads
-// running for them, and which wanted items wait for space.
-func progressOf(m store.Media, items []store.Item, running []runner.Progress, held func(store.Item) bool) memberProgress {
-	today := time.Now().Format("2006-01-02")
-	var p memberProgress
-	var missing, coming, waiting int
-	for _, it := range items {
-		if it.State == store.Imported || it.Path != "" {
-			p.Have++
-			p.Total++
-			continue
-		}
-		switch it.State {
-		case store.Wanted, store.Downloading:
-			p.Total++
-			if it.State == store.Wanted && held(it) {
-				waiting++
-			}
-			if !m.IsShow() || (it.AirDate != "" && it.AirDate <= today) {
-				missing++
-			} else {
-				coming++
-			}
-		}
-	}
-	var done, size int64
-	active := false
-	for _, d := range running {
-		if d.Position == 0 {
-			active = true
-			if d.HasInfo {
-				done += d.Done
-				size += d.Total
-			}
-		}
-	}
-	if size > 0 {
-		p.Percent = min(100, float64(done)*100/float64(size))
-	}
-	p.Paused = waiting > 0 && !active
-	switch {
-	case active:
-		p.State = "downloading"
-	case len(running) > 0:
-		p.State = "queued"
-	case p.Have > 0 && missing > 0:
-		p.State = "partly"
-	case p.Have > 0:
-		p.State = "ready"
-	case missing > 0:
-		p.State = "looking"
-	case coming > 0:
-		p.State = "coming"
-	}
-	return p
-}
 
 // onlyBy reports whether every season of a title that has anything wanted
 // or in the library was asked for by a user and nobody else.
@@ -143,131 +38,10 @@ func onlyBy(reqs store.Requesters, m store.Media, items []store.Item, userID int
 	return some
 }
 
-// memberLibrary lists what someone asked for, newest first, and the rest of
-// the library, what can be watched first, with how much space theirs takes.
-func (s *server) memberLibrary(w http.ResponseWriter, r *http.Request, u store.User) {
-	media, err := s.st.AllMedia()
-	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	use, reqs, err := s.spaceOf()
-	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	last, err := s.st.LastRequests(u.ID)
-	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	isHeld := func(it store.Item) bool { return held(use, reqs, it) }
-	running := s.downloads()
-	mine, others := []memberTitle{}, []memberTitle{}
-	for _, m := range media {
-		items, err := s.st.Items(m.ID)
-		if err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		t := memberTitle{
-			ID: m.ID, TMDBID: m.TMDBID, Kind: m.Kind, Title: m.Title, Year: m.Year,
-			Poster:         tmdb.ImageURL(m.Poster, "w342"),
-			memberProgress: progressOf(m, items, running[m.ID], isHeld),
-			RequestedAt:    last[m.ID],
-			CanRemove:      u.Admin || onlyBy(reqs, m, items, u.ID),
-		}
-		if m.IsShow() {
-			t.Seasons = s.memberSeasons(m, items, running[m.ID], reqs, u, isHeld)
-		}
-		switch {
-		case reqs.Asked(m.ID, u.ID):
-			mine = append(mine, t)
-		case t.State != "":
-			others = append(others, t)
-		}
-	}
-	sort.SliceStable(mine, func(i, j int) bool { return mine[i].RequestedAt.After(mine[j].RequestedAt) })
-	rank := map[string]int{"ready": 0, "partly": 1, "downloading": 2, "queued": 3, "looking": 4, "coming": 5}
-	sort.SliceStable(others, func(i, j int) bool {
-		a, b := others[i], others[j]
-		if rank[a.State] != rank[b.State] {
-			return rank[a.State] < rank[b.State]
-		}
-		return strings.ToLower(a.Title) < strings.ToLower(b.Title)
-	})
-	writeJSON(w, map[string]any{"mine": mine, "others": others, "space": use[u.ID]})
-}
-
-// memberSeasons is where each season of a show stands, also those nobody
-// asked for.
-func (s *server) memberSeasons(m store.Media, items []store.Item, running []runner.Progress, reqs store.Requesters, u store.User, isHeld func(store.Item) bool) []memberSeason {
-	bySeason := map[int][]store.Item{}
-	var numbers []int
-	notWanted := map[int]int{}
-	for _, it := range items {
-		n := tvdbSeason(it)
-		if _, ok := bySeason[n]; !ok {
-			numbers = append(numbers, n)
-			bySeason[n] = nil
-		}
-		if it.State == store.Ignored && it.Path == "" {
-			notWanted[n]++
-			continue
-		}
-		bySeason[n] = append(bySeason[n], it)
-	}
-	// A download goes with every season it brings episodes of.
-	downloads := map[int][]runner.Progress{}
-	for _, d := range running {
-		dl, _ := s.st.DownloadItems(d.ID)
-		var seasons []int
-		for _, it := range dl {
-			if n := tvdbSeason(it); !slices.Contains(seasons, n) {
-				seasons = append(seasons, n)
-				downloads[n] = append(downloads[n], d)
-			}
-		}
-	}
-	sort.Ints(numbers)
-	out := []memberSeason{}
-	for _, n := range numbers {
-		some := len(bySeason[n]) > 0
-		out = append(out, memberSeason{
-			Number:         n,
-			memberProgress: progressOf(m, bySeason[n], downloads[n], isHeld),
-			Asked:          some && slices.Contains(reqs.Of(m.ID, n), u.ID),
-			CanRemove:      some && (u.Admin || reqs.OnlyBy(m.ID, n, u.ID)),
-			NotWanted:      notWanted[n],
-		})
-	}
-	return out
-}
-
-// memberWantSeason asks for a season of a show in the library, as the web
-// UI numbers it (askForSeason).
-func (s *server) memberWantSeason(w http.ResponseWriter, r *http.Request, u store.User) {
-	m, items, _, ok := s.memberTitleFor(w, r)
-	if !ok {
-		return
-	}
-	n, err := strconv.Atoi(r.PathValue("season"))
-	if err != nil {
-		seerrError(w, http.StatusBadRequest, "invalid season")
-		return
-	}
-	if err := s.askForSeason(u, m, items, n); err != nil {
-		seerrFail(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // askForSeason asks, for someone, for a season of a show in the library, as
 // the web UI numbers it: what of it is neither wanted nor in the library is
 // wanted from now on, and the season is theirs too. At their space limit
-// they are refused. The requests page asks with it, and so do members in
-// the web UI.
+// they are refused. Members ask with it in the web UI.
 func (s *server) askForSeason(u store.User, m store.Media, items []store.Item, n int) error {
 	var get []store.Item
 	known := false
@@ -307,9 +81,11 @@ func (s *server) askForSeason(u store.User, m store.Media, items []store.Item, n
 	return nil
 }
 
-// memberSignInOptions tells the requests page how people sign in: whether
-// it is the way in to all of unified, so that admins go on to the web UI,
-// and whether OIDC and the password sign in too.
+// memberSignInOptions tells the sign-in page how people sign in: whether
+// Jellyfin accounts are the way in to all of unified (front), whether OIDC
+// signs in as the Jellyfin account of the same name, and the owner's own
+// ways in, to link to for whoever runs the server: the password, or OIDC
+// while it signs in only the owner.
 func (s *server) memberSignInOptions(w http.ResponseWriter, r *http.Request) {
 	login, err := s.st.WebLogin()
 	if err != nil {
@@ -317,15 +93,17 @@ func (s *server) memberSignInOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	front := login.Mode == store.LoginJellyfin
+	oidc := s.conf.Get().OIDC.Enabled()
 	writeJSON(w, map[string]bool{
 		"front":    front,
-		"oidc":     front && s.conf.Get().OIDC.Enabled(),
-		"password": front && login.Hash != "",
+		"oidc":     front && oidc,
+		"password": s.passwordUsable(login),
+		"ownerSSO": !front && oidc,
 	})
 }
 
 // memberUsers lists the people Jellyfin shows on its login screen, for the
-// requests page to sign in by picking one, as Jellyfin's own page does. It
+// sign-in page to sign in by picking one, as Jellyfin's own page does. It
 // needs no sign-in, and lists no one Jellyfin hides from its login screen.
 func (s *server) memberUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.jellyfin().PublicUsers()
@@ -382,17 +160,6 @@ func (s *server) checkedMember(u store.User) (store.User, error) {
 	return u, nil
 }
 
-// memberTitleFor is the title in the request's path, with its items and who
-// asked for what, or answers the request when there is none.
-func (s *server) memberTitleFor(w http.ResponseWriter, r *http.Request) (store.Media, []store.Item, store.Requesters, bool) {
-	m, items, reqs, err := s.titleFor(r)
-	if err != nil {
-		seerrFail(w, err)
-		return m, nil, nil, false
-	}
-	return m, items, reqs, true
-}
-
 // titleFor is the title in the request's path, with its items and who
 // asked for what.
 func (s *server) titleFor(r *http.Request) (store.Media, []store.Item, store.Requesters, error) {
@@ -415,20 +182,6 @@ func (s *server) titleFor(r *http.Request) (store.Media, []store.Item, store.Req
 	return m, items, reqs, nil
 }
 
-// memberRemove takes a title out of the library, for the requests page
-// (removeTitle), asking Jellyfin first whether whoever asks still may.
-func (s *server) memberRemove(w http.ResponseWriter, r *http.Request, u store.User) {
-	m, items, reqs, ok := s.memberTitleFor(w, r)
-	if !ok {
-		return
-	}
-	if err := s.removeTitle(r.Context(), u, m, items, reqs, true); err != nil {
-		seerrFail(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // removeTitle takes a title out of the library for someone: its downloads
 // stop and its files are deleted. Anyone may remove what only they asked
 // for; admins may remove anything. With recheck, Jellyfin is asked first
@@ -449,26 +202,6 @@ func (s *server) removeTitle(ctx context.Context, u store.User, m store.Media, i
 	s.spaceChanged()
 	s.run.Logf("%s removed %s from the library, with its files", u.Name, m.Title)
 	return nil
-}
-
-// memberRemoveSeason takes a season of a show out of the library, for the
-// requests page (removeSeason), asking Jellyfin first whether whoever asks
-// still may.
-func (s *server) memberRemoveSeason(w http.ResponseWriter, r *http.Request, u store.User) {
-	m, items, reqs, ok := s.memberTitleFor(w, r)
-	if !ok {
-		return
-	}
-	n, err := strconv.Atoi(r.PathValue("season"))
-	if err != nil {
-		seerrError(w, http.StatusBadRequest, "invalid season")
-		return
-	}
-	if err := s.removeSeason(r.Context(), u, m, items, reqs, n, true); err != nil {
-		seerrFail(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // removeSeason takes a season of a show out of the library for someone:
@@ -606,7 +339,7 @@ func (s *server) withdraw(u store.User, m store.Media, items []store.Item, reqs 
 		if n == store.WholeTitle && m.IsShow() {
 			return refuse(http.StatusConflict, fmt.Sprintf("Nobody else wants season %d of %s, so you can't withdraw from all of it. Remove that season first, which deletes its files, then withdraw from the rest.", k, m.Title))
 		}
-		return refuse(http.StatusConflict, "Nobody else wants "+what+" any more, so withdrawing would leave it with no one. Remove it instead, which deletes its files.")
+		return refuse(http.StatusConflict, "Nobody else wants "+what+", so withdrawing would leave it with no one. Remove it instead, which deletes its files.")
 	}
 	if err := s.st.Withdraw(m.ID, u.ID, n, seasons); err != nil {
 		return err

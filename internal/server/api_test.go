@@ -63,9 +63,9 @@ listen_port = 0
 
 // testUI stands in for the built web UI, which main embeds.
 var testUI = fstest.MapFS{
-	"index.html":          {Data: []byte(`<!doctype html><title>unified</title><div id="root"></div>`)},
-	"requests/index.html": {Data: []byte(`<!doctype html><title>Requests</title><div id="root"></div>`)},
-	"assets/app.js":       {Data: []byte(`console.log("unified")`)},
+	"index.html":        {Data: []byte(`<!doctype html><title>unified</title><div id="root"></div>`)},
+	"signin/index.html": {Data: []byte(`<!doctype html><title>Sign in</title><div id="root"></div>`)},
+	"assets/app.js":     {Data: []byte(`console.log("unified")`)},
 }
 
 // do sends a request as the web UI does, opened at localhost: without a
