@@ -124,62 +124,86 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	return err
 }
 
+// apiRoutes is the web UI's API and its files, and who may use each (see
+// roles.go). Members may use only what is marked forMembers, and those
+// handlers keep them to their rules; mark a new endpoint forAdmins unless
+// members need it, and TestRouteRights will want to hear of it.
+func (s *server) apiRoutes() []apiRoute {
+	f := func(h http.HandlerFunc) http.Handler { return h }
+	return []apiRoute{
+		// Who is signed in, and what unified is doing.
+		{"GET /api/me", f(s.me), forMembers},
+		{"GET /api/status", f(s.status), forMembers},
+		// The library, and getting and removing what is in it.
+		{"GET /api/library", f(s.library), forMembers},
+		{"POST /api/media", f(s.addMedia), forMembers},
+		{"GET /api/media/{id}", f(s.media), forMembers},
+		{"DELETE /api/media/{id}", f(s.removeMedia), forMembers},
+		{"DELETE /api/media/{id}/files", f(s.deleteFiles), forAdmins},
+		{"POST /api/media/{id}/seasons/{season}", f(s.wantSeason), forMembers},
+		{"DELETE /api/media/{id}/seasons/{season}", f(s.removeSeasonOf), forMembers},
+		{"PUT /api/media/{id}/profile", f(s.setProfile), forAdmins},
+		{"POST /api/media/{id}/upgrade", f(s.upgradeMedia), forAdmins},
+		{"GET /api/profiles", f(s.profiles), forMembers},
+		{"DELETE /api/media/{id}/seasons/{season}/files", f(s.deleteSeasonFiles), forAdmins},
+		{"POST /api/media/{id}/seasons/{season}/cancel", f(s.cancelSeason), forMembers},
+		{"POST /api/items/{id}", f(s.wantItem), forAdmins},
+		{"DELETE /api/items/{id}/files", f(s.deleteItemFiles), forAdmins},
+		// Subtitles: members may add them, not delete them.
+		{"GET /api/items/{id}/subtitles", f(s.itemSubtitles), forMembers},
+		{"GET /api/items/{id}/subtitles/search", f(s.searchSubtitles), forMembers},
+		{"POST /api/items/{id}/subtitles", f(s.downloadSubtitle), forMembers},
+		{"POST /api/items/{id}/subtitles/find", f(s.findSubtitles), forMembers},
+		{"DELETE /api/items/{id}/subtitles/{file}", f(s.deleteSubtitle), forAdmins},
+		{"POST /api/media/{id}/subtitles/find", f(s.findMediaSubtitles), forMembers},
+		{"GET /api/media/{id}/subtitles/job", f(s.subtitleJob), forMembers},
+		// Finding movies and shows.
+		{"GET /api/find", f(s.find), forMembers},
+		{"GET /api/frontpage", f(s.frontPage), forMembers},
+		{"GET /api/calendar", f(s.calendar), forMembers},
+		{"GET /api/discover", f(s.discover), forMembers},
+		{"GET /api/history", f(s.history), forMembers},
+		// Downloads: members may watch one while it downloads.
+		{"GET /api/downloads/{id}/stream", f(s.streamFiles), forMembers},
+		{"GET /api/releases", f(s.releases), forAdmins},
+		{"POST /api/releases/grab", f(s.grabRelease), forAdmins},
+		{"POST /api/search", f(s.searchNow), forAdmins},
+		{"POST /api/downloads/{id}/fail", f(s.failDownload), forAdmins},
+		{"GET /api/blocklist", f(s.blocklist), forAdmins},
+		{"POST /api/blocklist/remove", f(s.unblock), forAdmins},
+		// Settings and the rest of running unified. Lists stay with admins:
+		// what they bring is downloaded by itself, past anyone's space limit.
+		{"GET /api/settings", f(s.settings), forAdmins},
+		{"PUT /api/settings", f(s.saveSettings), forAdmins},
+		{"GET /api/users", f(s.users), forAdmins},
+		{"PUT /api/users/{id}", f(s.saveUser), forAdmins},
+		{"POST /api/indexers/test", f(s.testIndexer), forAdmins},
+		{"POST /api/notify/test", f(s.testNotify), forAdmins},
+		{"POST /api/jellyfin/test", f(s.testJellyfin), forAdmins},
+		{"PUT /api/login/jellyfin", f(s.putJellyfinSignIn), forAdmins},
+		{"GET /api/storage", f(s.storage), forAdmins},
+		{"GET /api/debug/peers", f(s.debugPeers), forAdmins},
+		{"GET /api/debug/memory", f(s.debugMemory), forAdmins},
+		{"POST /api/scan", f(s.scan), forAdmins},
+		{"POST /api/scan/import", f(s.scanImport), forAdmins},
+		{"GET /api/lists", f(s.lists), forAdmins},
+		{"POST /api/lists", f(s.addList), forAdmins},
+		{"DELETE /api/lists/{id}", f(s.removeList), forAdmins},
+		{"POST /api/lists/{id}/sync", f(s.syncListNow), forAdmins},
+		{"/api/", f(func(w http.ResponseWriter, r *http.Request) {
+			writeError(w, http.StatusNotFound, errors.New("no such API endpoint"))
+		}), forMembers},
+		// The app itself, which holds nothing private.
+		{"/", http.FileServerFS(s.ui), forMembers},
+	}
+}
+
 func (s *server) routes() http.Handler {
 	api := http.NewServeMux()
-	api.HandleFunc("GET /api/status", s.status)
-	api.HandleFunc("GET /api/library", s.library)
-	api.HandleFunc("POST /api/media", s.addMedia)
-	api.HandleFunc("GET /api/media/{id}", s.media)
-	api.HandleFunc("DELETE /api/media/{id}", s.removeMedia)
-	api.HandleFunc("DELETE /api/media/{id}/files", s.deleteFiles)
-	api.HandleFunc("POST /api/media/{id}/seasons/{season}", s.wantSeason)
-	api.HandleFunc("PUT /api/media/{id}/profile", s.setProfile)
-	api.HandleFunc("POST /api/media/{id}/upgrade", s.upgradeMedia)
-	api.HandleFunc("GET /api/profiles", s.profiles)
-	api.HandleFunc("DELETE /api/media/{id}/seasons/{season}/files", s.deleteSeasonFiles)
-	api.HandleFunc("POST /api/media/{id}/seasons/{season}/cancel", s.cancelSeason)
-	api.HandleFunc("POST /api/items/{id}", s.wantItem)
-	api.HandleFunc("DELETE /api/items/{id}/files", s.deleteItemFiles)
-	api.HandleFunc("GET /api/items/{id}/subtitles", s.itemSubtitles)
-	api.HandleFunc("GET /api/items/{id}/subtitles/search", s.searchSubtitles)
-	api.HandleFunc("POST /api/items/{id}/subtitles", s.downloadSubtitle)
-	api.HandleFunc("POST /api/items/{id}/subtitles/find", s.findSubtitles)
-	api.HandleFunc("DELETE /api/items/{id}/subtitles/{file}", s.deleteSubtitle)
-	api.HandleFunc("POST /api/media/{id}/subtitles/find", s.findMediaSubtitles)
-	api.HandleFunc("GET /api/media/{id}/subtitles/job", s.subtitleJob)
-	api.HandleFunc("GET /api/find", s.find)
-	api.HandleFunc("GET /api/releases", s.releases)
-	api.HandleFunc("POST /api/releases/grab", s.grabRelease)
-	api.HandleFunc("POST /api/search", s.searchNow)
-	api.HandleFunc("POST /api/downloads/{id}/fail", s.failDownload)
-	api.HandleFunc("GET /api/downloads/{id}/stream", s.streamFiles)
-	api.HandleFunc("GET /api/blocklist", s.blocklist)
-	api.HandleFunc("POST /api/blocklist/remove", s.unblock)
-	api.HandleFunc("GET /api/settings", s.settings)
-	api.HandleFunc("PUT /api/settings", s.saveSettings)
-	api.HandleFunc("GET /api/users", s.users)
-	api.HandleFunc("PUT /api/users/{id}", s.saveUser)
-	api.HandleFunc("POST /api/indexers/test", s.testIndexer)
-	api.HandleFunc("POST /api/notify/test", s.testNotify)
-	api.HandleFunc("POST /api/jellyfin/test", s.testJellyfin)
-	api.HandleFunc("PUT /api/login/jellyfin", s.putJellyfinSignIn)
-	api.HandleFunc("GET /api/storage", s.storage)
-	api.HandleFunc("GET /api/debug/peers", s.debugPeers)
-	api.HandleFunc("GET /api/debug/memory", s.debugMemory)
-	api.HandleFunc("GET /api/history", s.history)
-	api.HandleFunc("GET /api/frontpage", s.frontPage)
-	api.HandleFunc("GET /api/calendar", s.calendar)
-	api.HandleFunc("POST /api/scan", s.scan)
-	api.HandleFunc("POST /api/scan/import", s.scanImport)
-	api.HandleFunc("GET /api/discover", s.discover)
-	api.HandleFunc("GET /api/lists", s.lists)
-	api.HandleFunc("POST /api/lists", s.addList)
-	api.HandleFunc("DELETE /api/lists/{id}", s.removeList)
-	api.HandleFunc("POST /api/lists/{id}/sync", s.syncListNow)
-	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, errors.New("no such API endpoint"))
-	})
-	api.Handle("/", http.FileServerFS(s.ui))
+	table := s.apiRoutes()
+	for _, rt := range table {
+		api.Handle(rt.pattern, rt.handler)
+	}
 
 	// Browsers send the web UI's password, or its sign-in cookie, along with
 	// requests made by pages on any site, so a page elsewhere could change
@@ -219,7 +243,7 @@ func (s *server) routes() http.Handler {
 	})
 	outer.Handle("GET /requests/", http.FileServerFS(s.ui))
 	outer.Handle("GET /assets/", noListing(http.FileServerFS(s.ui)))
-	outer.Handle("/", sameSite.Handler(s.requireLogin(api)))
+	outer.Handle("/", sameSite.Handler(s.requireLogin(rights(api, table))))
 	return outer
 }
 
@@ -271,6 +295,33 @@ func writeError(w http.ResponseWriter, code int, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+// fail answers with an error, with the status a refusal (refuse) carries,
+// or 500.
+func fail(w http.ResponseWriter, err error) {
+	writeError(w, errorCode(err), err)
+}
+
+// refusal is a request refused, or that failed, with the status to answer
+// it with and a message for people. What both the web UI's API and the
+// Seerr API do returns one, and each answers it in its own way.
+type refusal struct {
+	code int
+	msg  string
+}
+
+func (e *refusal) Error() string { return e.msg }
+
+// refuse is a refusal with a status and a message.
+func refuse(code int, msg string) error { return &refusal{code, msg} }
+
+// errorCode is the status to answer an error with: a refusal's own, or 500.
+func errorCode(err error) int {
+	if r, ok := errors.AsType[*refusal](err); ok {
+		return r.code
+	}
+	return http.StatusInternalServerError
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -328,6 +379,9 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if st.Log == nil {
 		st.Log = []string{}
+	}
+	if viewerOf(r).member() {
+		st = redactStatus(st)
 	}
 	writeJSON(w, map[string]any{
 		"status": st,
@@ -442,7 +496,22 @@ func (s *server) library(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := []mediaView{}
+	who := viewerOf(r)
+	reqs, err := s.st.Requesters()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	names, err := s.requesterNames(who)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	type entry struct {
+		mediaView
+		yoursView
+	}
+	out := []entry{}
 	for i := len(media) - 1; i >= 0; i-- {
 		items, err := s.st.Items(media[i].ID)
 		if err != nil {
@@ -451,7 +520,7 @@ func (s *server) library(w http.ResponseWriter, r *http.Request) {
 		}
 		v := newMediaView(media[i], items)
 		v.ArrivedAt = arrived[media[i].ID]
-		out = append(out, v)
+		out = append(out, entry{v, yoursOf(who, reqs, media[i], items, names)})
 	}
 	writeJSON(w, out)
 }
@@ -510,10 +579,22 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	who := viewerOf(r)
+	reqs, err := s.st.Requesters()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	names, err := s.requesterNames(who)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	v := newMediaView(m, items)
 	v.Overview = m.Overview
 	out := struct {
 		mediaView
+		yoursView
 		Movie   *itemView    `json:"movie,omitempty"`
 		Seasons []seasonView `json:"seasons"`
 		// The latest search for its missing subtitles, while running and a
@@ -523,7 +604,13 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		// most, which Upgrade would replace, by season (0 for a movie).
 		Upgradable     map[int]int `json:"upgradable"`
 		BestResolution string      `json:"bestResolution"`
-	}{mediaView: v, Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id), Upgradable: map[int]int{}}
+	}{
+		mediaView: v, yoursView: yoursOf(who, reqs, m, items, names),
+		Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id), Upgradable: map[int]int{},
+	}
+	if who.member() {
+		out.SubtitleJob = redactJob(out.SubtitleJob)
+	}
 	cfg := s.conf.Get()
 	if top := cfg.Profile(m.Profile).Resolutions; len(top) > 0 {
 		out.BestResolution = top[0]
@@ -539,6 +626,9 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 			iv.Search = &search
 		}
 		iv.Subtitles = s.subtitleView(it)
+		if who.member() {
+			redactItem(&iv)
+		}
 		if !m.IsShow() {
 			out.Movie = &iv
 			break
@@ -558,6 +648,8 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// addMedia adds a movie or show to the library, wanting all of it with
+// wantAll. For members, adding is asking (memberAdd).
 func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Kind    string `json:"kind"`
@@ -565,6 +657,9 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		WantAll bool   `json:"wantAll"`
 		// A quality profile id; "" keeps the default, or what it had.
 		Profile string `json:"profile"`
+		// For members, a show's seasons to ask for instead of all, as the
+		// Seerr API numbers them.
+		Seasons []int `json:"seasons"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -573,6 +668,12 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New(`kind must be "movie" or "show"`))
 		return
 	}
+	who := viewerOf(r)
+	if who.member() {
+		s.memberAdd(w, who, req.Kind, req.TMDBID, req.WantAll, req.Seasons)
+		return
+	}
+	existing := s.st.MediaByTMDB(req.Kind, req.TMDBID)
 	cfg := s.conf.Get()
 	pick, err := tmdb.New(cfg.TMDBKey).Details(req.Kind, req.TMDBID)
 	if err != nil {
@@ -588,18 +689,107 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if m, err := s.st.Media(id); err == nil {
-		s.record(store.EventAdded, id, library.Describe(m, nil), "")
+	m, err := s.st.Media(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
 	}
-	s.ownerWants(id, store.WholeTitle)
+	detail := ""
+	if who.jellyfin() {
+		// An admin signed in with Jellyfin adds it as their own, not the
+		// owner's, which store.AddMedia makes every new title.
+		if existing == 0 {
+			if err := s.st.HandOver(id); err != nil {
+				s.run.Warnf("could not record who added %s: %v", m.Title, err)
+			}
+		}
+		detail = "added by " + who.Name
+	}
+	s.record(store.EventAdded, id, library.Describe(m, nil), detail)
+	s.wantedBy(who, m, store.WholeTitle)
 	s.run.Wake()
 	writeJSON(w, map[string]int64{"id": id})
 }
 
+// memberAdd is a member adding a movie or show: asking for it as on the
+// requests page (requestTitle), the movie, all of a show with wantAll, or
+// the seasons listed, in the default quality profile and within their space.
+func (s *server) memberAdd(w http.ResponseWriter, who viewer, kind string, tmdbID int, wantAll bool, list []int) {
+	all := kind == "movie" || wantAll && len(list) == 0
+	var seasons map[int]bool
+	if !all {
+		seasons = map[int]bool{}
+		for _, n := range list {
+			// unified leaves specials out of the library.
+			if n > 0 {
+				seasons[n] = true
+			}
+		}
+		if len(seasons) == 0 {
+			writeError(w, http.StatusBadRequest, errors.New("Choose the seasons you want."))
+			return
+		}
+	}
+	m, err := s.requestTitle(who.User, kind, tmdbID, all, seasons, "")
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]int64{"id": m.ID})
+}
+
 // removeMedia removes a movie or show from the library, and with ?files=1
-// deletes its files too.
+// deletes its files too. Members may remove only what they alone asked
+// for, as on the requests page, and its files always go with it.
 func (s *server) removeMedia(w http.ResponseWriter, r *http.Request) {
+	if who := viewerOf(r); who.member() {
+		m, items, reqs, err := s.titleFor(r)
+		if err == nil {
+			err = s.removeTitle(r.Context(), who.User, m, items, reqs, true)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	s.remove(w, r, r.FormValue("files") == "1", true)
+}
+
+// removeSeasonOf takes a season of a show out of the library, as on the
+// requests page (removeSeason): what of it downloads stops, its files are
+// deleted, and a show with nothing left goes. Members may remove only a
+// season they alone asked for.
+func (s *server) removeSeasonOf(w http.ResponseWriter, r *http.Request) {
+	season, ok := pathID(w, r, "season")
+	if !ok {
+		return
+	}
+	who := viewerOf(r)
+	m, items, reqs, err := s.titleFor(r)
+	if err == nil {
+		err = s.removeSeason(r.Context(), who.user(), m, items, reqs, int(season), who.member())
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// memberMaySeason refuses a member who may not stop wanting a season of a
+// show: one someone else asked for too. Admins may.
+func (s *server) memberMaySeason(r *http.Request, season int) error {
+	who := viewerOf(r)
+	if !who.member() {
+		return nil
+	}
+	m, _, reqs, err := s.titleFor(r)
+	if err != nil {
+		return err
+	}
+	return s.maySeason(who.User, m, reqs, season, true)
 }
 
 // deleteFiles deletes the files of a movie or show but keeps it in the
@@ -668,6 +858,10 @@ func (s *server) cancelSeason(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := s.memberMaySeason(r, int(season)); err != nil {
+		fail(w, err)
+		return
+	}
 	items, err := s.st.Items(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -727,6 +921,24 @@ func (s *server) wantSeason(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	who := viewerOf(r)
+	if who.member() && req.Want {
+		// Asking, as on the requests page, within their space.
+		m, items, _, err := s.titleFor(r)
+		if err == nil {
+			err = s.askForSeason(who.User, m, items, int(season))
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := s.memberMaySeason(r, int(season)); err != nil {
+		fail(w, err)
+		return
+	}
 	items, err := s.st.Items(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -737,7 +949,9 @@ func (s *server) wantSeason(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Want {
-		s.ownerWants(id, int(season))
+		if m, err := s.st.Media(id); err == nil {
+			s.wantedBy(who, m, int(season))
+		}
 		s.run.Wake()
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -758,7 +972,9 @@ func (s *server) wantItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Want {
 		if it, err := s.st.Item(id); err == nil {
-			s.ownerWants(it.MediaID, tvdbSeason(it))
+			if m, err := s.st.Media(it.MediaID); err == nil {
+				s.wantedBy(viewerOf(r), m, tvdbSeason(it))
+			}
 		}
 		s.run.Wake()
 	}

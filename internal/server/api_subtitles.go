@@ -69,9 +69,13 @@ func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
 		providers = append(providers, p.Name())
 	}
 	v := s.subtitleView(it)
+	gone := goneFrom(it)
+	if gone != "" && viewerOf(r).member() {
+		gone = filepath.Base(gone)
+	}
 	writeJSON(w, map[string]any{
 		"title": library.Describe(m, []store.Item{it}), "mediaId": m.ID, "file": filepath.Base(it.Path),
-		"fileGone": goneFrom(it),
+		"fileGone": gone,
 		"tracks":   v.Tracks, "missing": v.Missing,
 		"languages": nonNil(s.subs.languages()), "providers": providers,
 	})
@@ -97,6 +101,11 @@ func (s *server) searchSubtitles(w http.ResponseWriter, r *http.Request) {
 	if results == nil {
 		results = []subtitles.Result{}
 	}
+	if viewerOf(r).member() {
+		for i := range errs {
+			errs[i] = redact(errs[i])
+		}
+	}
 	writeJSON(w, map[string]any{"results": results, "errors": nonNil(errs)})
 }
 
@@ -115,7 +124,7 @@ func (s *server) downloadSubtitle(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	file, err := s.subs.Fetch(ctx, m, it, res)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err)
+		writeError(w, http.StatusBadGateway, redactError(r, err))
 		return
 	}
 	writeJSON(w, map[string]string{"file": file})
@@ -157,7 +166,7 @@ func (s *server) findSubtitles(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	found, err := s.subs.FindMissing(ctx, m, it, nil)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err)
+		writeError(w, http.StatusBadGateway, redactError(r, err))
 		return
 	}
 	writeJSON(w, map[string]any{"found": nonNil(found), "missing": nonNil(s.subs.Missing(it))})
@@ -217,6 +226,9 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 	if !started {
 		code = http.StatusOK
 	}
+	if viewerOf(r).member() {
+		job = redactJob(job)
+	}
 	writeJSONStatus(w, code, map[string]any{"job": job})
 }
 
@@ -225,7 +237,11 @@ func (s *server) subtitleJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, map[string]any{"job": s.subs.Job(id)})
+	job := s.subs.Job(id)
+	if viewerOf(r).member() {
+		job = redactJob(job)
+	}
+	writeJSON(w, map[string]any{"job": job})
 }
 
 // goneFrom is where the library expects a video that is not there, or "".

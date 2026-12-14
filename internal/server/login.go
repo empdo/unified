@@ -3,9 +3,10 @@ package server
 // Signing in to the web UI without OIDC: with a password, kept as an
 // Argon2id hash in the database, or with none, as its owner chooses on the
 // setup page the first time unified is opened from the network. Later, it
-// may sign in with Jellyfin accounts instead: Jellyfin's admins get the web
-// UI, everyone else the requests page, and the password, if kept, is the
-// way in for scripts and for when Jellyfin is down.
+// may sign in with Jellyfin accounts instead: Jellyfin's admins get all of
+// the web UI, everyone else what a member may use of it (roles.go), and
+// the password, if kept, is the way in for scripts and for when Jellyfin is
+// down.
 
 import (
 	"crypto/sha256"
@@ -49,9 +50,10 @@ func privateHost(host string) bool {
 	return false
 }
 
-// requireLogin lets through who may use the web UI and its API:
-//   - signing in with Jellyfin accounts, its admins, and with the password
-//     if one is kept (see jellyfinGate);
+// requireLogin lets through who may use the web UI and its API, saying
+// whom a request comes from (withViewer):
+//   - signing in with Jellyfin accounts, everyone signed in with one, and
+//     with the password if one is kept (see jellyfinGate);
 //   - with OIDC set up, whom it signed in;
 //   - with allow_no_password, everyone, as something in front decides;
 //   - with a password, a browser signed in with it, or a script sending it
@@ -72,31 +74,32 @@ func (s *server) requireLogin(next http.Handler) http.Handler {
 			return
 		}
 		if c.OIDC.Enabled() {
-			if s.webUser(r) != "" {
-				next.ServeHTTP(w, r)
+			if name := s.webUser(r); name != "" {
+				next.ServeHTTP(w, withViewer(r, ownerViewer(viaOIDC, name)))
 				return
 			}
 			signInNeeded(w, r, "oidc", "auth/login")
 			return
 		}
+		owner := withViewer(r, ownerViewer(viaNone, ""))
 		if c.AllowNoPassword {
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, owner)
 			return
 		}
 		switch login.Mode {
 		case store.LoginPassword:
 			if s.passwordSignedIn(w, r, login.Hash) {
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, withViewer(r, ownerViewer(viaPassword, "")))
 			}
 		case store.LoginNone:
 			if !privateHost(r.Host) {
 				notHere(w, r)
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, owner)
 		default:
 			if !s.exposed && localHost(r.Host) {
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, owner)
 				return
 			}
 			if !privateHost(r.Host) {
@@ -108,14 +111,15 @@ func (s *server) requireLogin(next http.Handler) http.Handler {
 	})
 }
 
-// jellyfinGate lets Jellyfin's admins through, signed in as on the
-// requests page, and sends everyone else signed in there to it. Without a
-// Jellyfin sign-in, the password does, if one is kept.
+// jellyfinGate lets in everyone signed in with Jellyfin as on the requests
+// page: its admins to all of the web UI, everyone else as members, with
+// what rights gives them. Without a Jellyfin sign-in, or beside a member's,
+// the password signs in, if one is kept.
 func (s *server) jellyfinGate(w http.ResponseWriter, r *http.Request, next http.Handler, login store.WebLogin) {
 	u, err := s.member(r)
 	switch {
 	case err == nil && u.Admin:
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, withViewer(r, viewer{User: u, Via: viaJellyfin}))
 		return
 	case err != nil && !errors.Is(err, errNotSignedIn) && !errors.Is(err, errUserGone):
 		writeError(w, http.StatusInternalServerError, err)
@@ -125,7 +129,7 @@ func (s *server) jellyfinGate(w http.ResponseWriter, r *http.Request, next http.
 		_, _, basic := r.BasicAuth()
 		if basic || s.passwordSession(r) {
 			if s.passwordSignedIn(w, r, login.Hash) {
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, withViewer(r, ownerViewer(viaPassword, "")))
 			}
 			return
 		}
@@ -135,12 +139,7 @@ func (s *server) jellyfinGate(w http.ResponseWriter, r *http.Request, next http.
 		return
 	}
 	// Signed in, but not as an admin.
-	if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
-		w.Header().Set("Location", "requests/")
-		w.WriteHeader(http.StatusFound)
-		return
-	}
-	writeError(w, http.StatusForbidden, errors.New("only Jellyfin's admins may use this; everyone else asks for things on the requests page"))
+	next.ServeHTTP(w, withViewer(r, viewer{User: u, Via: viaJellyfin}))
 }
 
 // passwordSession reports whether a browser is signed in with the password.

@@ -71,13 +71,16 @@ func TestJellyfinSignInGate(t *testing.T) {
 		t.Errorf("status user %q", st.User)
 	}
 
-	// Everyone else, the requests page.
+	// Everyone else, the web UI as a member, and the requests page.
 	bob := signIn(t, h, false)
-	if w := bob.do("GET", "/", ""); w.Code != 302 || w.Header().Get("Location") != "requests/" {
+	if w := bob.do("GET", "/", ""); w.Code != 200 {
 		t.Errorf("app for bob: %d %q", w.Code, w.Header().Get("Location"))
 	}
-	if w := bob.do("GET", "/api/library", ""); w.Code != 403 {
-		t.Errorf("API for bob: %d", w.Code)
+	if w := bob.do("GET", "/api/library", ""); w.Code != 200 {
+		t.Errorf("library for bob: %d", w.Code)
+	}
+	if w := bob.do("GET", "/api/settings", ""); w.Code != 403 {
+		t.Errorf("settings for bob: %d", w.Code)
 	}
 	bob.json("GET", "/api/v1/unified/library", "", 200, nil)
 
@@ -92,7 +95,7 @@ func TestJellyfinSignInGate(t *testing.T) {
 	// An admin no longer is once Jellyfin's word on them is checked again.
 	jf.set("alice", func(u *fakeJFUser) { u.admin = false })
 	staleCheck(t, s, alice)
-	if w := alice.do("GET", "/api/library", ""); w.Code != 403 {
+	if w := alice.do("GET", "/api/settings", ""); w.Code != 403 {
 		t.Errorf("demoted admin: %d", w.Code)
 	}
 	jf.set("alice", func(u *fakeJFUser) { u.admin = true })
@@ -190,8 +193,11 @@ func TestJellyfinSignInWithOIDC(t *testing.T) {
 	if b.get("GET", "/api/v1/unified/library").Code != 200 {
 		t.Error("carol can't use the requests page")
 	}
-	if got := b.get("GET", "/api/library").Code; got != 403 {
+	if got := b.get("GET", "/api/library").Code; got != 200 {
 		t.Errorf("carol in the web UI: %d", got)
+	}
+	if got := b.get("GET", "/api/settings").Code; got != 403 {
+		t.Errorf("carol in the settings: %d", got)
 	}
 
 	// Names match as in Jellyfin, without regard to case.

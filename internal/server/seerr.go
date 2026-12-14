@@ -152,6 +152,12 @@ func seerrError(w http.ResponseWriter, code int, message string) {
 	json.NewEncoder(w).Encode(map[string]string{"message": message})
 }
 
+// seerrFail answers with an error as Seerr does, with the status a refusal
+// (refuse) carries, or 500.
+func seerrFail(w http.ResponseWriter, err error) {
+	seerrError(w, errorCode(err), err.Error())
+}
+
 func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -1051,9 +1057,27 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	m, err := s.requestTitle(u, kind, req.MediaID, all, seasons, profile)
+	if err != nil {
+		seerrFail(w, err)
+		return
+	}
+	s.writeRequest(w, http.StatusCreated, m)
+}
+
+// requestTitle adds a movie or show to the library for someone who asks for
+// it, wanting the movie, or all of a show's seasons or those listed, as
+// Seerr's apps are shown them (seasonSplit). A show already in the library
+// gets the episodes TMDB has added since. Asked for in a quality profile
+// other than its own, a title in the library is replaced in that one; ""
+// keeps its profile, and gives a new title the default. Whoever asks takes
+// every season they asked for as theirs, and is refused at their space
+// limit. The Seerr API asks with it, and so do members in the web UI.
+func (s *server) requestTitle(u store.User, kind string, tmdbID int, all bool, seasons map[int]bool, profile string) (store.Media, error) {
+	cfg := s.conf.Get()
 	var sp *seasonSplit
 	if kind == "show" {
-		sp = s.seasonSplit(req.MediaID)
+		sp = s.seasonSplit(tmdbID)
 	}
 
 	// What was wanted or in the library before, to tell whether the request
@@ -1066,12 +1090,11 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	var upgradeIDs []int64
 	upgradeSeasons := map[int]bool{}
 	existing := int64(0)
-	if id := s.st.MediaByTMDB(kind, req.MediaID); id != 0 {
+	if id := s.st.MediaByTMDB(kind, tmdbID); id != 0 {
 		existing = id
 		items, err := s.st.Items(id)
 		if err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.Media{}, err
 		}
 		for _, it := range items {
 			before[[2]int{it.Season, it.Episode}] = it.State != store.Ignored
@@ -1088,34 +1111,32 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	want := func(season, episode int) bool {
 		return kind == "movie" || all || seasons[sp.season(season, episode)]
 	}
-	pick, err := tmdb.New(cfg.TMDBKey).Details(kind, req.MediaID)
+	pick, err := tmdb.New(cfg.TMDBKey).Details(kind, tmdbID)
+	if errors.Is(err, tmdb.ErrNotFound) {
+		return store.Media{}, refuse(http.StatusNotFound, "Unable to retrieve details")
+	}
 	if err != nil {
-		s.tmdbError(w, err)
-		return
+		return store.Media{}, err
 	}
 	// Seerr refuses a request that asks for nothing new before changing
 	// anything; here that is only known for titles already in the library.
 	if len(before) > 0 && kind == "movie" && before[[2]int{0, 0}] && len(upgradeIDs) == 0 {
-		seerrError(w, http.StatusConflict, "Request for this media already exists.")
-		return
+		return store.Media{}, refuse(http.StatusConflict, requestExists)
 	}
-	if s.outOfSpace(w, u) {
-		return
+	if err := s.spaceLeft(u); err != nil {
+		return store.Media{}, err
 	}
 	if len(upgradeIDs) > 0 {
 		if err := s.st.SetProfile(existing, profile); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.Media{}, err
 		}
 		if err := s.st.WantUpgrade(upgradeIDs); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.Media{}, err
 		}
 	}
 	id, _, _, err := library.Add(cfg, s.st, kind, pick, profile, want)
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+		return store.Media{}, err
 	}
 	// Brought into the library by this request, it is the requester's,
 	// not the owner's (see store.AddMedia).
@@ -1126,13 +1147,11 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	m, err := s.st.Media(id)
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+		return store.Media{}, err
 	}
 	items, err := s.st.Items(id)
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+		return store.Media{}, err
 	}
 	var added []store.Item
 	for _, it := range items {
@@ -1141,8 +1160,7 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}
 	if len(added) == 0 && len(upgradeIDs) == 0 {
-		seerrError(w, http.StatusConflict, "Request for this media already exists.")
-		return
+		return store.Media{}, refuse(http.StatusConflict, requestExists)
 	}
 	// Every season asked for is theirs too, also what of it someone else
 	// wanted first: its files count towards their space.
@@ -1178,8 +1196,12 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		s.run.Warnf("could not log the request of %s: %v", m.Title, err)
 	}
 	s.run.Wake()
-	s.writeRequest(w, http.StatusCreated, m)
+	return m, nil
 }
+
+// requestExists is Seerr's answer to a request that asks for nothing new,
+// which its apps know.
+const requestExists = "Request for this media already exists."
 
 // spaceFull is the answer to a request from someone at their space limit.
 const spaceFull = "You're out of space. Remove something you asked for to make room, then ask again."
