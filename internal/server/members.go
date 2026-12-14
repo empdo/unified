@@ -538,11 +538,18 @@ func (s *server) maySeason(u store.User, m store.Media, reqs store.Requesters, n
 	return nil
 }
 
-// ownerWants records that the owner wants a season of a title, or with
-// store.WholeTitle all of it, in the web UI: no longer one requester's.
-func (s *server) ownerWants(mediaID int64, season int) {
-	if err := s.st.AddSeasonRequests(mediaID, store.Owner, []int{season}); err != nil {
-		s.run.Warnf("could not record that the owner wants title %d: %v", mediaID, err)
+// wantedBy records that whoever is signed in to the web UI wants a season
+// of a title, or with store.WholeTitle all of it: a Jellyfin admin as
+// themselves, with the request logged, and the owner as store.Owner.
+// Members ask with askForSeason and requestTitle instead.
+func (s *server) wantedBy(v viewer, m store.Media, season int) {
+	if err := s.st.AddSeasonRequests(m.ID, v.ID, []int{season}); err != nil {
+		s.run.Warnf("could not record that %s wants %s: %v", v.user().Name, m.Title, err)
+	}
+	if v.jellyfin() {
+		if err := s.st.LogRequest(v.ID, m.ID, m.Kind, 1, time.Now()); err != nil {
+			s.run.Warnf("could not log the request of %s: %v", m.Title, err)
+		}
 	}
 	s.spaceChanged()
 }

@@ -1,7 +1,7 @@
 package server
 
 // Space: each person who requests may be given a limit on how much the
-// files of what they asked for take. Every season they asked for counts in
+// files of what they asked for take; Jellyfin's admins have none. Every season they asked for counts in
 // full, also when someone else wants it too, as do the downloads still
 // running for it. At or over the limit they can't ask for more, and what
 // only they and others over their limits want waits: nothing of it is
@@ -57,7 +57,8 @@ func (s *server) spaceOf() (map[int64]spaceUse, store.Requesters, error) {
 			return nil, nil, err
 		}
 		v := spaceUse{}
-		if l.SpaceGB != nil && *l.SpaceGB > 0 {
+		// Jellyfin's admins have no limit, whatever is set.
+		if l.SpaceGB != nil && *l.SpaceGB > 0 && !u.Admin {
 			v.Limit = uint64(*l.SpaceGB) << 30
 		}
 		use[u.ID] = v
