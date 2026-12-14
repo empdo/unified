@@ -9,6 +9,7 @@ package server
 // UI's password, so it gives them nothing of the owner's API.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -243,8 +244,7 @@ func (s *server) memberSeasons(m store.Media, items []store.Item, running []runn
 }
 
 // memberWantSeason asks for a season of a show in the library, as the web
-// UI numbers it: what of it is neither wanted nor in the library is wanted
-// from now on, and the season is the requester's too.
+// UI numbers it (askForSeason).
 func (s *server) memberWantSeason(w http.ResponseWriter, r *http.Request, u store.User) {
 	m, items, _, ok := s.memberTitleFor(w, r)
 	if !ok {
@@ -255,6 +255,19 @@ func (s *server) memberWantSeason(w http.ResponseWriter, r *http.Request, u stor
 		seerrError(w, http.StatusBadRequest, "invalid season")
 		return
 	}
+	if err := s.askForSeason(u, m, items, n); err != nil {
+		seerrFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// askForSeason asks, for someone, for a season of a show in the library, as
+// the web UI numbers it: what of it is neither wanted nor in the library is
+// wanted from now on, and the season is theirs too. At their space limit
+// they are refused. The requests page asks with it, and so do members in
+// the web UI.
+func (s *server) askForSeason(u store.User, m store.Media, items []store.Item, n int) error {
 	var get []store.Item
 	known := false
 	for _, it := range items {
@@ -268,19 +281,16 @@ func (s *server) memberWantSeason(w http.ResponseWriter, r *http.Request, u stor
 	}
 	switch {
 	case !m.IsShow() || !known:
-		seerrError(w, http.StatusNotFound, "The show has no such season.")
-		return
+		return refuse(http.StatusNotFound, "The show has no such season.")
 	case len(get) == 0:
-		seerrError(w, http.StatusConflict, "Request for this media already exists.")
-		return
+		return refuse(http.StatusConflict, requestExists)
 	}
-	if s.outOfSpace(w, u) {
-		return
+	if err := s.spaceLeft(u); err != nil {
+		return err
 	}
 	for _, it := range get {
 		if err := s.st.SetItemWanted(it.ID, true); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return err
 		}
 	}
 	if err := s.st.AddSeasonRequests(m.ID, u.ID, []int{n}); err != nil {
@@ -293,7 +303,7 @@ func (s *server) memberWantSeason(w http.ResponseWriter, r *http.Request, u stor
 	s.run.Logf("%s requested %s", u.Name, library.Describe(m, get))
 	s.spaceChanged()
 	s.run.Wake()
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // memberSignInOptions tells the requests page how people sign in: whether
@@ -354,79 +364,95 @@ func (s *server) memberUserImage(w http.ResponseWriter, r *http.Request) {
 	w.Write(img)
 }
 
-// memberChecked asks Jellyfin again whether someone may still sign in, and
+// checkedMember asks Jellyfin again whether someone may still sign in, and
 // as what, before they delete anything: deleted files are gone for good.
-// It answers the request itself when they may not, or Jellyfin can't say.
-func (s *server) memberChecked(w http.ResponseWriter, u store.User) (store.User, bool) {
+// It refuses them when they may not, or Jellyfin can't say.
+func (s *server) checkedMember(u store.User) (store.User, error) {
 	u, err := s.checkUser(u)
 	switch {
 	case errors.Is(err, errUserGone):
-		seerrError(w, http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
-		return u, false
+		return u, refuse(http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
 	case errors.Is(err, errCannotCheck):
-		seerrError(w, http.StatusForbidden, "Sign out and in again before removing anything, so that unified can check your Jellyfin account.")
-		return u, false
+		return u, refuse(http.StatusForbidden, "Sign out and in again before removing anything, so that unified can check your Jellyfin account.")
 	case err != nil:
 		s.run.Warnf("could not check with Jellyfin whether %s may still sign in: %v", u.Name, err)
-		seerrError(w, http.StatusServiceUnavailable, "unified could not reach Jellyfin to check your account, so it removed nothing. Try again in a moment.")
-		return u, false
+		return u, refuse(http.StatusServiceUnavailable, "unified could not reach Jellyfin to check your account, so it removed nothing. Try again in a moment.")
 	}
-	return u, true
+	return u, nil
 }
 
 // memberTitleFor is the title in the request's path, with its items and who
 // asked for what, or answers the request when there is none.
 func (s *server) memberTitleFor(w http.ResponseWriter, r *http.Request) (store.Media, []store.Item, store.Requesters, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	m, items, reqs, err := s.titleFor(r)
 	if err != nil {
-		seerrError(w, http.StatusBadRequest, "invalid id")
-		return store.Media{}, nil, nil, false
-	}
-	m, err := s.st.Media(id)
-	if err != nil {
-		seerrError(w, http.StatusNotFound, "It is no longer in the library.")
-		return store.Media{}, nil, nil, false
-	}
-	items, err := s.st.Items(id)
-	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return store.Media{}, nil, nil, false
-	}
-	reqs, err := s.st.Requesters()
-	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return store.Media{}, nil, nil, false
+		seerrFail(w, err)
+		return m, nil, nil, false
 	}
 	return m, items, reqs, true
 }
 
-// memberRemove takes a title out of the library: its downloads stop and its
-// files are deleted. Anyone may remove what only they asked for; Jellyfin
-// admins may remove anything.
+// titleFor is the title in the request's path, with its items and who
+// asked for what.
+func (s *server) titleFor(r *http.Request) (store.Media, []store.Item, store.Requesters, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return store.Media{}, nil, nil, refuse(http.StatusBadRequest, "invalid id")
+	}
+	m, err := s.st.Media(id)
+	if err != nil {
+		return store.Media{}, nil, nil, refuse(http.StatusNotFound, "It is no longer in the library.")
+	}
+	items, err := s.st.Items(id)
+	if err != nil {
+		return store.Media{}, nil, nil, err
+	}
+	reqs, err := s.st.Requesters()
+	if err != nil {
+		return store.Media{}, nil, nil, err
+	}
+	return m, items, reqs, nil
+}
+
+// memberRemove takes a title out of the library, for the requests page
+// (removeTitle), asking Jellyfin first whether whoever asks still may.
 func (s *server) memberRemove(w http.ResponseWriter, r *http.Request, u store.User) {
 	m, items, reqs, ok := s.memberTitleFor(w, r)
 	if !ok {
 		return
 	}
-	if u, ok = s.memberChecked(w, u); !ok {
+	if err := s.removeTitle(r.Context(), u, m, items, reqs, true); err != nil {
+		seerrFail(w, err)
 		return
 	}
-	if !u.Admin && !onlyBy(reqs, m, items, u.ID) {
-		seerrError(w, http.StatusForbidden, "Only what you asked for, and nobody else wants, can be removed here. Ask the owner to remove "+m.Title+".")
-		return
-	}
-	if err := s.run.Remove(r.Context(), m.ID, true, true); err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.spaceChanged()
-	s.run.Logf("%s removed %s from the library, with its files", u.Name, m.Title)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// memberRemoveSeason takes a season of a show out of the library: what of
-// it is downloading stops, its files are deleted, and nothing of it is
-// wanted any more. A show with nothing left goes from the library.
+// removeTitle takes a title out of the library for someone: its downloads
+// stop and its files are deleted. Anyone may remove what only they asked
+// for; admins may remove anything. With recheck, Jellyfin is asked first
+// whether they still may sign in, and as what.
+func (s *server) removeTitle(ctx context.Context, u store.User, m store.Media, items []store.Item, reqs store.Requesters, recheck bool) error {
+	if recheck {
+		var err error
+		if u, err = s.checkedMember(u); err != nil {
+			return err
+		}
+	}
+	if !u.Admin && !onlyBy(reqs, m, items, u.ID) {
+		return refuse(http.StatusForbidden, "Only what you asked for, and nobody else wants, can be removed here. Ask the owner to remove "+m.Title+".")
+	}
+	if err := s.run.Remove(ctx, m.ID, true, true); err != nil {
+		return err
+	}
+	s.spaceChanged()
+	s.run.Logf("%s removed %s from the library, with its files", u.Name, m.Title)
+	return nil
+}
+
+// memberRemoveSeason takes a season of a show out of the library, for the
+// requests page (removeSeason), asking Jellyfin first whether whoever asks
+// still may.
 func (s *server) memberRemoveSeason(w http.ResponseWriter, r *http.Request, u store.User) {
 	m, items, reqs, ok := s.memberTitleFor(w, r)
 	if !ok {
@@ -437,6 +463,20 @@ func (s *server) memberRemoveSeason(w http.ResponseWriter, r *http.Request, u st
 		seerrError(w, http.StatusBadRequest, "invalid season")
 		return
 	}
+	if err := s.removeSeason(r.Context(), u, m, items, reqs, n, true); err != nil {
+		seerrFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeSeason takes a season of a show out of the library for someone:
+// what of it is downloading stops, its files are deleted, and nothing of it
+// is wanted any more. A show with nothing left goes from the library.
+// Anyone may remove a season only they asked for; admins any. With
+// recheck, Jellyfin is asked first whether they still may sign in, and as
+// what.
+func (s *server) removeSeason(ctx context.Context, u store.User, m store.Media, items []store.Item, reqs store.Requesters, n int, recheck bool) error {
 	var wanted []store.Item
 	var gone []int64
 	for _, it := range items {
@@ -451,26 +491,19 @@ func (s *server) memberRemoveSeason(w http.ResponseWriter, r *http.Request, u st
 		}
 	}
 	if !m.IsShow() || len(wanted)+len(gone) == 0 {
-		seerrError(w, http.StatusNotFound, "Nothing of that season is in the library.")
-		return
+		return refuse(http.StatusNotFound, "Nothing of that season is in the library.")
 	}
-	if u, ok = s.memberChecked(w, u); !ok {
-		return
-	}
-	if !u.Admin && !reqs.OnlyBy(m.ID, n, u.ID) {
-		seerrError(w, http.StatusForbidden, "Only seasons you asked for, and nobody else wants, can be removed here. Ask the owner to remove it.")
-		return
+	if err := s.maySeason(u, m, reqs, n, recheck); err != nil {
+		return err
 	}
 	// What is not grabbed yet first, so nothing new is grabbed meanwhile.
 	for _, it := range wanted {
 		if err := s.st.SetItemWanted(it.ID, false); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return err
 		}
 	}
-	if err := s.run.DeleteItems(r.Context(), m.ID, gone); err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+	if err := s.run.DeleteItems(ctx, m.ID, gone); err != nil {
+		return err
 	}
 	if err := s.st.ForgetSeason(m.ID, n); err != nil {
 		s.run.Warnf("could not forget who asked for season %d of %s: %v", n, m.Title, err)
@@ -479,13 +512,30 @@ func (s *server) memberRemoveSeason(w http.ResponseWriter, r *http.Request, u st
 	// never asked for.
 	left, err := s.st.Items(m.ID)
 	if err == nil && !slices.ContainsFunc(left, func(it store.Item) bool { return it.State != store.Ignored || it.Path != "" }) {
-		if err := s.run.Remove(r.Context(), m.ID, false, true); err != nil {
+		if err := s.run.Remove(ctx, m.ID, false, true); err != nil {
 			s.run.Warnf("could not remove %s, with nothing left of it, from the library: %v", m.Title, err)
 		}
 	}
 	s.spaceChanged()
 	s.run.Logf("%s removed season %d of %s, with its files", u.Name, n, m.Title)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// maySeason refuses someone who may not remove a season of a show, or stop
+// wanting it: anyone may what only they asked for, admins anything. With
+// recheck, Jellyfin is asked first whether they still may sign in, and as
+// what.
+func (s *server) maySeason(u store.User, m store.Media, reqs store.Requesters, n int, recheck bool) error {
+	if recheck {
+		var err error
+		if u, err = s.checkedMember(u); err != nil {
+			return err
+		}
+	}
+	if !u.Admin && !reqs.OnlyBy(m.ID, n, u.ID) {
+		return refuse(http.StatusForbidden, "Only seasons you asked for, and nobody else wants, can be removed here. Ask the owner to remove it.")
+	}
+	return nil
 }
 
 // ownerWants records that the owner wants a season of a title, or with

@@ -136,19 +136,16 @@ func (s *server) spaceChanged() {
 	s.space.mu.Unlock()
 }
 
-// outOfSpace refuses a request from someone at or over their space limit,
-// and reports whether it did.
-func (s *server) outOfSpace(w http.ResponseWriter, u store.User) bool {
+// spaceLeft refuses a request from someone at or over their space limit.
+func (s *server) spaceLeft(u store.User) error {
 	use, _, err := s.spaceOf()
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return true
+		return err
 	}
 	if use[u.ID].full() {
-		seerrError(w, http.StatusForbidden, spaceFull)
-		return true
+		return refuse(http.StatusForbidden, spaceFull)
 	}
-	return false
+	return nil
 }
 
 // holdBack says why a wanted item waits: everyone who asked for its season

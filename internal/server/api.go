@@ -273,6 +273,33 @@ func writeError(w http.ResponseWriter, code int, err error) {
 	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
+// fail answers with an error, with the status a refusal (refuse) carries,
+// or 500.
+func fail(w http.ResponseWriter, err error) {
+	writeError(w, errorCode(err), err)
+}
+
+// refusal is a request refused, or that failed, with the status to answer
+// it with and a message for people. What both the web UI's API and the
+// Seerr API do returns one, and each answers it in its own way.
+type refusal struct {
+	code int
+	msg  string
+}
+
+func (e *refusal) Error() string { return e.msg }
+
+// refuse is a refusal with a status and a message.
+func refuse(code int, msg string) error { return &refusal{code, msg} }
+
+// errorCode is the status to answer an error with: a refusal's own, or 500.
+func errorCode(err error) int {
+	if r, ok := errors.AsType[*refusal](err); ok {
+		return r.code
+	}
+	return http.StatusInternalServerError
+}
+
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	// A form on another site can send text/plain or form data without the
 	// browser asking first, but not JSON. Should a request from one ever get
