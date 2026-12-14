@@ -276,7 +276,12 @@ function MemberTitleActions(props: { media: MediaDetail; downloading: number; re
   const action = useAction()
   const confirm = useConfirm()
   const reloadMe = useMeReload()
-  if (!m.canRemove && !m.canWithdraw) return null
+  // When all they asked for of a show is one season, that season's own
+  // buttons below do the same, so they aren't shown twice.
+  const one = !m.movie && m.mySeasons.length === 1 ? m.mySeasons[0] : undefined
+  const canWithdraw = m.canWithdraw && !(one !== undefined && m.withdrawableSeasons.includes(one))
+  const canRemove = m.canRemove && !(one !== undefined && m.removableSeasons.includes(one))
+  if (!canRemove && !canWithdraw) return null
   const onDisk = onDiskOf(m, downloading)
   const remove = async () => {
     const files =
@@ -309,14 +314,14 @@ function MemberTitleActions(props: { media: MediaDetail; downloading: number; re
   }
   return (
     <>
-      {m.canWithdraw && (
+      {canWithdraw && (
         <button className="button remove-button" disabled={action.busy} onClick={withdraw}>
           <Busy on={action.pending === 'withdraw'} label="Withdrawing…">
             Withdraw
           </Busy>
         </button>
       )}
-      {m.canRemove && (
+      {canRemove && (
         <button className="button danger remove-button" disabled={action.busy} onClick={remove}>
           <Busy on={action.pending === 'remove'} label="Removing…">
             Remove
