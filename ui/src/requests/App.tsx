@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { ArrowLeft, Layers, LogOut, Plus, Search, Trash2, UserRound, X } from 'lucide-react'
 import { Busy, Notice, Poster, Spinner, StateBadge } from '../components'
 import { ConfirmProvider, useConfirm } from '../confirm'
 import { bytes, num, plural } from '../format'
 import { useAction, useData } from '../hooks'
 import { EASE_OUT, reducedMotion, useEntrance, useOnChange } from '../motion'
-import { api, ApiError, posterURL, type Me, type Person, type Progress, type SearchResult, type Season, type ShowDetails, type Space, type Title } from './api'
+import { api, ApiError, isAdmin, posterURL, type Me, type Person, type SignInOptions, type Progress, type SearchResult, type Season, type ShowDetails, type Space, type Title } from './api'
 
 /**
  * The requests page: for people who watch through Jellyfin and want
@@ -16,13 +16,26 @@ export default function RequestsApp() {
   // undefined while asking who is signed in; null when nobody is.
   const [me, setMe] = useState<Me | null>()
   const [off, setOff] = useState<string>()
+  const [options, setOptions] = useState<SignInOptions>()
 
   useEffect(() => {
     api.me().then(setMe, (e: ApiError) => {
       if (e.status === 404) setOff(e.message)
       setMe(null)
     })
+    api.signInOptions().then(setOptions)
   }, [])
+
+  // Where this page is the way in to all of unified, Jellyfin's admins go
+  // on to it once signed in.
+  const front = !!options?.front
+  const signedIn = useCallback(
+    (me: Me) => {
+      if (front && isAdmin(me)) window.location.href = '../'
+      else setMe(me)
+    },
+    [front],
+  )
 
   const signOut = async () => {
     await api.signOut().catch(() => undefined)
@@ -40,6 +53,11 @@ export default function RequestsApp() {
           {me && (
             <div className="req-who">
               <span className="muted small">{me.displayName}</span>
+              {front && isAdmin(me) && (
+                <a className="button quiet small" href="../">
+                  Open unified
+                </a>
+              )}
               <button type="button" className="button quiet small" onClick={signOut}>
                 <LogOut size={16} aria-hidden="true" />
                 Sign out
@@ -54,10 +72,10 @@ export default function RequestsApp() {
             <h2>Requests aren't set up here yet</h2>
             <p>Ask whoever runs this server to connect it to Jellyfin. Then you can sign in with your Jellyfin account.</p>
           </div>
-        ) : me === undefined ? (
+        ) : me === undefined || !options ? (
           <Spinner label="Loading…" />
         ) : me === null ? (
-          <SignIn onSignedIn={setMe} />
+          <SignIn onSignedIn={signedIn} options={options} />
         ) : (
           <Home onSignedOut={() => setMe(null)} />
         )}
@@ -66,7 +84,7 @@ export default function RequestsApp() {
   )
 }
 
-function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
+function SignIn({ onSignedIn, options }: { onSignedIn: (me: Me) => void; options: SignInOptions }) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const action = useAction()
@@ -198,6 +216,15 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
           </button>
         </form>
       )}
+      {options.oidc && (
+        <div className="panel enter req-qc">
+          <h2>Sign in to Jellyfin with single sign-on?</h2>
+          <p className="muted">Sign in here the same way, with the account you use for it.</p>
+          <a className="button" href="../auth/login">
+            Use single sign-on
+          </a>
+        </div>
+      )}
       <div className="panel enter req-qc">
         {code ? (
           <>
@@ -235,6 +262,11 @@ function SignIn({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
           </button>{' '}
           and type your Jellyfin name, or use Quick Connect. To be listed, ask whoever runs Jellyfin to untick “Hide this
           user from login screens” for you.
+        </p>
+      )}
+      {options.password && (
+        <p className="muted small enter req-missing">
+          Run this server? <a href="../auth/password">Sign in with unified's password</a>.
         </p>
       )}
     </div>

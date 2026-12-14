@@ -9,6 +9,16 @@ export interface Me {
 
 export const isAdmin = (me: Me) => (me.permissions & 2) !== 0
 
+/** How people sign in here. */
+export interface SignInOptions {
+  /** This page is the way in to all of unified: Jellyfin's admins go on to it. */
+  front: boolean
+  /** Single sign-on, as the Jellyfin account of the same user name. */
+  oidc: boolean
+  /** unified's own password, for whoever runs it. */
+  password: boolean
+}
+
 /** Someone Jellyfin shows on its login screen. */
 export interface Person {
   id: string
@@ -138,6 +148,8 @@ export const posterURL = (path?: string | null) => (path ? `https://image.tmdb.o
 
 export const api = {
   me: () => call<Me>('GET', 'auth/me'),
+  signInOptions: () =>
+    call<SignInOptions>('GET', 'unified/signin').catch(() => ({ front: false, oidc: false, password: false }) as SignInOptions),
   people: () => call<Person[]>('GET', 'unified/users').catch(() => [] as Person[]),
   personImage: (id: string) => `../api/v1/unified/users/${encodeURIComponent(id)}/image`,
   signIn: (username: string, password: string) => call<Me>('POST', 'auth/jellyfin', { username, password }),

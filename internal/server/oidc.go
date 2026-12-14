@@ -22,6 +22,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"unified/internal/config"
+	"unified/internal/jellyfin"
 	"unified/internal/store"
 )
 
@@ -225,6 +226,13 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		loginPage(w, http.StatusForbidden, who+" may not use unified. Add them to users under [oidc] in the config.")
 		return
 	}
+	if login, err := s.st.WebLogin(); err != nil {
+		loginPage(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if login.Mode == store.LoginJellyfin {
+		s.oidcAsJellyfinUser(w, r, claims.Username)
+		return
+	}
 	name = cmpOr(name, claims.Name, idToken.Subject)
 	session := randomToken()
 	expires := time.Now().Add(sessionLife)
@@ -239,6 +247,46 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	s.run.Logf("%s signed in", name)
 	// Back to the app; relative, so a path prefix in front of unified stays.
 	w.Header().Set("Location", "../")
+	w.WriteHeader(http.StatusFound)
+}
+
+// oidcAsJellyfinUser signs in, after the provider did, as the Jellyfin
+// user of the same name, as Jellyfin's SSO plugin names them after
+// preferred_username: as admins get the web UI, the rest the requests page.
+func (s *server) oidcAsJellyfinUser(w http.ResponseWriter, r *http.Request, username string) {
+	c := s.conf.Get()
+	if username == "" {
+		loginPage(w, http.StatusBadGateway, "The provider did not say your user name (preferred_username), which unified needs to find your Jellyfin account.")
+		return
+	}
+	if c.JellyfinAPIKey == "" {
+		loginPage(w, http.StatusInternalServerError, "unified needs jellyfin_api_key to find your Jellyfin account.")
+		return
+	}
+	ju, err := s.jellyfin().UserByName(c.JellyfinAPIKey, username)
+	switch {
+	case errors.Is(err, jellyfin.ErrNotFound):
+		s.run.Warnf("%s signed in with OIDC, but has no Jellyfin account of that name", username)
+		loginPage(w, http.StatusForbidden, "There is no Jellyfin account named "+username+". Sign in to Jellyfin once to have it made, or ask whoever runs it.")
+		return
+	case err != nil:
+		loginPage(w, http.StatusBadGateway, fmt.Sprintf("unified could not ask Jellyfin at %s about %s: %v", c.JellyfinURL, username, err))
+		return
+	case ju.Disabled:
+		loginPage(w, http.StatusForbidden, "Your Jellyfin account is disabled.")
+		return
+	}
+	u, err := s.startMemberSession(w, r, ju, "")
+	if err != nil {
+		loginPage(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Relative, so a path prefix in front of unified stays.
+	if u.Admin {
+		w.Header().Set("Location", "../")
+	} else {
+		w.Header().Set("Location", "../requests/")
+	}
 	w.WriteHeader(http.StatusFound)
 }
 

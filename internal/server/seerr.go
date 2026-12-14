@@ -79,6 +79,7 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("GET /api/v1/service/{kind}", s.signedIn(s.seerrServices))
 	mux.HandleFunc("GET /api/v1/service/{kind}/{id}", s.signedIn(s.seerrService))
 	// unified's own, for its requests page (members.go).
+	mux.HandleFunc("GET /api/v1/unified/signin", s.memberSignInOptions)
 	mux.HandleFunc("GET /api/v1/unified/users", s.memberUsers)
 	mux.HandleFunc("GET /api/v1/unified/users/{id}/image", s.memberUserImage)
 	mux.HandleFunc("GET /api/v1/unified/library", s.signedIn(s.memberLibrary))
@@ -281,24 +282,30 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 	} else if ju.Token != "" {
 		s.jellyfin().SignOut(ju.Token)
 	}
-	fail := func(err error) {
+	u, err := s.startMemberSession(w, r, ju, keep)
+	if err != nil {
 		if keep != "" {
 			s.jellyfin().SignOut(keep)
 		}
 		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
+	writeJSON(w, newSeerrUser(u))
+}
+
+// startMemberSession signs a browser or app in as a Jellyfin user, with a
+// session cookie, keeping the token of their Jellyfin session if given.
+func (s *server) startMemberSession(w http.ResponseWriter, r *http.Request, ju jellyfin.User, keep string) (store.User, error) {
 	u, err := s.st.SaveUser(store.User{JellyfinID: ju.ID, Name: ju.Name, Admin: ju.Admin, CheckedAt: time.Now()})
 	if err != nil {
-		fail(err)
-		return
+		return u, err
 	}
 	b := make([]byte, 32)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
 	expires := time.Now().Add(sessionLife)
 	if err := s.st.AddSession(token, u.ID, expires, keep); err != nil {
-		fail(err)
-		return
+		return u, err
 	}
 	cookie := &http.Cookie{
 		Name: seerrCookie, Value: token, Path: "/", Expires: expires, HttpOnly: true,
@@ -312,8 +319,8 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		cookie.SameSite = http.SameSiteNoneMode
 	}
 	http.SetCookie(w, cookie)
-	s.run.Logf("%s signed in to make requests", u.Name)
-	writeJSON(w, newSeerrUser(u))
+	s.run.Logf("%s signed in with Jellyfin", u.Name)
+	return u, nil
 }
 
 // jellyfinError reports a Jellyfin server unified could not use, naming the
@@ -325,6 +332,13 @@ func (s *server) jellyfinError(w http.ResponseWriter, err error) {
 }
 
 func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
+	s.endSessions(w, r)
+	writeJSON(w, map[string]string{"status": "ok"})
+}
+
+// endSessions signs a browser out of everything: its session as a Jellyfin
+// user, and its web UI session.
+func (s *server) endSessions(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(seerrCookie); err == nil {
 		token, err := s.st.RemoveSession(c.Value)
 		if err != nil {
@@ -337,47 +351,67 @@ func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
 				s.run.Warnf("could not end a session in Jellyfin: %v", err)
 			}
 		}
+		http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
 	}
-	http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
-	writeJSON(w, map[string]string{"status": "ok"})
+	if c, err := r.Cookie(webCookie); err == nil {
+		if err := s.st.RemoveWebSession(c.Value); err != nil {
+			s.run.Warnf("could not end a web session: %v", err)
+		}
+		http.SetCookie(w, &http.Cookie{Name: webCookie, Value: "", Path: "/", MaxAge: -1})
+	}
+}
+
+// errNotSignedIn is a request without a session as a Jellyfin user.
+var errNotSignedIn = errors.New("not signed in")
+
+// member is whom a request is signed in as with Jellyfin. Once Jellyfin's
+// word on them is an hour old it is asked again: those it no longer lets
+// in get errUserGone, and their sessions end.
+func (s *server) member(r *http.Request) (store.User, error) {
+	c, err := r.Cookie(seerrCookie)
+	if err != nil {
+		return store.User{}, errNotSignedIn
+	}
+	u, err := s.st.SessionUser(c.Value)
+	if errors.Is(err, store.ErrNoSession) {
+		return u, errNotSignedIn
+	}
+	if err != nil {
+		return u, err
+	}
+	if time.Since(u.CheckedAt) >= userCheckLife && s.checks.due(u.ID) {
+		switch checked, err := s.checkUser(u); {
+		case errors.Is(err, errUserGone):
+			return u, err
+		case errors.Is(err, errCannotCheck):
+			// Signed in before tokens were kept, and there is no API
+			// key: nothing to ask with, which their next sign-in fixes.
+		case err != nil:
+			// A short outage should not sign everyone out: they go on
+			// with the rights they had, though without deleting files.
+			s.run.Warnf("could not check with Jellyfin whether %s may still sign in: %v", u.Name, err)
+		default:
+			u = checked
+		}
+	}
+	return u, nil
 }
 
 // signedIn passes on requests from a signed-in user; others get a 401, which
-// apps take as the sign to sign in. Once Jellyfin's word on the user is an
-// hour old it is asked again, and those it no longer lets in are signed out.
+// apps take as the sign to sign in.
 func (s *server) signedIn(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(seerrCookie)
-		if err != nil {
+		u, err := s.member(r)
+		switch {
+		case errors.Is(err, errNotSignedIn):
 			seerrError(w, http.StatusUnauthorized, "You do not have permission to access this endpoint")
-			return
-		}
-		u, err := s.st.SessionUser(c.Value)
-		if errors.Is(err, store.ErrNoSession) {
-			seerrError(w, http.StatusUnauthorized, "You do not have permission to access this endpoint")
-			return
-		}
-		if err != nil {
+		case errors.Is(err, errUserGone):
+			seerrError(w, http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
+		case err != nil:
 			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+		default:
+			next(w, r, u)
 		}
-		if time.Since(u.CheckedAt) >= userCheckLife && s.checks.due(u.ID) {
-			switch checked, err := s.checkUser(u); {
-			case errors.Is(err, errUserGone):
-				seerrError(w, http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
-				return
-			case errors.Is(err, errCannotCheck):
-				// Signed in before tokens were kept, and there is no API
-				// key: nothing to ask with, which their next sign-in fixes.
-			case err != nil:
-				// A short outage should not sign everyone out: they go on
-				// with the rights they had, though without deleting files.
-				s.run.Warnf("could not check with Jellyfin whether %s may still sign in: %v", u.Name, err)
-			default:
-				u = checked
-			}
-		}
-		next(w, r, u)
 	}
 }
 

@@ -194,6 +194,22 @@ func (c *Client) UserByID(apiKey, id string) (User, error) {
 	return d.user(), nil
 }
 
+// UserByName looks up a user by name, as Jellyfin compares names: without
+// regard to case. It returns ErrNotFound when there is no such user, and
+// ErrDenied when Jellyfin refuses the key.
+func (c *Client) UserByName(apiKey, name string) (User, error) {
+	var list []userDTO
+	if err := c.do("GET", "/Users", apiKey, nil, &list); err != nil {
+		return User{}, err
+	}
+	for _, d := range list {
+		if strings.EqualFold(d.Name, name) {
+			return d.user(), nil
+		}
+	}
+	return User{}, fmt.Errorf("%w: no user named %s", ErrNotFound, name)
+}
+
 // SignIn checks a user name and password.
 func (c *Client) SignIn(name, password string) (User, error) {
 	var r authResult

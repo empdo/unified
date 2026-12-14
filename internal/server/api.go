@@ -162,6 +162,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("POST /api/indexers/test", s.testIndexer)
 	api.HandleFunc("POST /api/notify/test", s.testNotify)
 	api.HandleFunc("POST /api/jellyfin/test", s.testJellyfin)
+	api.HandleFunc("PUT /api/login/jellyfin", s.putJellyfinSignIn)
 	api.HandleFunc("GET /api/storage", s.storage)
 	api.HandleFunc("GET /api/debug/peers", s.debugPeers)
 	api.HandleFunc("GET /api/debug/memory", s.debugMemory)
@@ -332,8 +333,8 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 		"status": st,
 		"recent": recent,
 		"tmdb":   s.conf.Get().TMDBKey != "",
-		// Who is signed in with OIDC, "" without it.
-		"user":      s.webUser(r),
+		// Who is signed in with OIDC or Jellyfin, "" otherwise.
+		"user":      s.signedInAs(r),
 		"indexers":  len(s.conf.Get().Indexers),
 		"seedRatio": s.conf.Get().SeedRatio,
 		// Movies and episodes imported since midnight, for the dateline.
@@ -1021,6 +1022,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"strmUrl":          c.StrmURL,
 		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      s.passwordSet(),
+		"jellyfinSignIn":   s.jellyfinSignIn(),
 		"oidcIssuer":       oidcIssuer(live),
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
@@ -1218,6 +1220,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			c.JellyfinURL = u
 		}
+		if (c.JellyfinURL == "" || c.JellyfinAPIKey == "") && s.jellyfinSignIn() {
+			return errors.New("people sign in with Jellyfin, which needs its address and API key: turn that off under Login first")
+		}
 		if req.SeerrOrigins != nil {
 			c.SeerrOrigins = nil
 			for _, o := range *req.SeerrOrigins {
@@ -1373,6 +1378,43 @@ func (s *server) debugPeers(w http.ResponseWriter, r *http.Request) {
 
 `)
 	s.run.Engine().WriteStatus(w)
+}
+
+// putJellyfinSignIn turns signing in with Jellyfin accounts on or off.
+func (s *server) putJellyfinSignIn(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		On bool `json:"on"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.setJellyfinSignIn(req.On); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.On {
+		s.run.Logf("the web UI now signs in with Jellyfin accounts: its admins get everything, everyone else the requests page")
+	} else {
+		s.run.Logf("the web UI no longer signs in with Jellyfin accounts")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// signedInAs is who a browser is signed in to the web UI as: with Jellyfin,
+// or OIDC; "" with the password or none.
+func (s *server) signedInAs(r *http.Request) string {
+	if s.jellyfinSignIn() {
+		if c, err := r.Cookie(seerrCookie); err == nil {
+			if u, err := s.st.SessionUser(c.Value); err == nil {
+				return u.Name
+			}
+		}
+		return ""
+	}
+	if name := s.webUser(r); name != store.PasswordSession {
+		return name
+	}
+	return ""
 }
 
 // oidcIssuer is the provider the web UI signs in with, "" without OIDC.

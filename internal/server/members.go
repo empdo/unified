@@ -296,6 +296,23 @@ func (s *server) memberWantSeason(w http.ResponseWriter, r *http.Request, u stor
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// memberSignInOptions tells the requests page how people sign in: whether
+// it is the way in to all of unified, so that admins go on to the web UI,
+// and whether OIDC and the password sign in too.
+func (s *server) memberSignInOptions(w http.ResponseWriter, r *http.Request) {
+	login, err := s.st.WebLogin()
+	if err != nil {
+		seerrError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	front := login.Mode == store.LoginJellyfin
+	writeJSON(w, map[string]bool{
+		"front":    front,
+		"oidc":     front && s.conf.Get().OIDC.Enabled(),
+		"password": front && login.Hash != "",
+	})
+}
+
 // memberUsers lists the people Jellyfin shows on its login screen, for the
 // requests page to sign in by picking one, as Jellyfin's own page does. It
 // needs no sign-in, and lists no one Jellyfin hides from its login screen.

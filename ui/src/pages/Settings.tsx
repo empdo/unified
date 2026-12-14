@@ -51,7 +51,7 @@ const TABS = [
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord, after import', keys: ['notifyURL', 'onImportUrl'] },
   { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'strmUrl', 'episodeNumbering', 'naming'] },
-  { id: 'login', label: 'Login', hint: 'Password, OIDC', keys: ['newPassword', 'removePassword'] },
+  { id: 'login', label: 'Login', hint: 'Jellyfin, password, OIDC', keys: ['newPassword', 'removePassword'] },
   { id: 'storage', label: 'Storage', hint: 'Disk use, folders', keys: [] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]

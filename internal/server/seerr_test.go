@@ -19,8 +19,9 @@ import (
 )
 
 // fakeJF is a Jellyfin server that accepts alice (an admin) by password,
-// and bob by an approved Quick Connect code. Its API key is "jfkey". Tests
-// change what it says of them, or take it down.
+// and bob by an approved Quick Connect code. Carol, hidden from its login
+// screen, has no password, as those its SSO plugin signs in. Its API key
+// is "jfkey". Tests change what it says of them, or take it down.
 type fakeJF struct {
 	*httptest.Server
 
@@ -41,6 +42,7 @@ func fakeJellyfin(t *testing.T) *fakeJF {
 	f := &fakeJF{users: map[string]*fakeJFUser{
 		"alice": {id: "aaaa1111", admin: true},
 		"bob":   {id: "bbbb2222"},
+		"carol": {id: "cccc3333"},
 	}}
 	dto := func(name string, u *fakeJFUser) map[string]any {
 		return map[string]any{"Id": u.id, "Name": name, "Policy": map[string]any{"IsAdministrator": u.admin, "IsDisabled": u.disabled}}
@@ -123,6 +125,18 @@ func fakeJellyfin(t *testing.T) *fakeJF {
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]string{"ServerName": "fake", "Version": "10.10.0"})
+		case "/Users":
+			if token != "jfkey" {
+				http.Error(w, "", 401)
+				return
+			}
+			list := []map[string]any{}
+			for name, u := range f.users {
+				if !u.deleted {
+					list = append(list, dto(name, u))
+				}
+			}
+			json.NewEncoder(w).Encode(list)
 		case "/Users/Me":
 			f.lookups++
 			for name, u := range f.users {

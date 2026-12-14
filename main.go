@@ -393,7 +393,14 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 // cmdPassword sets the web UI's password from the terminal, as when it is
 // forgotten, or with --none lets it go without one. A running unified takes
 // it at once, and the browsers signed in with the old one are signed out.
+// A new password keeps signing in with Jellyfin accounts, beside which it is
+// the way in when Jellyfin is down; --none also stops that, so that whoever
+// is locked out gets in.
 func cmdPassword(st *store.Store, args []string) error {
+	old, err := st.WebLogin()
+	if err != nil {
+		return err
+	}
 	var login store.WebLogin
 	switch {
 	case len(args) == 1 && args[0] == "--none":
@@ -418,6 +425,9 @@ func cmdPassword(st *store.Store, args []string) error {
 			return err
 		}
 		login = store.WebLogin{Mode: store.LoginPassword, Hash: hash}
+		if old.Mode == store.LoginJellyfin {
+			login.Mode = store.LoginJellyfin
+		}
 	default:
 		return fmt.Errorf("usage: unified password [--none]")
 	}
@@ -430,9 +440,12 @@ func cmdPassword(st *store.Store, args []string) error {
 			return fmt.Errorf("taking the old password out of the config file: %w", err)
 		}
 	}
-	if login.Mode == store.LoginNone {
+	switch {
+	case login.Mode == store.LoginNone && old.Mode == store.LoginJellyfin:
+		fmt.Println("the web UI now goes without a password, and no longer signs in with Jellyfin accounts")
+	case login.Mode == store.LoginNone:
 		fmt.Println("the web UI now goes without a password")
-	} else {
+	default:
 		fmt.Println("the web UI's password is set")
 	}
 	if config.FromEnv("password") {

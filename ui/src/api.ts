@@ -234,7 +234,7 @@ export interface StatusResponse {
   seedRatio: number
   /** Movies and episodes imported since midnight. */
   arrivedToday: number
-  /** Who is signed in with OIDC; empty without it. */
+  /** Who is signed in with OIDC or Jellyfin; empty with the password or none. */
   user: string
 }
 
@@ -506,6 +506,8 @@ export interface Settings {
   transfer: Transfer
   passwordSet: boolean
   passwordFromEnv: boolean
+  /** People sign in with Jellyfin: its admins get all of unified, everyone else the requests page. */
+  jellyfinSignIn: boolean
   /** The OIDC provider the web UI signs in with; empty when the password is used. */
   oidcIssuer: string
   fixed: {
@@ -563,7 +565,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   })
   // Signed out, or not set up yet: go to the page for it. The app is always
   // at its root, so these relative paths work under any prefix.
-  const signIn = { oidc: 'auth/login', password: 'auth/password', setup: 'auth/setup' }[
+  const signIn = { oidc: 'auth/login', password: 'auth/password', setup: 'auth/setup', jellyfin: 'requests/' }[
     res.status === 401 ? (res.headers.get('X-Unified-Login') ?? '') : ''
   ]
   if (signIn) {
@@ -647,6 +649,7 @@ export const api = {
   testIndexer: (ix: Indexer) => request<{ ok: boolean; error?: string }>('POST', 'api/indexers/test', ix),
   storage: (fresh = false) => request<StorageReport>('GET', `api/storage${fresh ? '?fresh=1' : ''}`),
   testNotify: (url: string) => request<{ ok: boolean; error?: string }>('POST', 'api/notify/test', { url }),
+  setJellyfinSignIn: (on: boolean) => request<void>('PUT', 'api/login/jellyfin', { on }),
   testJellyfin: (url: string, apiKey: string) => request<JellyfinCheck>('POST', 'api/jellyfin/test', { url, apiKey }),
   frontPage: () => request<FrontStory[]>('GET', 'api/frontpage'),
   /** The episodes airing from one date to another (2025-01-31), both included, in the order they air. */

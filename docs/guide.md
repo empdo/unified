@@ -11,6 +11,7 @@ short version is in the [README](../README.md).
    - [The web UI](#the-web-ui)
    - [Password](#password)
    - [Signing in with OIDC](#signing-in-with-oidc)
+   - [Signing in with Jellyfin accounts](#signing-in-with-jellyfin-accounts)
 2. [Indexers and searching](#indexers-and-searching)
 3. [Which release is chosen](#which-release-is-chosen)
 4. [Quality profiles, sizes and upgrades](#quality-profiles-sizes-and-upgrades)
@@ -120,7 +121,47 @@ can sign up at, such as Google.
 With OIDC set up the password no longer works, also not for scripts. The
 Seerr API keeps signing in with Jellyfin, and `/health` stays open. If
 unified can't tell the address it is opened at, behind some proxies, set
-`redirect_url`.
+`redirect_url`. Signing in with Jellyfin accounts (below) changes what OIDC
+does.
+
+### Signing in with Jellyfin accounts
+
+Everyone can sign in to unified with their Jellyfin account, at one address:
+Jellyfin's admins get the whole web UI, everyone else the
+[requests page](#requests-from-seerr-apps-and-space-limits). Turn it on under
+Settings → Login once `jellyfin_url` and `jellyfin_api_key` are set and
+Jellyfin answers; unified needs the key to check on whoever signs in.
+Opening unified then goes to the requests page's sign-in: pick yourself and
+enter your Jellyfin password, use Quick Connect, or single sign-on (below).
+Admins go on to the web UI, and find the requests page under Settings →
+Login; everyone else stays on the requests page, and the web UI's API answers
+them with 403 Forbidden. Who is an admin follows Jellyfin, checked once an
+hour as for the Seerr API: an admin who loses the rights in Jellyfin loses
+the web UI within the hour. Signing out ends both sign-ins.
+
+The password, if there is one, still signs in, for scripts (basic auth) and
+for when Jellyfin is down: the sign-in page links to it. Changing or
+removing it keeps signing in with Jellyfin; without one, only Jellyfin
+accounts get in, so keep one unless you never need a way in without
+Jellyfin. Locked out? `unified password` from a terminal sets one and keeps
+Jellyfin accounts on; `unified password --none` turns both off. While it is
+on, Settings won't clear the Jellyfin address or key. Turning it off goes
+back to the password, or to none if there is none.
+
+**Single sign-on.** People whom Jellyfin signs in through an OpenID Connect
+provider, with Jellyfin's SSO plugin, have no Jellyfin password, so they
+can't sign in here with one. Quick Connect works for them, if it is on in
+Jellyfin's dashboard. Or register unified at the same provider as a client
+of its own, and fill in `[oidc]` as [above](#signing-in-with-oidc): the
+sign-in page then offers **Use single sign-on**, which goes to the provider
+and back, and signs in as the Jellyfin account whose name is the provider's
+`preferred_username` (as the SSO plugin names accounts), regardless of case.
+Nobody without a Jellyfin account of that name gets in, and `users` under
+`[oidc]` still limits who may try. With Jellyfin accounts on, signing in
+through OIDC no longer gives the web UI by itself: only Jellyfin's admins
+get it.
+
+`allow_no_password` makes no difference while this is on: everyone signs in.
 
 ## Indexers and searching
 
@@ -509,7 +550,8 @@ the library before this was kept counts as yours, and also as asked for by
 whoever had requested it. The page uses the same sign-in and rights as the
 Seerr API, and nothing of the web UI's own API, so it needs neither
 your password nor OIDC. While requests are on, the password page links to
-it.
+it. [Signing in with Jellyfin accounts](#signing-in-with-jellyfin-accounts)
+makes it the way in to all of unified.
 
 **Space limits.** Under Settings → Jellyfin each person can be given a space
 limit in GB (there is no default; blank is no limit), Jellyfin admins
@@ -845,7 +887,7 @@ exceptions are noted. Negative numbers are refused for the limits.
 | `on_import_url` | `""` | URL that gets the same data as JSON in a POST after each import. |
 | `vpn_interface` | `""` | Network interface all torrent traffic is bound to, such as `wg0-mullvad`. Empty does not bind. |
 | `password` | `""` | A plain text password as earlier versions kept it; taken over as a hash at the next start and removed from the file. |
-| `allow_no_password` | `false` | Serve the web UI without a password or OIDC even on the network, when something in front decides who gets in. |
+| `allow_no_password` | `false` | Serve the web UI without a password or OIDC even on the network, when something in front decides who gets in. No effect while people sign in with Jellyfin accounts. |
 | `log_level` | `"info"` | `debug`, `info`, `warn` or `error`. |
 | `log_format` | `"plain"` | `plain` lines, or `json` objects for log collectors. |
 | `jellyfin_url` | `"http://jellyfin:8096"` | Your Jellyfin server; turns on the Seerr-compatible API and its sign-in. Empty turns it off. |
@@ -885,7 +927,10 @@ without `/`, `\` or `..`.
 
 Sign in to the web UI with an OpenID Connect provider instead of the password,
 which then no longer works. See [Signing in with OIDC](#signing-in-with-oidc).
-It is on when `issuer` and `client_id` are set.
+It is on when `issuer` and `client_id` are set. While people sign in with
+Jellyfin accounts, it signs in as the Jellyfin account named by
+`preferred_username` instead; see
+[single sign-on](#signing-in-with-jellyfin-accounts).
 
 | Key | Default | What it does |
 |---|---|---|

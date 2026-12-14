@@ -44,7 +44,8 @@ It has a web UI and a command line, and runs as a Docker image.
   seasons to manage and a space limit per person.
 - Jellyfin library updates, and TheTVDB season numbering for anime.
 - Discover (TMDB) and lists (Trakt watchlists and lists, public TMDB lists).
-- Sign in with a password or with OpenID Connect.
+- Sign in with Jellyfin accounts (admins get everything, everyone else the
+  requests page), a password, or OpenID Connect.
 - Notifications (ntfy, Discord, any URL), and a command or URL run after
   each import.
 - A backup of the database every day.
@@ -97,7 +98,8 @@ devices use `--addr 0.0.0.0:8080`, and set a password on the first visit.
 Everything else is in [docs/guide.md](docs/guide.md):
 
 - [Getting started and signing in](docs/guide.md#getting-started-and-signing-in):
-  [password](docs/guide.md#password), [OIDC](docs/guide.md#signing-in-with-oidc)
+  [password](docs/guide.md#password), [OIDC](docs/guide.md#signing-in-with-oidc),
+  [Jellyfin accounts](docs/guide.md#signing-in-with-jellyfin-accounts)
 - [Indexers and searching](docs/guide.md#indexers-and-searching)
 - [Which release is chosen](docs/guide.md#which-release-is-chosen) and
   [quality profiles](docs/guide.md#quality-profiles-sizes-and-upgrades)
