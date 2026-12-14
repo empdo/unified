@@ -127,17 +127,44 @@ does.
 ### Signing in with Jellyfin accounts
 
 Everyone can sign in to unified with their Jellyfin account, at one address:
-Jellyfin's admins get the whole web UI, everyone else the
-[requests page](#requests-from-seerr-apps-and-space-limits). Turn it on under
-Settings → Login once `jellyfin_url` and `jellyfin_api_key` are set and
-Jellyfin answers; unified needs the key to check on whoever signs in.
-Opening unified then goes to the requests page's sign-in: pick yourself and
-enter your Jellyfin password, use Quick Connect, or single sign-on (below).
-Admins go on to the web UI, and find the requests page under Settings →
-Login; everyone else stays on the requests page, and the web UI's API answers
-them with 403 Forbidden. Who is an admin follows Jellyfin, checked once an
-hour as for the Seerr API: an admin who loses the rights in Jellyfin loses
-the web UI within the hour. Signing out ends both sign-ins.
+Jellyfin's admins get the whole web UI, everyone else, the members, the part
+of it for asking for things to watch. Turn it on under Settings → Login once
+`jellyfin_url` and `jellyfin_api_key` are set and Jellyfin answers; unified
+needs the key to check on whoever signs in. Opening unified then goes to the
+requests page's sign-in: pick yourself and enter your Jellyfin password, use
+Quick Connect, or single sign-on (below). Who is an admin follows Jellyfin,
+checked once an hour as for the Seerr API: an admin who loses the rights in
+Jellyfin loses them here within the hour. Signing out ends both sign-ins.
+
+**What members may do.** In the web UI members may, as on the
+[requests page](#requests-from-seerr-apps-and-space-limits):
+
+- look around: the library and each movie or show in it, the front page,
+  Discover, the calendar, search, the history and what is downloading, and
+  play something while it downloads;
+- get a movie or show, or more seasons of a show in the library, within
+  their [space limit](#requests-from-seerr-apps-and-space-limits), always
+  in the default quality profile. What they get is theirs, as though asked
+  for on the requests page;
+- remove a movie, a show or a season, files and all, or stop a season, that
+  only they asked for. What someone else, or you, wants too stays, and
+  removing asks Jellyfin first;
+- find and add subtitles.
+
+Everything else is for admins only, and unified refuses it to members
+however it is asked, not only by hiding buttons: settings, deleting files
+and subtitles, single episodes, quality profiles and upgrades, releases,
+Search now, failing downloads, the blocklist, lists (which download by
+themselves, past anyone's space limit), scanning, storage and the log.
+Members don't see the log, where files are on disk, addresses with their
+keys, or the VPN's details beyond whether it is up, nor who else asked for
+what. The web UI's API says who is signed in at `GET /api/me`.
+
+What an admin signed in with their Jellyfin account adds or wants in the web
+UI is recorded as theirs, as for anyone who asks; admins have no space
+limit, and may remove anything. With the password (or
+without Jellyfin accounts) it is recorded as yours, the owner's, as is
+everything added from lists and everything in the library from before.
 
 The password, if there is one, still signs in, for scripts (basic auth) and
 for when Jellyfin is down: the sign-in page links to it. Changing or
@@ -158,8 +185,8 @@ and back, and signs in as the Jellyfin account whose name is the provider's
 `preferred_username` (as the SSO plugin names accounts), regardless of case.
 Nobody without a Jellyfin account of that name gets in, and `users` under
 `[oidc]` still limits who may try. With Jellyfin accounts on, signing in
-through OIDC no longer gives the web UI by itself: only Jellyfin's admins
-get it.
+through OIDC no longer gives all of the web UI by itself: only Jellyfin's
+admins get it, and everyone else what members may do.
 
 `allow_no_password` makes no difference while this is on: everyone signs in.
 
@@ -543,8 +570,9 @@ downloading: **Get** asks for a season nobody asked for yet, **Remove** takes
 one out again.
 
 They can remove a movie, a show or a season, files and all, that only they
-asked for: not what you added or asked for more of in the web UI, nor what
-someone else requested too. Jellyfin admins can remove anything there.
+asked for: not what you, or an admin, added or asked for more of in the web
+UI, nor what someone else requested too. Jellyfin admins can remove anything
+there.
 Removing asks Jellyfin first, as deleting files does below. Everything in
 the library before this was kept counts as yours, and also as asked for by
 whoever had requested it. The page uses the same sign-in and rights as the
@@ -554,14 +582,14 @@ it. [Signing in with Jellyfin accounts](#signing-in-with-jellyfin-accounts)
 makes it the way in to all of unified.
 
 **Space limits.** Under Settings → Jellyfin each person can be given a space
-limit in GB (there is no default; blank is no limit), Jellyfin admins
-included. Every season they asked for counts in full, also when someone
-else wants it too, and so do its downloads while they run. The requests page
-shows how much they use. At the limit they can't ask for anything new
-(through the page or a Seerr app), and what only they, and others at their
-limits, want waits: unified doesn't search for it or grab it until they
-remove something. What you want too never waits. The people table shows
-what each person takes.
+limit in GB (there is no default; blank is no limit). Jellyfin's admins have
+none, whatever is set. Every season they asked for counts in full, also when
+someone else wants it too, and so do its downloads while they run. The
+requests page shows how much they use. At the limit they can't ask for
+anything new (through the page, the web UI or a Seerr app), and what only
+they, and others at their limits, want waits: unified doesn't search for it
+or grab it until they remove something. What you or an admin want too never
+waits. The people table shows what each person takes.
 
 **Staying in step with Jellyfin.** A sign-in lasts 30 days, but once an hour
 unified asks Jellyfin whether each signed-in person may still sign in, and
