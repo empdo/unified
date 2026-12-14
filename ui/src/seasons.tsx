@@ -6,7 +6,8 @@ import { useConfirm } from './confirm'
 import { airDate, episodeCode, num, plural } from './format'
 import { ItemStatus } from './itemstate'
 import { useAction } from './hooks'
-import { href } from './router'
+import { outOfSpace, useMe, useMeReload } from './me'
+import { href, navigate } from './router'
 import { SubtitleChips } from './subtitles'
 import { useUpgrade } from './upgrade'
 
@@ -43,8 +44,13 @@ export function ShowSeasons(props: {
 }) {
   const { media, downloads, reload, findSubtitles, subtitlesBusy } = props
   const [picked, setPicked] = useState<number>()
+  // A member's own seasons are marked, and the page opens on their latest.
+  const mine = useMe().admin ? [] : media.mySeasons
   if (media.seasons.length === 0) return <p className="muted">TMDB lists no episodes for this show yet.</p>
-  const current = media.seasons.find((s) => s.number === picked) ?? defaultSeason(media.seasons)
+  const current =
+    media.seasons.find((s) => s.number === picked) ??
+    media.seasons.find((s) => s.number === mine.at(-1)) ??
+    defaultSeason(media.seasons)
 
   // Many seasons go by number alone, after one label, so they fit on a line or two.
   const compact = media.seasons.length > 6
@@ -61,9 +67,16 @@ export function ShowSeasons(props: {
             <button
               key={s.number}
               type="button"
-              className="pill"
+              className={mine.includes(s.number) ? 'pill pill-mine' : 'pill'}
               aria-pressed={s.number === current.number}
-              aria-label={compact ? seasonName(s.number) : undefined}
+              aria-label={
+                mine.includes(s.number)
+                  ? `${seasonName(s.number)}, which you asked for`
+                  : compact
+                    ? seasonName(s.number)
+                    : undefined
+              }
+              title={mine.includes(s.number) ? 'You asked for this season' : undefined}
               onClick={() => setPicked(s.number)}
             >
               {compact && s.number > 0 ? s.number : seasonName(s.number)}
@@ -93,6 +106,7 @@ function SeasonPanel(props: {
   subtitlesBusy?: boolean
 }) {
   const { media, season, downloads, reload, findSubtitles, subtitlesBusy } = props
+  const member = !useMe().admin
   const lackingSubs = season.episodes.filter((e) => (e.subtitles?.missing.length ?? 0) > 0).length
   const action = useAction()
   const confirm = useConfirm()
@@ -164,7 +178,7 @@ function SeasonPanel(props: {
   }
 
   const more: ReactNode[] = []
-  if (upgrade.count > 0) {
+  if (!member && upgrade.count > 0) {
     more.push(
       <button key="upgrade" type="button" onClick={upgrade.go}>
         {upgrade.label}
@@ -178,14 +192,14 @@ function SeasonPanel(props: {
       </button>,
     )
   }
-  if (downloading > 0) {
+  if (!member && downloading > 0) {
     more.push(
       <button key="cancel" type="button" className="danger" onClick={cancelSeason}>
         Cancel downloads
       </button>,
     )
   }
-  if (onDisk > 0) {
+  if (!member && onDisk > 0) {
     more.push(
       <button key="delete" type="button" className="danger" onClick={deleteSeason}>
         Delete season files
@@ -200,29 +214,36 @@ function SeasonPanel(props: {
         <div className="season-title">
           <h2>{name}</h2>
           <p className="season-summary">{summary}</p>
+          {member && <p className="season-whose">{whose(media, season)}</p>}
           {numbering && <p className="season-numbering">{numbering}</p>}
         </div>
         <div className="season-actions">
-          {ignored > 0 && (
-            <button className="ticket" disabled={action.busy} aria-busy={doing('want')} onClick={() => setSeason(true)}>
-              <span className="ticket-stub" aria-hidden="true">
-                {season.number === 0 ? 'SP' : `S${String(season.number).padStart(2, '0')}`}
-              </span>
-              <span className="ticket-main">
-                <Busy on={doing('want')} label="Booking…">
-                  Download whole season
-                </Busy>
-              </span>
-            </button>
+          {member ? (
+            <MemberSeasonActions media={media} season={season} ignored={ignored} reload={reload} />
+          ) : (
+            <>
+              {ignored > 0 && (
+                <button className="ticket" disabled={action.busy} aria-busy={doing('want')} onClick={() => setSeason(true)}>
+                  <span className="ticket-stub" aria-hidden="true">
+                    {season.number === 0 ? 'SP' : `S${String(season.number).padStart(2, '0')}`}
+                  </span>
+                  <span className="ticket-main">
+                    <Busy on={doing('want')} label="Booking…">
+                      Download whole season
+                    </Busy>
+                  </span>
+                </button>
+              )}
+              {wanted > 0 && downloading === 0 && (
+                <button className="button" disabled={action.busy} aria-busy={doing('stop')} onClick={() => setSeason(false)}>
+                  <Busy on={doing('stop')}>Stop wanting season</Busy>
+                </button>
+              )}
+              <a className="button" href={href(`/releases?media=${media.id}&season=${season.number}`)}>
+                Season releases
+              </a>
+            </>
           )}
-          {wanted > 0 && downloading === 0 && (
-            <button className="button" disabled={action.busy} aria-busy={doing('stop')} onClick={() => setSeason(false)}>
-              <Busy on={doing('stop')}>Stop wanting season</Busy>
-            </button>
-          )}
-          <a className="button" href={href(`/releases?media=${media.id}&season=${season.number}`)}>
-            Season releases
-          </a>
           {more.length > 0 && (
             <MoreMenu label={`More for ${name}`} text="More" busy={menuBusy}>
               {more}
@@ -252,31 +273,140 @@ function SeasonPanel(props: {
                 <SubtitleChips subtitles={e.subtitles} />
               </span>
               <span className="ep-actions">
-                {e.state === 'ignored' && (
-                  <button className="button quiet small" disabled={action.busy} onClick={() => setEpisode(e, true)}>
-                    <Busy on={doing(`ep${e.id}`)}>Download</Busy>
-                  </button>
+                {member ? (
+                  e.subtitles && (
+                    <a className="button quiet small" href={href(`/subtitles/${e.id}`)}>
+                      Subtitles
+                    </a>
+                  )
+                ) : (
+                  <>
+                    {e.state === 'ignored' && (
+                      <button className="button quiet small" disabled={action.busy} onClick={() => setEpisode(e, true)}>
+                        <Busy on={doing(`ep${e.id}`)}>Download</Busy>
+                      </button>
+                    )}
+                    {e.state === 'wanted' && (
+                      <button className="button quiet small" disabled={action.busy} onClick={() => setEpisode(e, false)}>
+                        <Busy on={doing(`ep${e.id}`)}>{e.path ? 'Keep this file' : 'Stop wanting'}</Busy>
+                      </button>
+                    )}
+                    <MoreMenu label={`More for ${code}`} busy={(e.state === 'imported' || e.state === 'downloading') && doing(`ep${e.id}`)}>
+                      <a href={href(`/releases?media=${media.id}&season=${e.season}&episode=${e.episode}`)}>Releases</a>
+                      {e.subtitles && <a href={href(`/subtitles/${e.id}`)}>Subtitles</a>}
+                      {(e.state === 'imported' || e.state === 'downloading') && (
+                        <button type="button" className="danger" disabled={action.busy} onClick={() => deleteEpisode(e)}>
+                          {e.state === 'downloading' ? 'Stop downloading' : 'Delete file'}
+                        </button>
+                      )}
+                    </MoreMenu>
+                  </>
                 )}
-                {e.state === 'wanted' && (
-                  <button className="button quiet small" disabled={action.busy} onClick={() => setEpisode(e, false)}>
-                    <Busy on={doing(`ep${e.id}`)}>{e.path ? 'Keep this file' : 'Stop wanting'}</Busy>
-                  </button>
-                )}
-                <MoreMenu label={`More for ${code}`} busy={(e.state === 'imported' || e.state === 'downloading') && doing(`ep${e.id}`)}>
-                  <a href={href(`/releases?media=${media.id}&season=${e.season}&episode=${e.episode}`)}>Releases</a>
-                  {e.subtitles && <a href={href(`/subtitles/${e.id}`)}>Subtitles</a>}
-                  {(e.state === 'imported' || e.state === 'downloading') && (
-                    <button type="button" className="danger" disabled={action.busy} onClick={() => deleteEpisode(e)}>
-                      {e.state === 'downloading' ? 'Stop downloading' : 'Delete file'}
-                    </button>
-                  )}
-                </MoreMenu>
               </span>
             </li>
           )
         })}
       </ul>
     </div>
+  )
+}
+
+/** Whose a season is, for a member: theirs, theirs and others', or someone else's. */
+function whose(media: MediaDetail, season: Season): string {
+  const n = season.number
+  if (media.withdrawableSeasons.includes(n)) return 'You and someone else asked for this season.'
+  if (media.mySeasons.includes(n)) return 'You asked for this season, and nobody else has.'
+  if (season.episodes.some((e) => e.state !== 'ignored' || e.path)) return 'Someone else asked for this season.'
+  return 'Nobody has asked for this season yet.'
+}
+
+/**
+ * What a member may do with a season: ask for it, or for the rest of it;
+ * remove it, files and all, when only they asked for it; withdraw from it
+ * when someone else wants it too, which deletes nothing. Each says first
+ * what will happen.
+ */
+function MemberSeasonActions(props: { media: MediaDetail; season: Season; ignored: number; reload: () => void }) {
+  const { media, season, ignored, reload } = props
+  const me = useMe()
+  const reloadMe = useMeReload()
+  const action = useAction()
+  const confirm = useConfirm()
+  const n = season.number
+  const name = seasonName(n)
+  const full = outOfSpace(me)
+  const has = season.episodes.some((e) => e.state !== 'ignored' || e.path)
+  const files = season.episodes.filter((e) => e.state === 'imported' || e.path).length
+  const done = () => {
+    reload()
+    reloadMe()
+  }
+
+  const ask = () => action.run(() => api.wantSeason(media.id, n, true), 'ask').then((ok) => ok && done())
+  const remove = async () => {
+    const ok = await confirm({
+      title: `Remove ${name} of ${media.title}?`,
+      body:
+        files > 0
+          ? `Its ${plural(files, 'episode file')} ${files === 1 ? 'is' : 'are'} deleted, so ${files === 1 ? 'it' : 'they'} can no longer be watched in Jellyfin, and nothing more of it is downloaded. Only you asked for it, so nobody else loses it. You can ask for it again later.`
+          : 'Its downloads stop and it is no longer looked for. Only you asked for it. You can ask for it again later.',
+      confirm: `Remove ${name}`,
+      danger: true,
+    })
+    if (!ok) return
+    // With nothing else of it left, the show goes from the library.
+    const last = !media.seasons.some((s) => s.number !== n && s.episodes.some((e) => e.state !== 'ignored' || e.path))
+    if (await action.run(() => api.removeSeason(media.id, n), 'remove')) {
+      reloadMe()
+      if (last) navigate('/')
+      else reload()
+    }
+  }
+  const withdraw = async () => {
+    const ok = await confirm({
+      title: `Withdraw your request for ${name}?`,
+      body: `Someone else wants ${name} of ${media.title} too, so it stays in the library for them and nothing is deleted. It stops counting towards your space. You can ask for it again later.`,
+      confirm: 'Withdraw',
+    })
+    if (ok && (await action.run(() => api.withdrawSeason(media.id, n), 'withdraw'))) done()
+  }
+
+  return (
+    <>
+      {ignored > 0 && (
+        <button
+          className="ticket"
+          disabled={action.busy || full}
+          title={full ? 'Make room first: remove or withdraw from something you asked for' : undefined}
+          aria-busy={action.pending === 'ask'}
+          onClick={ask}
+        >
+          <span className="ticket-stub" aria-hidden="true">
+            {n === 0 ? 'SP' : `S${String(n).padStart(2, '0')}`}
+          </span>
+          <span className="ticket-main">
+            <Busy on={action.pending === 'ask'} label="Asking…">
+              {has ? 'Ask for the rest' : 'Ask for this season'}
+            </Busy>
+          </span>
+        </button>
+      )}
+      {media.withdrawableSeasons.includes(n) && (
+        <button className="button" disabled={action.busy} onClick={withdraw}>
+          <Busy on={action.pending === 'withdraw'} label="Withdrawing…">
+            Withdraw
+          </Busy>
+        </button>
+      )}
+      {media.removableSeasons.includes(n) && (
+        <button className="button danger" disabled={action.busy} onClick={remove}>
+          <Busy on={action.pending === 'remove'} label="Removing…">
+            Remove season
+          </Busy>
+        </button>
+      )}
+      {action.error && <span className="error-text season-error">{action.error}</span>}
+    </>
   )
 }
 

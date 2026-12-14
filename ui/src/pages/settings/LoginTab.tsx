@@ -23,7 +23,8 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
             body: (
               <>
                 Everyone signs in with their Jellyfin account. Jellyfin's admins get all of unified; everyone else gets the
-                requests page.{' '}
+                library, search, Discover, the calendar and activity, to ask for things within their space, without the
+                settings or the machinery.{' '}
                 {s.passwordSet
                   ? 'The password still works, for scripts and for when Jellyfin is down.'
                   : 'There is no password, so if Jellyfin is down nobody can sign in. Set one below to keep a way in.'}
@@ -34,7 +35,7 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
         : {
             title: 'Stop signing in with Jellyfin accounts?',
             body: s.passwordSet
-              ? 'Only the password signs in to unified again. The requests page stays, with its own sign-in.'
+              ? 'Only the password signs in to all of unified again. People can still sign in with Jellyfin at signin/, as members.'
               : 'There is no password, so anyone who can reach unified by its address on your network can use all of it.',
             confirm: 'Stop',
             danger: !s.passwordSet,
@@ -44,7 +45,7 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
     if (await toggle.run(() => api.setJellyfinSignIn(on))) {
       setJellyfin(on)
       // Without a password to stay signed in with, this browser signs in again.
-      if (on && !s.passwordSet && !props.user) window.location.href = 'requests/'
+      if (on && !s.passwordSet && !props.user) window.location.href = 'signin/'
     }
   }
 
@@ -52,7 +53,7 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
     <>
       <Section
         title="Jellyfin accounts"
-        hint="One sign-in for everyone: Jellyfin's admins get all of unified, everyone else the requests page to ask for things to watch."
+        hint="One sign-in for everyone: Jellyfin's admins get all of unified, everyone else the part of it for asking for things to watch."
       >
         {jellyfin ? (
           <>
@@ -63,9 +64,6 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
               Jellyfin stops letting in, or no longer makes an admin, loses it here within the hour.
             </p>
             <div className="actions">
-              <a className="button" href="requests/">
-                Open the requests page
-              </a>
               <button className="button" onClick={() => turn(false)} disabled={toggle.busy}>
                 <Busy on={toggle.busy} label="Turning off…">
                   Stop signing in with Jellyfin
@@ -77,7 +75,7 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
           <>
             <p className="muted small">
               {canTurnOn
-                ? 'Turn this on to make the requests page the way in for everyone.'
+                ? 'Turn this on to make signing in with Jellyfin, at signin/, the way in for everyone.'
                 : 'Set the Jellyfin address and an API key under Jellyfin first: unified uses the key to check on whoever signs in.'}
             </p>
             <button className="button" onClick={() => turn(true)} disabled={!canTurnOn || toggle.busy}>

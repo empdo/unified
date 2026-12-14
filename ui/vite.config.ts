@@ -9,8 +9,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    // The app, and the requests page for people who sign in with Jellyfin.
-    rollupOptions: { input: { app: 'index.html', requests: 'requests/index.html' } },
+    // The app, and the sign-in page for people who sign in with Jellyfin.
+    rollupOptions: { input: { app: 'index.html', signin: 'signin/index.html' } },
   },
   // `pnpm dev` talks to a running `unified serve`.
   server: { proxy: { '/api': 'http://127.0.0.1:8080' } },
@@ -28,7 +28,7 @@ function preloadFonts(): Plugin {
     apply: 'build',
     transformIndexHtml(_html, ctx) {
       const files = Object.keys(ctx.bundle ?? {}).filter((f) => wanted.some((re) => re.test(f)))
-      // Relative to the page: requests/index.html is a folder down.
+      // Relative to the page: signin/index.html is a folder down.
       const up = '../'.repeat(ctx.path.split('/').length - 2) || './'
       return files.map((f) => ({
         tag: 'link',

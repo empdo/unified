@@ -4,6 +4,7 @@ import { api, type HistoryEvent, type HistoryEventKind } from '../api'
 import { Busy, Notice, Spinner, Stack, StateBadge } from '../components'
 import { plural } from '../format'
 import { useAction, usePageTitle } from '../hooks'
+import { useMember } from '../me'
 import { href } from '../router'
 
 /**
@@ -17,7 +18,7 @@ const FILTERS: { key: string; label: string; events?: EventKind[] }[] = [
   { key: 'downloads', label: 'Downloads', events: ['grabbed', 'imported', 'failed', 'cancelled', 'seeded'] },
   { key: 'failed', label: 'Failed', events: ['failed'] },
   { key: 'subtitles', label: 'Subtitles', events: ['subtitle'] },
-  { key: 'library', label: 'Library', events: ['added', 'scanned', 'deleted', 'removed'] },
+  { key: 'library', label: 'Library', events: ['added', 'scanned', 'deleted', 'removed', 'withdrawn'] },
 ]
 
 /** What each event is called, on its ticket. Exhaustive: a new kind of event must be named here. */
@@ -32,6 +33,16 @@ const LABELS: Record<EventKind, string> = {
   removed: 'Removed',
   seeded: 'Done seeding',
   subtitle: 'Subtitles',
+  withdrawn: 'Withdrawn',
+}
+
+/** What members see instead, in plain words: they don't run the machinery. */
+const MEMBER_LABELS: Partial<Record<EventKind, string>> = {
+  added: 'Asked for',
+  scanned: 'In library',
+  grabbed: 'Download started',
+  imported: 'Ready to watch',
+  seeded: 'Finished',
 }
 
 /** Which ticket each event is printed on: booked, printing, punched, unused or torn. */
@@ -46,6 +57,7 @@ const TICKETS: Record<EventKind, 'wanted' | 'downloading' | 'imported' | 'ignore
   removed: 'ignored',
   seeded: 'imported',
   subtitle: 'imported',
+  withdrawn: 'ignored',
 }
 
 /** The history of everything, or of one movie or show, filtered by kind of event. */
@@ -100,6 +112,7 @@ function withoutShow(title: string, show: string): string {
 /** Events, newest first, grouped by day, with a button to load older ones. */
 function Events(props: { media?: number; events?: string; limit?: number; compact?: boolean; strip?: string }) {
   const { media, events, limit = 100, compact, strip } = props
+  const member = useMember()
   const [list, setList] = useState<HistoryEvent[]>()
   const [more, setMore] = useState(false)
   const load = useAction()
@@ -126,7 +139,9 @@ function Events(props: { media?: number; events?: string; limit?: number; compac
         <p>
           {events
             ? 'Nothing of this kind is in the history. Try another filter.'
-            : 'What unified adds, grabs, imports and deletes is written down here as it happens.'}
+            : member
+              ? 'What is asked for, downloaded and removed is written down here as it happens.'
+              : 'What unified adds, grabs, imports and deletes is written down here as it happens.'}
         </p>
       </div>
     )
@@ -178,7 +193,8 @@ Show older
 
 function EventRow({ e, compact }: { e: HistoryEvent; compact?: boolean }) {
   const kind = e.event as EventKind
-  const { label, detail } = describe(e)
+  const member = useMember()
+  const { label = member ? MEMBER_LABELS[kind] : undefined, detail } = describe(e, member)
   return (
     <li className="history-event">
       <span className="history-when">
@@ -205,23 +221,31 @@ function Title({ e, compact }: { e: Pick<HistoryEvent, 'title' | 'mediaId' | 'in
   )
 }
 
-/** The ticket's words and the line under the title, where the event's kind alone says it badly. */
-function describe(e: HistoryEvent): { label?: string; detail?: string } {
+/**
+ * The ticket's words and the line under the title, where the event's kind
+ * alone says it badly. Members get no release or file names.
+ */
+function describe(e: HistoryEvent, member: boolean): { label?: string; detail?: string } {
   const detail = tidy(e.detail ?? '')
   switch (e.event as EventKind) {
+    case 'grabbed':
+    case 'imported':
+    case 'seeded':
+      return member ? {} : { detail }
     case 'deleted':
       // Asked to delete files when there were none: nothing was deleted.
       if (detail === '0 files') return { label: 'Nothing deleted', detail: 'No files were on disk.' }
       return { detail }
     case 'failed': {
       const { release, reason } = splitFailure(detail)
+      if (member) return { detail: reason ? `The download failed: ${failureWords(reason)}. Another is tried.` : undefined }
       return { detail: reason ? `${release} · ${failureWords(reason)}` : release }
     }
     case 'subtitle': {
       // "SV from OpenSubtitles: The.Release.Name"
       const m = detail.match(/^([A-Za-z]{2,3}) from (.+?): (.*)$/)
       if (!m) return { detail }
-      return { detail: `${languageName(m[1])} from ${m[2]} · ${m[3]}` }
+      return { detail: member ? `${languageName(m[1])} from ${m[2]}` : `${languageName(m[1])} from ${m[2]} · ${m[3]}` }
     }
     default:
       return { detail }
@@ -395,11 +419,12 @@ function releasesLink(loop: Loop): string | undefined {
 /** A run of failed grabs as one row, opening to the attempts. */
 function LoopRow({ loop, compact }: { loop: Loop; compact?: boolean }) {
   const [open, setOpen] = useState(false)
+  const member = useMember()
   const newest = loop.attempts[0].failed
   const oldest = loop.attempts.at(-1)!
   const from = time(oldest.grabbed?.at ?? oldest.failed.at)
   const n = loop.attempts.length
-  const releases = releasesLink(loop)
+  const releases = member ? undefined : releasesLink(loop)
   const id = `attempts-${newest.id}`
   return (
     <li className="history-event history-loop">
@@ -412,26 +437,28 @@ function LoopRow({ loop, compact }: { loop: Loop; compact?: boolean }) {
       <span className="history-what">
         <Title e={{ title: loop.subject, mediaId: loop.mediaId, inLibrary: loop.inLibrary }} compact={compact} />
         <span className="history-loop-summary">
-          Tried {plural(n, 'release')} from {from} to {time(newest.at)} · {failuresWords(loop.reason)}
+          Tried {member ? `${n} times` : plural(n, 'release')} from {from} to {time(newest.at)} · {failuresWords(loop.reason)}
         </span>
-        <span className="history-loop-actions">
-          <button
-            type="button"
-            className="button quiet small"
-            aria-expanded={open}
-            aria-controls={id}
-            onClick={() => setOpen(!open)}
-          >
-            <ChevronDown size={16} aria-hidden="true" className={open ? 'chevron open' : 'chevron'} />
-            <Stack show={open ? 1 : 0}>{[`Show the ${n} attempts`, 'Hide the attempts']}</Stack>
-          </button>
-          {releases && (
-            <a className="button small" href={releases}>
-              Browse releases
-            </a>
-          )}
-        </span>
-        {open && (
+        {!member && (
+          <span className="history-loop-actions">
+            <button
+              type="button"
+              className="button quiet small"
+              aria-expanded={open}
+              aria-controls={id}
+              onClick={() => setOpen(!open)}
+            >
+              <ChevronDown size={16} aria-hidden="true" className={open ? 'chevron open' : 'chevron'} />
+              <Stack show={open ? 1 : 0}>{[`Show the ${n} attempts`, 'Hide the attempts']}</Stack>
+            </button>
+            {releases && (
+              <a className="button small" href={releases}>
+                Browse releases
+              </a>
+            )}
+          </span>
+        )}
+        {open && !member && (
           <div className="attempts opens" id={id}>
           <ol aria-label="Releases tried, newest first">
             {loop.attempts.map((a) => (

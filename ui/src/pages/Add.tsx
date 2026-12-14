@@ -4,6 +4,8 @@ import { Busy, Notice, Poster, Spinner } from '../components'
 import { useAction, useData, usePageTitle } from '../hooks'
 import { href, navigate } from '../router'
 import { useStatus } from '../status'
+import { AskFor, OutOfSpace, SpaceMeter } from '../asking'
+import { useMember } from '../me'
 
 const KINDS: { id: Kind; label: string }[] = [
   { id: 'movie', label: 'Movies' },
@@ -11,8 +13,9 @@ const KINDS: { id: Kind; label: string }[] = [
 ]
 
 export default function Add({ kind, query }: { kind: Kind; query: string }) {
+  const member = useMember()
   const results = useData(() => (query ? api.find(kind, query) : Promise.resolve([])), [kind, query])
-  usePageTitle(query ? `Add · ${query}` : 'Add')
+  usePageTitle(query ? `${member ? 'Ask for' : 'Add'} · ${query}` : member ? 'Ask for' : 'Add')
   const noun = kind === 'movie' ? 'movies' : 'shows'
   const other = KINDS.find((k) => k.id !== kind)!
   const found = results.data?.length ?? 0
@@ -22,7 +25,7 @@ export default function Add({ kind, query }: { kind: Kind; query: string }) {
     <>
       <div className="page-head">
         <div>
-          <h1>Add a movie or show</h1>
+          <h1>{member ? 'Ask for a movie or show' : 'Add a movie or show'}</h1>
           {query && !noTMDB && !results.error && (
             <p className="muted">
               {results.loading
@@ -31,7 +34,9 @@ export default function Add({ kind, query }: { kind: Kind; query: string }) {
             </p>
           )}
         </div>
+        <SpaceMeter />
       </div>
+      <OutOfSpace />
       {query && !noTMDB && (
         <div className="pills add-kinds" role="group" aria-label="Kind">
           {KINDS.map((k) => (
@@ -47,15 +52,22 @@ export default function Add({ kind, query }: { kind: Kind; query: string }) {
         </div>
       )}
       {noTMDB ? (
-        <div className="empty">
-          <h2>TMDB isn't set up</h2>
-          <p>unified looks movies and shows up on TMDB, which needs a free API key. Add yours, then search again.</p>
-          <div className="actions">
-            <a className="button primary" href={href('/settings/sources')}>
-              Add a TMDB key
-            </a>
+        member ? (
+          <div className="empty">
+            <h2>Searching isn't set up yet</h2>
+            <p>Whoever runs unified needs to connect it to TMDB, where movies and shows are looked up, before you can ask for something.</p>
           </div>
-        </div>
+        ) : (
+          <div className="empty">
+            <h2>TMDB isn't set up</h2>
+            <p>unified looks movies and shows up on TMDB, which needs a free API key. Add yours, then search again.</p>
+            <div className="actions">
+              <a className="button primary" href={href('/settings/sources')}>
+                Add a TMDB key
+              </a>
+            </div>
+          </div>
+        )
       ) : (
         results.error && <Notice kind="error">Could not search TMDB: {results.error}</Notice>
       )}
@@ -63,7 +75,11 @@ export default function Add({ kind, query }: { kind: Kind; query: string }) {
       {!query && !noTMDB && (
         <div className="empty">
           <h2>Search for a title</h2>
-          <p>Type a movie or show in the search at the top of the page, then pick it here to add it to your library.</p>
+          <p>
+            {member
+              ? "Type a movie or show in the search at the top of the page, then pick it here to ask for it. It's downloaded for you to watch in Jellyfin."
+              : 'Type a movie or show in the search at the top of the page, then pick it here to add it to your library.'}
+          </p>
           <div className="actions">
             <a className="button" href={href('/discover')}>
               Browse Discover
@@ -97,9 +113,11 @@ export default function Add({ kind, query }: { kind: Kind; query: string }) {
 
 /** A movie or show from TMDB as a card, with what to add it with. */
 export function Result({ kind, result }: { kind: Kind; result: FindResult }) {
+  const member = useMember()
   const action = useAction()
   const [wantAll, setWantAll] = useState(true)
-  const profiles = useData(api.profiles, [])
+  // Members get the default profile, whatever they say: they aren't asked.
+  const profiles = useData(() => (member ? Promise.resolve([]) : api.profiles()), [member])
   const [profile, setProfile] = useState('')
   const add = async () => {
     let id = 0
@@ -128,11 +146,13 @@ export function Result({ kind, result }: { kind: Kind; result: FindResult }) {
         <div className="actions">
           {result.libraryId ? (
             <>
-              <span className="small muted">In your library.</span>
+              <span className="small muted">{member ? 'In the library.' : 'In your library.'}</span>
               <a className="button small" href={href(`/media/${result.libraryId}`)}>
                 Open
               </a>
             </>
+          ) : member ? (
+            <AskFor kind={kind} tmdbId={result.tmdbId} title={result.title} />
           ) : (
             <>
               {(profiles.data?.length ?? 0) > 1 && (

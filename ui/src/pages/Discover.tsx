@@ -17,6 +17,8 @@ import { plural } from '../format'
 import { useAction, useData, usePageTitle } from '../hooks'
 import { href, navigate } from '../router'
 import { useStatus } from '../status'
+import { AskFor, OutOfSpace } from '../asking'
+import { useMember } from '../me'
 
 const BROWSE: { key: BrowseList; label: string; show?: string }[] = [
   { key: 'trending', label: 'Trending this week' },
@@ -30,7 +32,10 @@ const VIEWS = [
   { id: 'lists', to: '/discover/lists', label: 'Lists' },
 ] as const
 
-export default function DiscoverPage({ view, params }: { view: 'browse' | 'lists'; params: URLSearchParams }) {
+export default function DiscoverPage({ view: asked, params }: { view: 'browse' | 'lists'; params: URLSearchParams }) {
+  // Lists download what they bring by themselves, past anyone's space: they are for admins.
+  const member = useMember()
+  const view = member ? 'browse' : asked
   usePageTitle(view === 'lists' ? 'Lists · Discover' : 'Discover')
   return (
     <>
@@ -40,17 +45,22 @@ export default function DiscoverPage({ view, params }: { view: 'browse' | 'lists
           <p className="muted">
             {view === 'lists'
               ? 'Lists you follow add their movies and shows to the library.'
-              : 'What is popular on TMDB. Add a movie or show to the library to start downloading it.'}
+              : member
+                ? "What is popular right now. Ask for a movie or show and it's downloaded for you to watch in Jellyfin."
+                : 'What is popular on TMDB. Add a movie or show to the library to start downloading it.'}
           </p>
         </div>
-        <nav className="pills" aria-label="Discover views">
-          {VIEWS.map((v) => (
-            <a key={v.id} className="pill" href={href(v.to)} aria-current={v.id === view ? 'page' : undefined}>
-              {v.label}
-            </a>
-          ))}
-        </nav>
+        {!member && (
+          <nav className="pills" aria-label="Discover views">
+            {VIEWS.map((v) => (
+              <a key={v.id} className="pill" href={href(v.to)} aria-current={v.id === view ? 'page' : undefined}>
+                {v.label}
+              </a>
+            ))}
+          </nav>
+        )}
       </div>
+      {member && <OutOfSpace />}
       {view === 'browse' ? <Browse key={`${params.get('kind')}/${params.get('list')}`} params={params} /> : <Lists />}
     </>
   )
@@ -58,6 +68,14 @@ export default function DiscoverPage({ view, params }: { view: 'browse' | 'lists
 
 /** Discover can't browse without a TMDB key: say so, and where to put it. */
 function NoKey() {
+  if (useMember()) {
+    return (
+      <div className="empty">
+        <h2>Discover isn't set up yet</h2>
+        <p>Whoever runs unified needs to connect it to TMDB, where the lists of what is popular come from. Until then, search for what you want at the top of the page.</p>
+      </div>
+    )
+  }
   return (
     <div className="empty">
       <h2>Discover needs a TMDB API key</h2>
@@ -86,6 +104,7 @@ function libraryState(m: MediaSummary | undefined): { state: string; label: stri
 
 function Browse({ params }: { params: URLSearchParams }) {
   const status = useStatus()
+  const member = useMember()
   const kind: Kind = params.get('kind') === 'show' ? 'show' : 'movie'
   const list = (BROWSE.find((b) => b.key === params.get('list'))?.key ?? 'trending') as BrowseList
   const page = Math.max(1, Number(params.get('page')) || 1)
@@ -99,7 +118,7 @@ function Browse({ params }: { params: URLSearchParams }) {
     { keep: true },
   )
   const library = useData(api.library, [])
-  const profiles = useData(api.profiles, []).data ?? []
+  const profiles = useData(() => (member ? Promise.resolve([]) : api.profiles()), [member]).data ?? []
   const inLibrary = new Map((library.data ?? []).map((m) => [`${m.kind}/${m.tmdbId}`, m]))
   const to = (change: Record<string, string | number>) => {
     const next = new URLSearchParams({ kind, list, page: '1' })
@@ -130,8 +149,15 @@ function Browse({ params }: { params: URLSearchParams }) {
       </div>
       {results.error && (
         <Notice kind="error">
-          Couldn't load this list from TMDB: {results.error}. Check that unified is online and that the TMDB key in{' '}
-          <a href={href('/settings/sources')}>Settings</a> is still valid, then{' '}
+          Couldn't load this list from TMDB: {results.error}.{' '}
+          {member ? (
+            'Try again in a moment, then'
+          ) : (
+            <>
+              Check that unified is online and that the TMDB key in <a href={href('/settings/sources')}>Settings</a> is still
+              valid, then
+            </>
+          )}{' '}
           <button type="button" className="link" onClick={results.reload}>
             try again
           </button>
@@ -173,6 +199,7 @@ function Browse({ params }: { params: URLSearchParams }) {
 /** One title from TMDB: its poster, whether it is in the library, and how to add it. */
 function DiscoverCard(props: { kind: Kind; result: FindResult; media?: MediaSummary; profiles: Profile[] }) {
   const { kind, result, media, profiles } = props
+  const member = useMember()
   const action = useAction()
   const [wantAll, setWantAll] = useState(true)
   const [profile, setProfile] = useState('')
@@ -203,6 +230,10 @@ function DiscoverCard(props: { kind: Kind; result: FindResult; media?: MediaSumm
         <p className="disc-meta">{result.year > 0 ? result.year : 'Year unknown'}</p>
         {known ? (
           <StateBadge state={known.state} label={known.label} />
+        ) : member ? (
+          <div className="disc-add">
+            <AskFor kind={kind} tmdbId={result.tmdbId} title={result.title} small />
+          </div>
         ) : (
           <div className="disc-add">
             {kind === 'show' && (

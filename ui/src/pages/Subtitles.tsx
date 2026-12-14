@@ -4,10 +4,13 @@ import { api, type SubtitleResult } from '../api'
 import { Busy, Notice, Spinner } from '../components'
 import { useConfirm } from '../confirm'
 import { useAction, useData, usePageTitle } from '../hooks'
+import { useMember } from '../me'
 import { href } from '../router'
 import { languageName, SubtitleProgress, trackKind, useSubtitleJob } from '../subtitles'
 
 export default function SubtitlesPage({ id }: { id: number }) {
+  // Members may add subtitles, not delete them, and have no settings to point to.
+  const member = useMember()
   const info = useData(() => api.itemSubtitles(id), [id])
   const action = useAction()
   const confirm = useConfirm()
@@ -64,9 +67,11 @@ export default function SubtitlesPage({ id }: { id: number }) {
             Back to {media.data?.title ?? 'the title'}
           </a>
           <h1>Subtitles · {s.title}</h1>
-          <p className="muted">
-            <code>{s.file}</code>
-          </p>
+          {!member && (
+            <p className="muted">
+              <code>{s.file}</code>
+            </p>
+          )}
         </div>
         {s.missing.length > 0 && (
           <div className="actions">
@@ -78,19 +83,25 @@ Find missing subtitles
           </div>
         )}
       </div>
-      {s.fileGone && (
-        <Notice kind="error">
-          The video is no longer at <code>{s.fileGone}</code>. It may have been moved or renamed outside unified. Use
-          “Import files already on disk” on the Library page, or download it again.
-        </Notice>
-      )}
-      {s.providers.length === 0 && (
-        <Notice kind="warn">
-          No subtitle site is set up. Add an OpenSubtitles.com or Subdl key in{' '}
-          <a href={href('/settings/subtitles')}>Settings → Subtitles</a>.
-        </Notice>
-      )}
-      {s.languages.length === 0 && (
+      {s.fileGone &&
+        (member ? (
+          <Notice kind="error">The video can't be found where the library keeps it, so subtitles can't be added to it now.</Notice>
+        ) : (
+          <Notice kind="error">
+            The video is no longer at <code>{s.fileGone}</code>. It may have been moved or renamed outside unified. Use
+            “Import files already on disk” on the Library page, or download it again.
+          </Notice>
+        ))}
+      {s.providers.length === 0 &&
+        (member ? (
+          <Notice kind="warn">Finding subtitles isn't set up yet. Ask whoever runs unified to set it up.</Notice>
+        ) : (
+          <Notice kind="warn">
+            No subtitle site is set up. Add an OpenSubtitles.com or Subdl key in{' '}
+            <a href={href('/settings/subtitles')}>Settings → Subtitles</a>.
+          </Notice>
+        ))}
+      {!member && s.languages.length === 0 && (
         <Notice>
           No subtitle languages are chosen, so none are looked for by themselves. Choose them in{' '}
           <a href={href('/settings/subtitles')}>Settings → Subtitles</a>.
@@ -118,9 +129,9 @@ Find missing subtitles
                 <span className="sub-chip">{(t.language || '?').toUpperCase()}</span>
                 <span className="subs-what">
                   <strong>{languageName(t.language)}</strong> <span className="muted small">{trackKind(t)}</span>
-                  {t.file && <span className="small muted subs-file"> · {t.file}</span>}
+                  {!member && t.file && <span className="small muted subs-file"> · {t.file}</span>}
                 </span>
-                {t.file && (
+                {!member && t.file && (
                   <button className="button small danger" disabled={action.busy} onClick={() => remove(t.file!, t.language)}>
                     <Busy on={action.pending === t.file} label="Deleting…">
                       Delete
@@ -167,7 +178,7 @@ Find missing subtitles
         </div>
         {!ready && !lang && (
           <p className="subs-none">
-            {s.fileGone ? 'Searching needs the video, which is missing.' : 'Searching needs a subtitle site; set one up first.'}
+            {s.fileGone ? 'Searching needs the video, which is missing.' : member ? "Searching isn't set up yet." : 'Searching needs a subtitle site; set one up first.'}
           </p>
         )}
         {lang && search.loading && <Spinner label={`Searching for ${languageName(lang)} subtitles…`} />}
@@ -198,7 +209,7 @@ Find missing subtitles
                   return (
                     <tr key={key} className={r.score < 0 ? 'rejected' : ''}>
                       <td className="cell-name">
-                        <div className="release-name">{r.release || <span className="muted">No release name</span>}</div>
+                        <div className="release-name">{r.release || <span className="muted">{member ? 'No name' : 'No release name'}</span>}</div>
                         <div className="chips">
                           {r.hashMatch && <span className="chip chip-good">Made for this file</span>}
                           {r.hearingImpaired && <span className="chip">SDH</span>}

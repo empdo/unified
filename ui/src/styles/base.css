@@ -629,9 +629,44 @@ table { width: 100%; border-collapse: collapse; }
   .stagger > *, [data-enter] .enter-each > *, [data-enter] .enter, .empty > * { animation: fade-in 200ms ease-out backwards; animation-delay: 0ms; }
 }
 
+/* Asking, for members: the space what they asked for takes, and a show's seasons to get. */
+
+/* Your space: an ink meter that fills as it shows, torn red once full. */
+.space { flex: 0 1 320px; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
+.space p { margin: 0; }
+.space-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.space-head .num { font-weight: 600; font-variant-numeric: tabular-nums; }
+.space-meter { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.space-meter > span {
+  display: block; height: 100%;
+  background: var(--ink);
+  transform-origin: left;
+  scale: var(--s) 1;
+  transition: scale 600ms var(--ease-out), background-color var(--dur-fast) ease;
+  animation: space-fill 600ms var(--ease-out) 200ms backwards;
+}
+@keyframes space-fill { from { scale: 0 1; } }
+.space-full .space-meter > span { background: var(--failed); }
+.space-full .space-head .num { color: var(--failed); }
+.space-plain { margin: 0; }
+
+/* Which seasons to get, on the confirm dialog's sheet: a checklist over hairlines. */
+.pick-seasons { width: min(520px, calc(100vw - 32px)); }
+.pick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: min(50vh, 420px); overflow-y: auto; }
+.pick-list li + li { border-top: 1px solid var(--line); }
+.pick { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 2px; cursor: pointer; }
+.pick input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--ink); }
+.pick-name { flex: 1; min-width: 0; font-weight: 600; }
+.pick-done { cursor: default; color: var(--muted); }
+.pick-seasons .spinner-row { padding: 8px 0; }
+@media (prefers-reduced-motion: reduce) {
+  .space-meter > span { transition: none; animation: none; }
+}
+
 /* Narrow screens */
 
 @media (max-width: 720px) {
+  .space { flex-basis: 100%; min-width: 0; }
   h1 { font-size: 26px; }
   h2 { font-size: 20px; }
   .facts { grid-template-columns: 1fr; gap: 2px; }

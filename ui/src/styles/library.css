@@ -273,6 +273,16 @@
 .library[data-enter] .briefs > * { --d0: 150ms; --rise: 8px; }
 .library[data-enter] .shelf-head { --d0: 140ms; --rise: 6px; }
 .library[data-enter] .tgrid > * { --d0: 190ms; --rise: 14px; }
+/* What the viewer asked for comes in ahead of the rest of the shelf. */
+.library[data-enter] .for-you .enter { --d0: 110ms; --rise: 6px; }
+.library[data-enter] .for-you .tgrid > * { --d0: 150ms; }
+.library[data-enter] .for-you ~ section .shelf-head { --d0: 220ms; }
+.library[data-enter] .for-you ~ section .tgrid > * { --d0: 270ms; }
+
+/* For you: a short note on what it is, and beside it, the space it takes. */
+.for-you-intro { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 32px; margin: -4px 0 16px; }
+.for-you-intro .section-intro { margin: 0; flex: 1 1 32ch; }
+.for-you > .actions { margin-top: 4px; }
 
 /* The front page's posters lift a little under the pointer, like the tickets. */
 .lead-poster .poster, .brief .poster { transition: translate var(--dur-base) var(--ease-out), rotate var(--dur-base) var(--ease-out); }
