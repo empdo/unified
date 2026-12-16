@@ -26,7 +26,7 @@ export interface Form {
   newPassword: string
   removePassword: boolean
   /** The OIDC sign-in, with its users as typed: comma-separated. */
-  oidc: { issuer: string; clientId: string; clientSecret: string; users: string; redirectUrl: string }
+  oidc: { issuer: string; clientId: string; clientSecret: string; users: string; redirectUrl: string; name: string }
 }
 
 /** Whether a form's OIDC sign-in is on: it needs both an issuer and a client ID. */

@@ -220,6 +220,12 @@ function OIDCSection(props: Props & { jellyfin: boolean }) {
           onChange={(e) => set({ issuer: e.target.value })}
         />
       </Field>
+      <Field
+        label="Provider name (optional)"
+        help="Only names the button on the sign-in page, as in “Sign in with Pocket ID”. Leave it empty for “Use single sign-on”."
+      >
+        <input placeholder="Pocket ID" maxLength={40} value={o.name} onChange={(e) => set({ name: e.target.value })} />
+      </Field>
       <Field label="Client ID">
         <input spellCheck={false} value={o.clientId} onChange={(e) => set({ clientId: e.target.value })} />
       </Field>

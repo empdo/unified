@@ -93,12 +93,19 @@ func (s *server) memberSignInOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	front := login.Mode == store.LoginJellyfin
-	oidc := s.conf.Get().OIDC.Enabled()
-	writeJSON(w, map[string]bool{
+	c := s.conf.Get().OIDC
+	oidc := c.Enabled()
+	name := ""
+	if oidc {
+		name = c.Name
+	}
+	writeJSON(w, map[string]any{
 		"front":    front,
 		"oidc":     front && oidc,
 		"password": s.passwordUsable(login),
 		"ownerSSO": !front && oidc,
+		// The provider's name for its button; "" for "single sign-on".
+		"oidcName": name,
 	})
 }
 

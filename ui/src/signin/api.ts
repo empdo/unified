@@ -18,6 +18,8 @@ export interface SignInOptions {
   password: boolean
   /** Single sign-on for whoever runs it, while it signs in only them. */
   ownerSSO: boolean
+  /** The single sign-on provider's name, such as Pocket ID; empty when it has none. */
+  oidcName?: string
 }
 
 /** Someone Jellyfin shows on its login screen. */

@@ -212,7 +212,8 @@ can't sign in here with one. Quick Connect works for them, if it is on in
 Jellyfin's dashboard. Or register unified at the same provider as a client
 of its own, and set it up under Settings → Login → Single sign-on (or
 `[oidc]`) as [above](#signing-in-with-oidc): the
-sign-in page then offers **Use single sign-on**, which goes to the provider
+sign-in page then offers **Use single sign-on** (or **Sign in with Pocket
+ID**, if you fill in the optional provider name), which goes to the provider
 and back, and signs in as the Jellyfin account whose name is the provider's
 `preferred_username` (as the SSO plugin names accounts), regardless of case.
 Nobody without a Jellyfin account of that name gets in, and the allowed
@@ -999,6 +1000,7 @@ Jellyfin accounts, it signs in as the Jellyfin account named by
 | `client_secret` | `""` | Its secret. |
 | `users` | `[]` | Who may sign in, by email or user name; empty lets in anyone the provider signs in for this client. |
 | `redirect_url` | not set | Where the provider sends people back. Empty: the address unified is opened at plus `/auth/callback`. |
+| `name` | `""` | Optional. The provider's name on the sign-in page, as in "Sign in with Pocket ID", at most 40 characters. Empty: "single sign-on". |
 
 ### [subtitles]
 

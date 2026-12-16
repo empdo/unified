@@ -578,6 +578,8 @@ export interface OIDCSettings {
   users: string[]
   /** Where the provider sends people back; empty: the address unified is opened at, plus /auth/callback. */
   redirectUrl: string
+  /** Optional: the provider's name on the sign-in page ("Sign in with Pocket ID"); empty says "single sign-on". */
+  name: string
 }
 
 export interface SettingsUpdate {
