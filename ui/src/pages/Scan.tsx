@@ -1,8 +1,9 @@
+import { ChevronLeft } from 'lucide-react'
 import { useState } from 'react'
 import { api, type ScanEntry, type ScanResult } from '../api'
 import { Busy, Notice, Poster } from '../components'
 import { bytes, plural } from '../format'
-import { useAction } from '../hooks'
+import { useAction, usePageTitle } from '../hooks'
 import { href } from '../router'
 
 /**
@@ -11,6 +12,7 @@ import { href } from '../router'
  * matches are confirmed.
  */
 export default function ScanPage() {
+  usePageTitle('Import files already on disk')
   const scan = useAction()
   const save = useAction()
   const [found, setFound] = useState<{ entries: ScanEntry[]; moviesDir: string; tvDir: string }>()
@@ -43,31 +45,47 @@ export default function ScanPage() {
 
   return (
     <>
-      <p>
-        <a className="back" href={href('/')}>
-          ← Library
-        </a>
-      </p>
       <div className="page-head">
-        <h1>Find what you have</h1>
-        <button className="button primary" disabled={scan.busy || save.busy} onClick={run}>
-          <Busy on={scan.busy} label="Scanning…">
-            {found ? 'Scan again' : 'Scan folders'}
-          </Busy>
-        </button>
+        <div>
+          <a className="back" href={href('/')}>
+            <ChevronLeft size={16} aria-hidden="true" />
+            Back to the library
+          </a>
+          <h1>Import files already on disk</h1>
+        </div>
+        <div className="actions">
+          <button
+            className={found ? 'button' : 'button primary'}
+            disabled={scan.busy || save.busy}
+            onClick={run}
+          >
+            <Busy on={scan.busy} label="Scanning…">
+              {found ? 'Scan again' : 'Scan folders'}
+            </Busy>
+          </button>
+        </div>
       </div>
-      <p className="muted scan-intro">
-        Looks through the movie and TV folders for what is already there and matches it on TMDB, so it shows as in
-        the library and isn't downloaded again. Each folder in the movie folder is a movie, and each folder in the TV
-        folder a show, best named <code>Title (Year)</code>. Files stay where they are.
-      </p>
+      <div className="scan-intro">
+        <p>
+          Looks through the movie and TV folders for what is already there and matches it on TMDB, so it shows as in
+          the library and isn't downloaded again. Files stay where they are.
+        </p>
+        <p className="muted">
+          Each folder in the movie folder is a movie, and each folder in the TV folder a show, best named{' '}
+          <code>Title (Year)</code>.
+        </p>
+      </div>
       {scan.busy && <p className="muted small">Looking up every folder on TMDB; a big library takes a minute.</p>}
       {scan.error && <Notice kind="error">{scan.error}</Notice>}
 
       {results && <Results results={results} />}
 
       {found && (
-        <>
+        <section>
+          <div className="section-head">
+            <h2>Found on disk</h2>
+            {entries.length > 0 && <span className="count">{entries.length}</span>}
+          </div>
           <p className="muted small">
             In <code>{found.moviesDir}</code> and <code>{found.tvDir}</code>:{' '}
             {entries.length === 0
@@ -87,7 +105,8 @@ export default function ScanPage() {
                   />
                 ))}
               </ul>
-              <div className="savebar scan-bar">
+              {save.error && <Notice kind="error">{save.error}</Notice>}
+              <div className="scan-bar">
                 <label className="check">
                   <input type="checkbox" checked={wantMissing} onChange={(e) => setWantMissing(e.target.checked)} />
                   Also download the episodes and movies that have no file
@@ -98,10 +117,9 @@ export default function ScanPage() {
                   </Busy>
                 </button>
               </div>
-              {save.error && <Notice kind="error">{save.error}</Notice>}
             </>
           )}
-        </>
+        </section>
       )}
     </>
   )
@@ -173,6 +191,9 @@ function Results({ results }: { results: ScanResult[] }) {
   const files = ok.reduce((n, r) => n + r.imported, 0)
   return (
     <section>
+      <div className="section-head">
+        <h2>Added</h2>
+      </div>
       <Notice kind={ok.length === results.length ? 'info' : 'warn'}>
         Added {plural(ok.length, 'movie or show', 'movies and shows')} with {plural(files, 'file')}.
         {ok.length < results.length && ` ${results.length - ok.length} could not be added.`}

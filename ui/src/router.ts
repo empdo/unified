@@ -9,13 +9,25 @@ export interface Route {
   params: URLSearchParams
 }
 
+const listeners = new Set<() => void>()
+let shownHash = window.location.hash
+
+function onHashChange() {
+  shownHash = window.location.hash
+  listeners.forEach((l) => l())
+}
+
 function subscribe(onChange: () => void) {
-  window.addEventListener('hashchange', onChange)
-  return () => window.removeEventListener('hashchange', onChange)
+  if (listeners.size === 0) window.addEventListener('hashchange', onHashChange)
+  listeners.add(onChange)
+  return () => {
+    listeners.delete(onChange)
+    if (listeners.size === 0) window.removeEventListener('hashchange', onHashChange)
+  }
 }
 
 export function useRoute(): Route {
-  const hash = useSyncExternalStore(subscribe, () => window.location.hash)
+  const hash = useSyncExternalStore(subscribe, () => shownHash)
   const [path, query = ''] = hash.replace(/^#\/?/, '').split('?')
   return { parts: path.split('/').filter(Boolean), params: new URLSearchParams(query) }
 }

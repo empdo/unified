@@ -26,6 +26,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
+
 	"unified/internal/config"
 	"unified/internal/disk"
 	"unified/internal/importer"
@@ -62,6 +64,10 @@ type server struct {
 
 	// How shows' seasons are shown to Seerr apps; see seasonSplit.
 	splits splitCache
+	// When Seerr API users were last checked with Jellyfin; see checkUser.
+	checks userChecks
+	// How much space the people who request take; see space.go.
+	space spaceCache
 
 	// Whether the web UI listens on more than this machine's loopback
 	// address, so that others on the network can reach it.
@@ -93,8 +99,12 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	s.exposed = !loopbackOnly(ln.Addr())
 	r.OnImported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
 	r.OnChanged = s.jelly.Changed
+	r.SetHold(s.holdBack)
 	s.subs.changed = s.jelly.Changed
-	srv := &http.Server{Handler: s.routes()}
+	// Only the header read and idle keep-alive connections are limited. A whole-
+	// request ReadTimeout or a WriteTimeout would cut off the handlers that run
+	// for a long time (release search, scan, subtitle search, indexer tests).
+	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go srv.Serve(ln)
 	go s.fillArt(ctx)
 	go s.syncListsEvery(ctx, listInterval)
@@ -116,60 +126,90 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	return err
 }
 
+// apiRoutes is the web UI's API and its files, and who may use each (see
+// roles.go). Members may use only what is marked forMembers, and those
+// handlers keep them to their rules; mark a new endpoint forAdmins unless
+// members need it, and TestRouteRights will want to hear of it.
+func (s *server) apiRoutes() []apiRoute {
+	f := func(h http.HandlerFunc) http.Handler { return h }
+	return []apiRoute{
+		// Who is signed in, and what unified is doing.
+		{"GET /api/me", f(s.me), forMembers},
+		{"GET /api/status", f(s.status), forMembers},
+		// The library, and getting and removing what is in it.
+		{"GET /api/library", f(s.library), forMembers},
+		{"POST /api/media", f(s.addMedia), forMembers},
+		{"GET /api/media/{id}", f(s.media), forMembers},
+		{"DELETE /api/media/{id}", f(s.removeMedia), forMembers},
+		{"DELETE /api/media/{id}/files", f(s.deleteFiles), forAdmins},
+		{"POST /api/media/{id}/seasons/{season}", f(s.wantSeason), forMembers},
+		{"DELETE /api/media/{id}/seasons/{season}", f(s.removeSeasonOf), forMembers},
+		// Taking back one's own request for what others want too, which
+		// deletes nothing; removing is the two above.
+		{"DELETE /api/media/{id}/request", f(s.withdrawTitle), forMembers},
+		{"DELETE /api/media/{id}/seasons/{season}/request", f(s.withdrawSeason), forMembers},
+		{"PUT /api/media/{id}/profile", f(s.setProfile), forAdmins},
+		{"POST /api/media/{id}/upgrade", f(s.upgradeMedia), forAdmins},
+		{"GET /api/profiles", f(s.profiles), forMembers},
+		{"DELETE /api/media/{id}/seasons/{season}/files", f(s.deleteSeasonFiles), forAdmins},
+		{"POST /api/media/{id}/seasons/{season}/cancel", f(s.cancelSeason), forMembers},
+		{"POST /api/items/{id}", f(s.wantItem), forAdmins},
+		{"DELETE /api/items/{id}/files", f(s.deleteItemFiles), forAdmins},
+		// Subtitles: members may add them, not delete them.
+		{"GET /api/items/{id}/subtitles", f(s.itemSubtitles), forMembers},
+		{"GET /api/items/{id}/subtitles/search", f(s.searchSubtitles), forMembers},
+		{"POST /api/items/{id}/subtitles", f(s.downloadSubtitle), forMembers},
+		{"POST /api/items/{id}/subtitles/find", f(s.findSubtitles), forMembers},
+		{"DELETE /api/items/{id}/subtitles/{file}", f(s.deleteSubtitle), forAdmins},
+		{"POST /api/media/{id}/subtitles/find", f(s.findMediaSubtitles), forMembers},
+		{"GET /api/media/{id}/subtitles/job", f(s.subtitleJob), forMembers},
+		// Finding movies and shows.
+		{"GET /api/find", f(s.find), forMembers},
+		{"GET /api/frontpage", f(s.frontPage), forMembers},
+		{"GET /api/calendar", f(s.calendar), forMembers},
+		{"GET /api/discover", f(s.discover), forMembers},
+		{"GET /api/history", f(s.history), forMembers},
+		// Downloads: members may watch one while it downloads.
+		{"GET /api/downloads/{id}/stream", f(s.streamFiles), forMembers},
+		{"GET /api/releases", f(s.releases), forAdmins},
+		{"POST /api/releases/grab", f(s.grabRelease), forAdmins},
+		{"POST /api/search", f(s.searchNow), forAdmins},
+		{"POST /api/downloads/{id}/fail", f(s.failDownload), forAdmins},
+		{"GET /api/blocklist", f(s.blocklist), forAdmins},
+		{"POST /api/blocklist/remove", f(s.unblock), forAdmins},
+		// Settings and the rest of running unified. Lists stay with admins:
+		// what they bring is downloaded by itself, past anyone's space limit.
+		{"GET /api/settings", f(s.settings), forAdmins},
+		{"PUT /api/settings", f(s.saveSettings), forAdmins},
+		{"GET /api/users", f(s.users), forAdmins},
+		{"PUT /api/users/{id}", f(s.saveUser), forAdmins},
+		{"POST /api/indexers/test", f(s.testIndexer), forAdmins},
+		{"POST /api/notify/test", f(s.testNotify), forAdmins},
+		{"POST /api/jellyfin/test", f(s.testJellyfin), forAdmins},
+		{"PUT /api/login/jellyfin", f(s.putJellyfinSignIn), forAdmins},
+		{"GET /api/storage", f(s.storage), forAdmins},
+		{"GET /api/debug/peers", f(s.debugPeers), forAdmins},
+		{"GET /api/debug/memory", f(s.debugMemory), forAdmins},
+		{"POST /api/scan", f(s.scan), forAdmins},
+		{"POST /api/scan/import", f(s.scanImport), forAdmins},
+		{"GET /api/lists", f(s.lists), forAdmins},
+		{"POST /api/lists", f(s.addList), forAdmins},
+		{"DELETE /api/lists/{id}", f(s.removeList), forAdmins},
+		{"POST /api/lists/{id}/sync", f(s.syncListNow), forAdmins},
+		{"/api/", f(func(w http.ResponseWriter, r *http.Request) {
+			writeError(w, http.StatusNotFound, errors.New("no such API endpoint"))
+		}), forMembers},
+		// The app itself, which holds nothing private.
+		{"/", http.FileServerFS(s.ui), forMembers},
+	}
+}
+
 func (s *server) routes() http.Handler {
 	api := http.NewServeMux()
-	api.HandleFunc("GET /api/status", s.status)
-	api.HandleFunc("GET /api/library", s.library)
-	api.HandleFunc("POST /api/media", s.addMedia)
-	api.HandleFunc("GET /api/media/{id}", s.media)
-	api.HandleFunc("DELETE /api/media/{id}", s.removeMedia)
-	api.HandleFunc("DELETE /api/media/{id}/files", s.deleteFiles)
-	api.HandleFunc("POST /api/media/{id}/seasons/{season}", s.wantSeason)
-	api.HandleFunc("PUT /api/media/{id}/profile", s.setProfile)
-	api.HandleFunc("POST /api/media/{id}/upgrade", s.upgradeMedia)
-	api.HandleFunc("GET /api/profiles", s.profiles)
-	api.HandleFunc("DELETE /api/media/{id}/seasons/{season}/files", s.deleteSeasonFiles)
-	api.HandleFunc("POST /api/media/{id}/seasons/{season}/cancel", s.cancelSeason)
-	api.HandleFunc("POST /api/items/{id}", s.wantItem)
-	api.HandleFunc("DELETE /api/items/{id}/files", s.deleteItemFiles)
-	api.HandleFunc("GET /api/items/{id}/subtitles", s.itemSubtitles)
-	api.HandleFunc("GET /api/items/{id}/subtitles/search", s.searchSubtitles)
-	api.HandleFunc("POST /api/items/{id}/subtitles", s.downloadSubtitle)
-	api.HandleFunc("POST /api/items/{id}/subtitles/find", s.findSubtitles)
-	api.HandleFunc("DELETE /api/items/{id}/subtitles/{file}", s.deleteSubtitle)
-	api.HandleFunc("POST /api/media/{id}/subtitles/find", s.findMediaSubtitles)
-	api.HandleFunc("GET /api/media/{id}/subtitles/job", s.subtitleJob)
-	api.HandleFunc("GET /api/find", s.find)
-	api.HandleFunc("GET /api/releases", s.releases)
-	api.HandleFunc("POST /api/releases/grab", s.grabRelease)
-	api.HandleFunc("POST /api/search", s.searchNow)
-	api.HandleFunc("POST /api/downloads/{id}/fail", s.failDownload)
-	api.HandleFunc("GET /api/blocklist", s.blocklist)
-	api.HandleFunc("POST /api/blocklist/remove", s.unblock)
-	api.HandleFunc("GET /api/settings", s.settings)
-	api.HandleFunc("PUT /api/settings", s.saveSettings)
-	api.HandleFunc("GET /api/users", s.users)
-	api.HandleFunc("PUT /api/users/{id}", s.saveUser)
-	api.HandleFunc("POST /api/indexers/test", s.testIndexer)
-	api.HandleFunc("POST /api/notify/test", s.testNotify)
-	api.HandleFunc("POST /api/jellyfin/test", s.testJellyfin)
-	api.HandleFunc("GET /api/storage", s.storage)
-	api.HandleFunc("GET /api/debug/peers", s.debugPeers)
-	api.HandleFunc("GET /api/debug/memory", s.debugMemory)
-	api.HandleFunc("GET /api/history", s.history)
-	api.HandleFunc("GET /api/frontpage", s.frontPage)
-	api.HandleFunc("GET /api/calendar", s.calendar)
-	api.HandleFunc("POST /api/scan", s.scan)
-	api.HandleFunc("POST /api/scan/import", s.scanImport)
-	api.HandleFunc("GET /api/discover", s.discover)
-	api.HandleFunc("GET /api/lists", s.lists)
-	api.HandleFunc("POST /api/lists", s.addList)
-	api.HandleFunc("DELETE /api/lists/{id}", s.removeList)
-	api.HandleFunc("POST /api/lists/{id}/sync", s.syncListNow)
-	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, errors.New("no such API endpoint"))
-	})
-	api.Handle("/", http.FileServerFS(s.ui))
+	table := s.apiRoutes()
+	for _, rt := range table {
+		api.Handle(rt.pattern, rt.handler)
+	}
 
 	// Browsers send the web UI's password, or its sign-in cookie, along with
 	// requests made by pages on any site, so a page elsewhere could change
@@ -183,6 +223,10 @@ func (s *server) routes() http.Handler {
 
 	outer := http.NewServeMux()
 	outer.HandleFunc("GET /health", s.health)
+	// Players open these without signing in: the secret in the link is
+	// what lets them (see stream.go).
+	outer.HandleFunc("GET /stream/{token}/playlist.m3u", s.streamPlaylist)
+	outer.HandleFunc("GET /stream/{token}/{file}/{name}", s.stream)
 	outer.HandleFunc("GET /auth/login", s.oidcLogin)
 	outer.HandleFunc("GET /auth/callback", s.oidcCallback)
 	// So that a page elsewhere can't sign people out either.
@@ -196,8 +240,41 @@ func (s *server) routes() http.Handler {
 	// Web apps on other sites use it too, so seerrRoutes decides itself
 	// which sites may.
 	outer.Handle("/api/v1/", s.seerrRoutes())
-	outer.Handle("/", sameSite.Handler(s.requireLogin(api)))
+	// The sign-in page, for people who sign in with Jellyfin (members.go),
+	// and the scripts, styles and fonts it shares with the app, which hold
+	// nothing private.
+	outer.HandleFunc("GET /signin", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "signin/")
+		w.WriteHeader(http.StatusMovedPermanently)
+	})
+	outer.Handle("GET /signin/", http.FileServerFS(s.ui))
+	outer.Handle("GET /assets/", noListing(http.FileServerFS(s.ui)))
+	// The requests page was folded into the app; its links go to the
+	// sign-in page, which sends whoever is signed in on to the app.
+	outer.HandleFunc("GET /requests", toSignIn)
+	outer.HandleFunc("GET /requests/{rest...}", toSignIn)
+	outer.Handle("/", sameSite.Handler(s.requireLogin(rights(api, table))))
 	return outer
+}
+
+// toSignIn sends an old link to the requests page, from before it was
+// folded into the app, to the sign-in page, relative to where it points, so
+// a path prefix in front of unified stays.
+func toSignIn(w http.ResponseWriter, r *http.Request) {
+	up := strings.Repeat("../", strings.Count(r.URL.Path, "/")-1)
+	w.Header().Set("Location", up+"signin/")
+	w.WriteHeader(http.StatusMovedPermanently)
+}
+
+// noListing serves files, but not lists of a folder's files.
+func noListing(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // health is for container health checks: 200 while torrents can run, 503
@@ -239,6 +316,33 @@ func writeError(w http.ResponseWriter, code int, err error) {
 	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
+// fail answers with an error, with the status a refusal (refuse) carries,
+// or 500.
+func fail(w http.ResponseWriter, err error) {
+	writeError(w, errorCode(err), err)
+}
+
+// refusal is a request refused, or that failed, with the status to answer
+// it with and a message for people. What both the web UI's API and the
+// Seerr API do returns one, and each answers it in its own way.
+type refusal struct {
+	code int
+	msg  string
+}
+
+func (e *refusal) Error() string { return e.msg }
+
+// refuse is a refusal with a status and a message.
+func refuse(code int, msg string) error { return &refusal{code, msg} }
+
+// errorCode is the status to answer an error with: a refusal's own, or 500.
+func errorCode(err error) int {
+	if r, ok := errors.AsType[*refusal](err); ok {
+		return r.code
+	}
+	return http.StatusInternalServerError
+}
+
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	// A form on another site can send text/plain or form data without the
 	// browser asking first, but not JSON. Should a request from one ever get
@@ -274,16 +378,14 @@ type downloadView struct {
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	st := s.run.Snapshot()
 	st.Log = st.Log[:min(len(st.Log), 50)]
-	dls, err := s.st.Downloads(false)
+	dls, err := s.st.RecentInactive(20)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	recent := []downloadView{}
-	for i := len(dls) - 1; i >= 0 && len(recent) < 20; i-- {
-		if dls[i].State != store.Active {
-			recent = append(recent, downloadView{dls[i].ID, dls[i].Name, dls[i].State})
-		}
+	recent := make([]downloadView, 0, len(dls))
+	for _, d := range dls {
+		recent = append(recent, downloadView{d.ID, d.Name, d.State})
 	}
 	if st.Active == nil {
 		st.Active = []runner.Progress{}
@@ -297,12 +399,15 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	if st.Log == nil {
 		st.Log = []string{}
 	}
+	if viewerOf(r).member() {
+		st = redactStatus(st)
+	}
 	writeJSON(w, map[string]any{
 		"status": st,
 		"recent": recent,
 		"tmdb":   s.conf.Get().TMDBKey != "",
-		// Who is signed in with OIDC, "" without it.
-		"user":      s.webUser(r),
+		// Who is signed in with OIDC or Jellyfin, "" otherwise.
+		"user":      s.signedInAs(r),
 		"indexers":  len(s.conf.Get().Indexers),
 		"seedRatio": s.conf.Get().SeedRatio,
 		// Movies and episodes imported since midnight, for the dateline.
@@ -410,7 +515,22 @@ func (s *server) library(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	out := []mediaView{}
+	who := viewerOf(r)
+	reqs, err := s.st.Requesters()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	names, err := s.requesterNames(who)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	type entry struct {
+		mediaView
+		yoursView
+	}
+	out := []entry{}
 	for i := len(media) - 1; i >= 0; i-- {
 		items, err := s.st.Items(media[i].ID)
 		if err != nil {
@@ -419,7 +539,7 @@ func (s *server) library(w http.ResponseWriter, r *http.Request) {
 		}
 		v := newMediaView(media[i], items)
 		v.ArrivedAt = arrived[media[i].ID]
-		out = append(out, v)
+		out = append(out, entry{v, yoursOf(who, reqs, media[i], items, names)})
 	}
 	writeJSON(w, out)
 }
@@ -478,10 +598,22 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	who := viewerOf(r)
+	reqs, err := s.st.Requesters()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	names, err := s.requesterNames(who)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	v := newMediaView(m, items)
 	v.Overview = m.Overview
 	out := struct {
 		mediaView
+		yoursView
 		Movie   *itemView    `json:"movie,omitempty"`
 		Seasons []seasonView `json:"seasons"`
 		// The latest search for its missing subtitles, while running and a
@@ -491,7 +623,13 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		// most, which Upgrade would replace, by season (0 for a movie).
 		Upgradable     map[int]int `json:"upgradable"`
 		BestResolution string      `json:"bestResolution"`
-	}{mediaView: v, Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id), Upgradable: map[int]int{}}
+	}{
+		mediaView: v, yoursView: yoursOf(who, reqs, m, items, names),
+		Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id), Upgradable: map[int]int{},
+	}
+	if who.member() {
+		out.SubtitleJob = redactJob(out.SubtitleJob)
+	}
 	cfg := s.conf.Get()
 	if top := cfg.Profile(m.Profile).Resolutions; len(top) > 0 {
 		out.BestResolution = top[0]
@@ -507,6 +645,9 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 			iv.Search = &search
 		}
 		iv.Subtitles = s.subtitleView(it)
+		if who.member() {
+			redactItem(&iv)
+		}
 		if !m.IsShow() {
 			out.Movie = &iv
 			break
@@ -526,6 +667,8 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// addMedia adds a movie or show to the library, wanting all of it with
+// wantAll. For members, adding is asking (memberAdd).
 func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Kind    string `json:"kind"`
@@ -533,6 +676,9 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		WantAll bool   `json:"wantAll"`
 		// A quality profile id; "" keeps the default, or what it had.
 		Profile string `json:"profile"`
+		// For members, a show's seasons to ask for instead of all, as the
+		// Seerr API numbers them.
+		Seasons []int `json:"seasons"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -541,6 +687,12 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New(`kind must be "movie" or "show"`))
 		return
 	}
+	who := viewerOf(r)
+	if who.member() {
+		s.memberAdd(w, who, req.Kind, req.TMDBID, req.WantAll, req.Seasons)
+		return
+	}
+	existing := s.st.MediaByTMDB(req.Kind, req.TMDBID)
 	cfg := s.conf.Get()
 	pick, err := tmdb.New(cfg.TMDBKey).Details(req.Kind, req.TMDBID)
 	if err != nil {
@@ -556,17 +708,108 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if m, err := s.st.Media(id); err == nil {
-		s.record(store.EventAdded, id, library.Describe(m, nil), "")
+	m, err := s.st.Media(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
 	}
+	detail := ""
+	if who.jellyfin() {
+		// An admin signed in with Jellyfin adds it as their own, not the
+		// owner's, which store.AddMedia makes every new title.
+		if existing == 0 {
+			if err := s.st.HandOver(id); err != nil {
+				s.run.Warnf("could not record who added %s: %v", m.Title, err)
+			}
+		}
+		detail = "added by " + who.Name
+	}
+	s.record(store.EventAdded, id, library.Describe(m, nil), detail)
+	s.wantedBy(who, m, store.WholeTitle)
 	s.run.Wake()
 	writeJSON(w, map[string]int64{"id": id})
 }
 
+// memberAdd is a member adding a movie or show: asking for it as through
+// the Seerr API (requestTitle), the movie, all of a show with wantAll, or
+// the seasons listed, in the default quality profile and within their space.
+func (s *server) memberAdd(w http.ResponseWriter, who viewer, kind string, tmdbID int, wantAll bool, list []int) {
+	all := kind == "movie" || wantAll && len(list) == 0
+	var seasons map[int]bool
+	if !all {
+		seasons = map[int]bool{}
+		for _, n := range list {
+			// unified leaves specials out of the library.
+			if n > 0 {
+				seasons[n] = true
+			}
+		}
+		if len(seasons) == 0 {
+			writeError(w, http.StatusBadRequest, errors.New("Choose the seasons you want."))
+			return
+		}
+	}
+	m, err := s.requestTitle(who.User, kind, tmdbID, all, seasons, "")
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]int64{"id": m.ID})
+}
+
 // removeMedia removes a movie or show from the library, and with ?files=1
-// deletes its files too.
+// deletes its files too. Members may remove only what they alone asked
+// for, and its files always go with it; what others want too they may
+// withdraw from instead (withdrawTitle).
 func (s *server) removeMedia(w http.ResponseWriter, r *http.Request) {
+	if who := viewerOf(r); who.member() {
+		m, items, reqs, err := s.titleFor(r)
+		if err == nil {
+			err = s.removeTitle(r.Context(), who.User, m, items, reqs, true)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	s.remove(w, r, r.FormValue("files") == "1", true)
+}
+
+// removeSeasonOf takes a season of a show out of the library
+// (removeSeason): what of it downloads stops, its files are
+// deleted, and a show with nothing left goes. Members may remove only a
+// season they alone asked for.
+func (s *server) removeSeasonOf(w http.ResponseWriter, r *http.Request) {
+	season, ok := pathID(w, r, "season")
+	if !ok {
+		return
+	}
+	who := viewerOf(r)
+	m, items, reqs, err := s.titleFor(r)
+	if err == nil {
+		err = s.removeSeason(r.Context(), who.user(), m, items, reqs, int(season), who.member())
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// memberMaySeason refuses a member who may not stop wanting a season of a
+// show: one someone else asked for too. Admins may.
+func (s *server) memberMaySeason(r *http.Request, season int) error {
+	who := viewerOf(r)
+	if !who.member() {
+		return nil
+	}
+	m, _, reqs, err := s.titleFor(r)
+	if err != nil {
+		return err
+	}
+	return s.maySeason(who.User, m, reqs, season, true)
 }
 
 // deleteFiles deletes the files of a movie or show but keeps it in the
@@ -635,6 +878,10 @@ func (s *server) cancelSeason(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if err := s.memberMaySeason(r, int(season)); err != nil {
+		fail(w, err)
+		return
+	}
 	items, err := s.st.Items(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -694,6 +941,24 @@ func (s *server) wantSeason(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	who := viewerOf(r)
+	if who.member() && req.Want {
+		// Asking, as through the Seerr API, within their space.
+		m, items, _, err := s.titleFor(r)
+		if err == nil {
+			err = s.askForSeason(who.User, m, items, int(season))
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := s.memberMaySeason(r, int(season)); err != nil {
+		fail(w, err)
+		return
+	}
 	items, err := s.st.Items(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -704,6 +969,9 @@ func (s *server) wantSeason(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Want {
+		if m, err := s.st.Media(id); err == nil {
+			s.wantedBy(who, m, int(season))
+		}
 		s.run.Wake()
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -723,6 +991,11 @@ func (s *server) wantItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Want {
+		if it, err := s.st.Item(id); err == nil {
+			if m, err := s.st.Media(it.MediaID); err == nil {
+				s.wantedBy(viewerOf(r), m, tvdbSeason(it))
+			}
+		}
 		s.run.Wake()
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -982,11 +1255,15 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"jellyfinApiKey":   c.JellyfinAPIKey,
 		"seerrOrigins":     nonNil(c.SeerrOrigins),
 		"episodeNumbering": c.EpisodeNumbering,
+		"strmUrl":          c.StrmURL,
 		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
 		"passwordSet":      s.passwordSet(),
+		"jellyfinSignIn":   s.jellyfinSignIn(),
 		"oidcIssuer":       oidcIssuer(live),
-		"requests": requestSettings{
-			c.Requests.MovieLimit, c.Requests.MovieDays, c.Requests.SeasonLimit, c.Requests.SeasonDays,
+		"oidc": oidcView{
+			Issuer: c.OIDC.Issuer, ClientID: c.OIDC.ClientID, ClientSecret: c.OIDC.ClientSecret,
+			Users: nonNil(c.OIDC.Users), RedirectURL: c.OIDC.RedirectURL, Name: c.OIDC.Name,
+			JellyfinNames: nameMatches(c.OIDC.JellyfinNames),
 		},
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
@@ -1038,12 +1315,15 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		JellyfinKey   *string             `json:"jellyfinApiKey"`
 		SeerrOrigins  *[]string           `json:"seerrOrigins"`
 		Numbering     *string             `json:"episodeNumbering"`
+		StrmURL       *string             `json:"strmUrl"`
 		Naming        *namingView         `json:"naming"`
 		Subtitles     *subtitleSettings   `json:"subtitles"`
-		Requests      *requestSettings    `json:"requests"`
 		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
+		// nil leaves the OIDC sign-in as it is; an empty issuer and client
+		// ID turn it off.
+		OIDC *oidcView `json:"oidc"`
 		// nil leaves the profiles as they are, but for the default one's
 		// resolutions and sizes, which Quality then sets.
 		Profiles []profileView `json:"profiles"`
@@ -1067,6 +1347,16 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		case *req.Password != "" && len([]rune(*req.Password)) < password.MinLength:
 			writeError(w, http.StatusBadRequest, fmt.Errorf("the password needs at least %d characters", password.MinLength))
+			return
+		}
+	}
+	// So is the OIDC sign-in, which may ask its provider.
+	var oidcOld, oidcNew config.OIDC
+	var provider *oidc.Provider
+	if req.OIDC != nil {
+		var err error
+		if oidcNew, provider, err = checkOIDC(*req.OIDC, s.conf.File().OIDC); err != nil {
+			writeError(w, http.StatusBadRequest, err)
 			return
 		}
 	}
@@ -1167,16 +1457,15 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		if n := req.Naming; n != nil {
 			c.Naming = config.Naming(*n)
 		}
-		if rq := req.Requests; rq != nil {
-			c.Requests = config.Requests{
-				MovieLimit: rq.MovieLimit, MovieDays: rq.MovieDays, SeasonLimit: rq.SeasonLimit, SeasonDays: rq.SeasonDays,
-			}
-		}
 		if req.Numbering != nil {
 			c.EpisodeNumbering = *req.Numbering
 		}
 		if req.JellyfinKey != nil {
 			c.JellyfinAPIKey = strings.TrimSpace(*req.JellyfinKey)
+		}
+		if req.StrmURL != nil {
+			// Checked, and trimmed of a trailing /, with the rest of the config.
+			c.StrmURL = *req.StrmURL
 		}
 		if req.JellyfinURL != nil {
 			u := strings.TrimRight(strings.TrimSpace(*req.JellyfinURL), "/")
@@ -1184,6 +1473,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("the Jellyfin address must start with http:// or https://")
 			}
 			c.JellyfinURL = u
+		}
+		if (c.JellyfinURL == "" || c.JellyfinAPIKey == "") && s.jellyfinSignIn() {
+			return errors.New("people sign in with Jellyfin, which needs its address and API key: turn that off under Login first")
 		}
 		if req.SeerrOrigins != nil {
 			c.SeerrOrigins = nil
@@ -1201,11 +1493,18 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule = t.AltDownloadKBps, t.AltUploadKBps, strings.TrimSpace(t.AltSchedule)
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections = t.MaxActiveDownloads, t.MaxActiveSeeds, t.MaxConnections
 		}
+		if req.OIDC != nil {
+			oidcOld, c.OIDC = c.OIDC, oidcNew
+		}
 		return nil
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
+	}
+	// Before the password, whose change signs this browser in afresh.
+	if req.OIDC != nil {
+		s.oidcSaved(w, r, oidcOld, oidcNew, provider)
 	}
 	if req.Password != nil {
 		// Kept as a hash in the database, never in the config file.
@@ -1342,6 +1641,43 @@ func (s *server) debugPeers(w http.ResponseWriter, r *http.Request) {
 	s.run.Engine().WriteStatus(w)
 }
 
+// putJellyfinSignIn turns signing in with Jellyfin accounts on or off.
+func (s *server) putJellyfinSignIn(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		On bool `json:"on"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.setJellyfinSignIn(req.On); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.On {
+		s.run.Logf("the web UI now signs in with Jellyfin accounts: its admins get everything, everyone else what members may")
+	} else {
+		s.run.Logf("the web UI no longer signs in with Jellyfin accounts")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// signedInAs is who a browser is signed in to the web UI as: with Jellyfin,
+// or OIDC; "" with the password or none.
+func (s *server) signedInAs(r *http.Request) string {
+	if s.jellyfinSignIn() {
+		if c, err := r.Cookie(seerrCookie); err == nil {
+			if u, err := s.st.SessionUser(c.Value); err == nil {
+				return u.Name
+			}
+		}
+		return ""
+	}
+	if name := s.webUser(r); name != store.PasswordSession {
+		return name
+	}
+	return ""
+}
+
 // oidcIssuer is the provider the web UI signs in with, "" without OIDC.
 func oidcIssuer(c *config.Config) string {
 	if c.OIDC.Enabled() {
@@ -1350,27 +1686,17 @@ func oidcIssuer(c *config.Config) string {
 	return ""
 }
 
-// requestSettings are the request limits of people without limits of their
-// own; 0 is no limit.
-type requestSettings struct {
-	MovieLimit  int `json:"movieLimit"`
-	MovieDays   int `json:"movieDays"`
-	SeasonLimit int `json:"seasonLimit"`
-	SeasonDays  int `json:"seasonDays"`
-}
-
-// userView is a person who requests through the Seerr API, with the limits
-// that count for them and what they have used of them.
+// userView is a person who requests through the Seerr API, with their
+// space limit and how much of it they use.
 type userView struct {
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Admin bool   `json:"admin"`
-	// Own are the limits set for this person; null ones use the defaults.
-	Own store.Limits `json:"own"`
-	// Limits are the ones in effect, though admins have none.
-	Limits     requestSettings `json:"limits"`
-	MovieUsed  int             `json:"movieUsed"`
-	SeasonUsed int             `json:"seasonUsed"`
+	// GB the files of what they asked for may take; null for no limit.
+	// Admins have none, whatever is set.
+	SpaceGB *int `json:"spaceGB"`
+	// Bytes the files of what they asked for take; see space.go.
+	SpaceUsed uint64 `json:"spaceUsed"`
 }
 
 // users lists the people who signed in through the Seerr API.
@@ -1380,29 +1706,24 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	use, _, err := s.spaceOf()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	out := []userView{}
 	for _, u := range users {
-		own, err := s.st.UserLimits(u.ID)
+		l, err := s.st.UserLimits(u.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
-		l := effectiveLimits(s.conf.Get().Requests, own)
-		movie, tv, err := s.quotasOf(u)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-		out = append(out, userView{
-			ID: u.ID, Name: u.Name, Admin: u.Admin, Own: own,
-			Limits:    requestSettings{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays},
-			MovieUsed: movie.Used, SeasonUsed: tv.Used,
-		})
+		out = append(out, userView{ID: u.ID, Name: u.Name, Admin: u.Admin, SpaceGB: l.SpaceGB, SpaceUsed: use[u.ID].Used})
 	}
 	writeJSON(w, out)
 }
 
-// saveUser sets a person's own request limits; null ones use the defaults.
+// saveUser sets a person's space limit; null, or 0, is no limit.
 func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -1412,17 +1733,9 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &l) {
 		return
 	}
-	for _, v := range []*int{l.MovieLimit, l.MovieDays, l.SeasonLimit, l.SeasonDays} {
-		if v != nil && *v < 0 {
-			writeError(w, http.StatusBadRequest, errors.New("limits cannot be negative"))
-			return
-		}
-	}
-	for _, v := range []*int{l.MovieDays, l.SeasonDays} {
-		if v != nil && *v == 0 {
-			writeError(w, http.StatusBadRequest, errors.New("a window needs at least one day"))
-			return
-		}
+	if l.SpaceGB != nil && *l.SpaceGB < 0 {
+		writeError(w, http.StatusBadRequest, errors.New("a space limit cannot be negative"))
+		return
 	}
 	if err := s.st.SetUserLimits(id, l); errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, errors.New("no such user"))
@@ -1431,6 +1744,8 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.spaceChanged()
+	s.run.Wake()
 	w.WriteHeader(http.StatusNoContent)
 }
 

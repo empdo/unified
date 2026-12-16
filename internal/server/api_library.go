@@ -51,7 +51,11 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 			inLibrary[m.ID] = true
 		}
 	}
+	member := viewerOf(r).member()
 	for _, e := range events {
+		if member {
+			e = redactEvent(e)
+		}
 		out = append(out, eventView{e, inLibrary[e.MediaID]})
 	}
 	writeJSON(w, map[string]any{"events": out, "more": more})
@@ -108,6 +112,7 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 		Show show `json:"show"`
 	}
 	searches := s.run.Searches()
+	member := viewerOf(r).member()
 	out := []episode{}
 	for _, it := range items {
 		sh, ok := shows[it.MediaID]
@@ -117,6 +122,9 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 		iv := newItemView(it)
 		if search, ok := searches[it.ID]; ok && it.State == store.Wanted {
 			iv.Search = &search
+		}
+		if member {
+			redactItem(&iv)
 		}
 		out = append(out, episode{iv, sh})
 	}

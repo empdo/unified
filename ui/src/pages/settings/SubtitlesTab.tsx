@@ -7,7 +7,8 @@ export default function SubtitlesTab({ form, updateSubs }: { form: Form; updateS
     <>
       <Section
         title="Subtitles"
-        hint="Subtitles for what is in your library: looked for right after each import, and again every day while missing. Subtitles inside a video file count."
+        hint="Subtitles for what is in your library: looked for right after each import, and again every day while missing."
+        more="Subtitles inside a video file count."
       >
         <Field label="Languages" help="Two-letter codes, most wanted first: sv, en. Empty looks for none.">
           <input value={form.subtitles.languages} onChange={(e) => updateSubs({ languages: e.target.value })} />

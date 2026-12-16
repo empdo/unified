@@ -2,12 +2,14 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,45 +18,184 @@ import (
 	"unified/internal/tmdb"
 )
 
-// fakeJellyfin accepts alice (an admin) by password, and bob by an approved
-// Quick Connect code.
-func fakeJellyfin(t *testing.T) *httptest.Server {
-	user := func(id, name string, admin bool) map[string]any {
-		return map[string]any{
-			"User":        map[string]any{"Id": id, "Name": name, "Policy": map[string]any{"IsAdministrator": admin}},
-			"AccessToken": "tok-" + name,
-		}
+// fakeJF is a Jellyfin server that accepts alice (an admin) by password,
+// and bob by an approved Quick Connect code. Carol, hidden from its login
+// screen, has no password, as those its SSO plugin signs in. Its API key
+// is "jfkey". Tests change what it says of them, or take it down.
+type fakeJF struct {
+	*httptest.Server
+
+	mu      sync.Mutex
+	users   map[string]*fakeJFUser // by name
+	down    bool
+	lookups int // of users after they signed in
+	signIns int
+}
+
+type fakeJFUser struct {
+	id                       string
+	admin, disabled, deleted bool
+	token                    string // of the session unified's sign-in opened, or ""
+}
+
+func fakeJellyfin(t *testing.T) *fakeJF {
+	f := &fakeJF{users: map[string]*fakeJFUser{
+		"alice": {id: "aaaa1111", admin: true},
+		"bob":   {id: "bbbb2222"},
+		"carol": {id: "cccc3333"},
+	}}
+	dto := func(name string, u *fakeJFUser) map[string]any {
+		return map[string]any{"Id": u.id, "Name": name, "Policy": map[string]any{"IsAdministrator": u.admin, "IsDisabled": u.disabled}}
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "MediaBrowser ") {
+	// signIn opens a session for a user, ending the one before as Jellyfin
+	// does for sign-ins from the same device.
+	signIn := func(w http.ResponseWriter, name string) {
+		u := f.users[name]
+		if u.deleted || u.disabled {
+			http.Error(w, "", 401)
+			return
+		}
+		f.signIns++
+		u.token = "tok-" + name + "-" + strconv.Itoa(f.signIns)
+		json.NewEncoder(w).Encode(map[string]any{"User": dto(name, u), "AccessToken": u.token})
+	}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		if !strings.HasPrefix(auth, "MediaBrowser ") {
 			http.Error(w, "no client header", 400)
 			return
 		}
+		token := ""
+		if _, t, ok := strings.Cut(auth, `Token="`); ok {
+			token, _, _ = strings.Cut(t, `"`)
+		}
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.down {
+			if strings.HasPrefix(r.URL.Path, "/Users/") {
+				f.lookups++
+			}
+			http.Error(w, "", http.StatusServiceUnavailable)
+			return
+		}
 		switch r.URL.Path {
 		case "/Users/AuthenticateByName":
 			if body["Username"] != "alice" || body["Pw"] != "pw" {
 				http.Error(w, "", 401)
 				return
 			}
-			json.NewEncoder(w).Encode(user("aaaa1111", "alice", true))
+			signIn(w, "alice")
 		case "/QuickConnect/Initiate":
 			json.NewEncoder(w).Encode(map[string]string{"Code": "123456", "Secret": "s3cret"})
+		case "/QuickConnect/Connect":
+			// Bob approved the code s3cret; "gone" ran out; others wait.
+			secret := r.URL.Query().Get("Secret")
+			if secret == "gone" {
+				http.Error(w, "", 404)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]bool{"Authenticated": secret == "s3cret"})
 		case "/Users/AuthenticateWithQuickConnect":
 			if body["Secret"] != "s3cret" {
 				http.Error(w, "", 401)
 				return
 			}
-			json.NewEncoder(w).Encode(user("bbbb2222", "bob", false))
+			signIn(w, "bob")
 		case "/Sessions/Logout":
+			for _, u := range f.users {
+				if token != "" && u.token == token {
+					u.token = ""
+				}
+			}
 			w.WriteHeader(204)
+		case "/Users/Public":
+			// Bob has no picture; carol is hidden from the login screen.
+			json.NewEncoder(w).Encode([]map[string]string{
+				{"Id": "aaaa1111", "Name": "alice", "PrimaryImageTag": "t1"},
+				{"Id": "bbbb2222", "Name": "bob"},
+			})
+		case "/Users/aaaa1111/Images/Primary", "/Users/cccc3333/Images/Primary":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("\x89PNG picture"))
+		case "/System/Info":
+			if token != "jfkey" {
+				http.Error(w, "", 401)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"ServerName": "fake", "Version": "10.10.0"})
+		case "/Users":
+			if token != "jfkey" {
+				http.Error(w, "", 401)
+				return
+			}
+			list := []map[string]any{}
+			for name, u := range f.users {
+				if !u.deleted {
+					list = append(list, dto(name, u))
+				}
+			}
+			json.NewEncoder(w).Encode(list)
+		case "/Users/Me":
+			f.lookups++
+			for name, u := range f.users {
+				if token == "" || u.token != token {
+					continue
+				}
+				switch {
+				case u.deleted:
+					http.Error(w, "", 401)
+				case u.disabled:
+					http.Error(w, "", 403)
+				default:
+					json.NewEncoder(w).Encode(dto(name, u))
+				}
+				return
+			}
+			http.Error(w, "", 401)
 		default:
+			id, ok := strings.CutPrefix(r.URL.Path, "/Users/")
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			f.lookups++
+			if token != "jfkey" {
+				http.Error(w, "", 401)
+				return
+			}
+			for name, u := range f.users {
+				if u.id == id && !u.deleted {
+					json.NewEncoder(w).Encode(dto(name, u))
+					return
+				}
+			}
 			http.NotFound(w, r)
 		}
 	}))
-	t.Cleanup(srv.Close)
-	return srv
+	t.Cleanup(f.Close)
+	return f
+}
+
+// set changes what Jellyfin says of a user.
+func (f *fakeJF) set(name string, change func(u *fakeJFUser)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f.users[name])
+}
+
+func (f *fakeJF) setDown(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = down
+}
+
+// lookedUp is how many times users were looked up after signing in.
+func (f *fakeJF) lookedUp() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lookups
 }
 
 // fakeTMDB knows one movie (603) and one show (100) with two seasons of two
@@ -136,18 +277,25 @@ func fakeTMDB(t *testing.T) {
 // newSeerrServer is a test server with requests on, whose runner handles
 // removals as the real loop does.
 func newSeerrServer(t *testing.T) (*server, http.Handler) {
+	s, h, _ := newSeerrServerJF(t, "")
+	return s, h
+}
+
+// newSeerrServerJF is newSeerrServer with its Jellyfin, and a
+// jellyfin_api_key.
+func newSeerrServerJF(t *testing.T, apiKey string) (*server, http.Handler, *fakeJF) {
 	s, h := newTestServer(t, "hunter2")
 	jf := fakeJellyfin(t)
 	fakeTMDB(t)
 	if err := s.conf.Update(func(c *config.Config) error {
-		c.JellyfinURL, c.TMDBKey = jf.URL, "key"
+		c.JellyfinURL, c.JellyfinAPIKey, c.TMDBKey = jf.URL, apiKey, "key"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// The loop runs, as in serve, for requests and withdrawals.
 	startLoop(t, s)
-	return s, h
+	return s, h, jf
 }
 
 type client struct {
@@ -308,7 +456,8 @@ func TestSeerrSignIn(t *testing.T) {
 	if qc.Code != "123456" {
 		t.Errorf("code %q", qc.Code)
 	}
-	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"wrong"}`, 403, nil)
+	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"waiting"}`, 403, nil)
+	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"gone"}`, 404, nil)
 	c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"`+qc.Secret+`"}`, 200, nil)
 	var me seerrUser
 	c.json("GET", "/api/v1/auth/me", "", 200, &me)
@@ -491,6 +640,224 @@ func TestSeerrWithdraw(t *testing.T) {
 	}
 }
 
+// staleCheck makes Jellyfin's word on whom c is signed in as older than
+// userCheckLife, as though they signed in hours ago.
+func staleCheck(t *testing.T, s *server, c *client) {
+	t.Helper()
+	u := sessionUser(t, s, c)
+	u.CheckedAt = time.Now().Add(-2 * userCheckLife)
+	if _, err := s.st.SaveUser(u); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sessionUser is whom c is signed in as.
+func sessionUser(t *testing.T, s *server, c *client) store.User {
+	t.Helper()
+	u, err := s.st.SessionUser(c.cookie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func isAdmin(c *client) bool {
+	var me seerrUser
+	c.json("GET", "/api/v1/auth/me", "", 200, &me)
+	return me.Permissions&permAdmin != 0
+}
+
+// Users are checked with Jellyfin both ways: with the API key, and without
+// one with the token kept from their sign-in.
+var jellyfinKeys = map[string]string{"with the API key": "jfkey", "with the user's token": ""}
+
+func TestSeerrRecheckSkippedWhileRecent(t *testing.T) {
+	for name, key := range jellyfinKeys {
+		t.Run(name, func(t *testing.T) {
+			s, h, jf := newSeerrServerJF(t, key)
+			alice := signIn(t, h, true)
+			jf.set("alice", func(u *fakeJFUser) { u.admin = false })
+
+			// Signing in was a check, so Jellyfin is not asked for an hour.
+			if !isAdmin(alice) || jf.lookedUp() != 0 {
+				t.Errorf("right after signing in: admin %v, %d lookups, want true and none", isAdmin(alice), jf.lookedUp())
+			}
+			staleCheck(t, s, alice)
+			if isAdmin(alice) || jf.lookedUp() != 1 {
+				t.Errorf("an hour on: admin %v, %d lookups, want false and 1", isAdmin(alice), jf.lookedUp())
+			}
+			isAdmin(alice)
+			if jf.lookedUp() != 1 {
+				t.Errorf("checked again at once: %d lookups", jf.lookedUp())
+			}
+		})
+	}
+}
+
+func TestSeerrRecheckDemotedAdmin(t *testing.T) {
+	for name, key := range jellyfinKeys {
+		t.Run(name, func(t *testing.T) {
+			s, h, jf := newSeerrServerJF(t, key)
+			alice, bob := signIn(t, h, true), signIn(t, h, false)
+			var req seerrRequestOut
+			bob.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603}`, 201, &req)
+			id := strconv.FormatInt(req.ID, 10)
+
+			jf.set("alice", func(u *fakeJFUser) { u.admin = false })
+			staleCheck(t, s, alice)
+			if isAdmin(alice) {
+				t.Error("still an admin after Jellyfin took it away")
+			}
+			alice.json("DELETE", "/api/v1/request/"+id, "", 403, nil)
+			alice.json("GET", "/api/v1/user/"+strconv.FormatInt(sessionUser(t, s, bob).ID, 10)+"/quota", "", 403, nil)
+			if users, _ := s.st.Users(); users[0].Name != "alice" || users[0].Admin {
+				t.Errorf("users: %+v", users)
+			}
+		})
+	}
+}
+
+// Deleting files always asks Jellyfin first, however recently it was asked.
+func TestSeerrRecheckBeforeDeletingFiles(t *testing.T) {
+	for name, key := range jellyfinKeys {
+		t.Run(name, func(t *testing.T) {
+			s, h, jf := newSeerrServerJF(t, key)
+			alice := signIn(t, h, true)
+			var req seerrRequestOut
+			alice.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603}`, 201, &req)
+			id := strconv.FormatInt(req.ID, 10)
+
+			jf.set("alice", func(u *fakeJFUser) { u.admin = false })
+			alice.json("DELETE", "/api/v1/media/"+id+"/file", "", 403, nil)
+			if _, err := s.st.Media(req.ID); err != nil {
+				t.Errorf("deleted by a demoted admin: %v", err)
+			}
+			if isAdmin(alice) {
+				t.Error("the check before deleting did not take admin rights away")
+			}
+
+			jf.set("alice", func(u *fakeJFUser) { u.admin = true })
+			alice.json("DELETE", "/api/v1/media/"+id+"/file", "", 403, nil) // as last known
+			staleCheck(t, s, alice)
+			alice.json("DELETE", "/api/v1/media/"+id+"/file", "", 204, nil)
+		})
+	}
+}
+
+func TestSeerrRecheckGone(t *testing.T) {
+	for name, key := range jellyfinKeys {
+		t.Run(name, func(t *testing.T) {
+			s, h, jf := newSeerrServerJF(t, key)
+			alice, bob := signIn(t, h, true), signIn(t, h, false)
+
+			jf.set("bob", func(u *fakeJFUser) { u.deleted = true })
+			jf.set("alice", func(u *fakeJFUser) { u.disabled = true })
+			staleCheck(t, s, alice)
+			staleCheck(t, s, bob)
+			bob.json("GET", "/api/v1/auth/me", "", 401, nil)
+			alice.json("GET", "/api/v1/auth/me", "", 401, nil)
+			// Signed out for good, not just turned away while Jellyfin says so.
+			for _, c := range []*client{alice, bob} {
+				if _, err := s.st.SessionUser(c.cookie); !errors.Is(err, store.ErrNoSession) {
+					t.Errorf("session left: %v", err)
+				}
+			}
+		})
+	}
+
+	// A user's session in Jellyfin, which unified asks with when there is no
+	// API key, may also be signed out there, from its list of devices.
+	s, h, jf := newSeerrServerJF(t, "")
+	bob := signIn(t, h, false)
+	jf.set("bob", func(u *fakeJFUser) { u.token = "" })
+	staleCheck(t, s, bob)
+	bob.json("GET", "/api/v1/auth/me", "", 401, nil)
+}
+
+// While Jellyfin is down, people go on as they were, but nobody deletes
+// files.
+func TestSeerrRecheckJellyfinDown(t *testing.T) {
+	for name, key := range jellyfinKeys {
+		t.Run(name, func(t *testing.T) {
+			s, h, jf := newSeerrServerJF(t, key)
+			alice := signIn(t, h, true)
+			var req seerrRequestOut
+			alice.json("POST", "/api/v1/request", `{"mediaType":"movie","mediaId":603}`, 201, &req)
+			id := strconv.FormatInt(req.ID, 10)
+
+			jf.setDown(true)
+			staleCheck(t, s, alice)
+			if !isAdmin(alice) {
+				t.Error("lost admin rights while Jellyfin was down")
+			}
+			alice.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":100,"seasons":[1]}`, 201, nil)
+			if n := jf.lookedUp(); n != 1 {
+				t.Errorf("Jellyfin asked %d times while down, want once a minute", n)
+			}
+			alice.json("DELETE", "/api/v1/media/"+id+"/file", "", 503, nil)
+			if _, err := s.st.Media(req.ID); err != nil {
+				t.Errorf("deleted while Jellyfin was down: %v", err)
+			}
+
+			// Even right after a check, deleting needs Jellyfin's answer.
+			jf.setDown(false)
+			staleCheck(t, s, alice)
+			s.checks = userChecks{}
+			isAdmin(alice)
+			jf.setDown(true)
+			alice.json("DELETE", "/api/v1/media/"+id+"/file", "", 503, nil)
+			jf.setDown(false)
+			alice.json("DELETE", "/api/v1/media/"+id+"/file", "", 204, nil)
+		})
+	}
+}
+
+// The token kept from a sign-in is only kept while needed: not with an API
+// key, and not once its user signed out everywhere.
+func TestSeerrJellyfinToken(t *testing.T) {
+	token := func(s *server, jf *fakeJF, c *client) (kept, open string) {
+		u := sessionUser(t, s, c)
+		kept, _ = s.st.JellyfinToken(u.ID)
+		jf.mu.Lock()
+		defer jf.mu.Unlock()
+		return kept, jf.users[u.Name].token
+	}
+
+	s, h, jf := newSeerrServerJF(t, "jfkey")
+	alice := signIn(t, h, true)
+	if kept, open := token(s, jf, alice); kept != "" || open != "" {
+		t.Errorf("with an API key: kept %q, open in Jellyfin %q", kept, open)
+	}
+
+	s, h, jf = newSeerrServerJF(t, "")
+	phone := signIn(t, h, true)
+	tv := signIn(t, h, true)
+	// The second sign-in ended the first's session in Jellyfin, and its
+	// token is the one kept.
+	kept, open := token(s, jf, tv)
+	if kept == "" || kept != open {
+		t.Errorf("kept %q, open in Jellyfin %q", kept, open)
+	}
+	staleCheck(t, s, phone)
+	if !isAdmin(phone) {
+		t.Error("the first sign-in's session did not go on with the second's token")
+	}
+	phone.json("POST", "/api/v1/auth/logout", "", 200, nil)
+	if k, _ := token(s, jf, tv); k != kept {
+		t.Errorf("signing one session out dropped the token the other needs: %q", k)
+	}
+	u := sessionUser(t, s, tv)
+	tv.json("POST", "/api/v1/auth/logout", "", 200, nil)
+	if k, _ := s.st.JellyfinToken(u.ID); k != "" {
+		t.Errorf("token kept after signing out everywhere: %q", k)
+	}
+	jf.mu.Lock()
+	defer jf.mu.Unlock()
+	if jf.users["alice"].token != "" {
+		t.Error("the session in Jellyfin is still open after signing out everywhere")
+	}
+}
+
 func TestSeerrProfiles(t *testing.T) {
 	s, h := newSeerrServer(t)
 	bob := signIn(t, h, false)
@@ -635,4 +1002,37 @@ func TestSeerrSplitSeasons(t *testing.T) {
 	}
 	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":[1]}`, 201, nil)
 	bob.json("POST", "/api/v1/request", `{"mediaType":"tv","mediaId":200,"seasons":[1]}`, 409, nil)
+}
+
+// Jellyfin or TMDB failing is told apart from a refused sign-in or an
+// unknown title, and does not sign anyone in.
+func TestSeerrUpstreamFailures(t *testing.T) {
+	s, h := newSeerrServer(t)
+	bob := signIn(t, h, false)
+
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "oops", http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<html>not jellyfin</html>"))
+	}))
+	defer html.Close()
+
+	for name, url := range map[string]string{"500": broken.URL, "not JSON": html.URL} {
+		s.conf.Update(func(c *config.Config) error { c.JellyfinURL = url; return nil })
+		c := &client{t: t, h: h}
+		c.json("POST", "/api/v1/auth/jellyfin", `{"username":"alice","password":"pw"}`, 502, nil)
+		c.json("POST", "/api/v1/auth/jellyfin/quickconnect/initiate", "", 502, nil)
+		c.json("POST", "/api/v1/auth/jellyfin/quickconnect/authenticate", `{"secret":"s3cret"}`, 502, nil)
+		if c.cookie != "" {
+			t.Errorf("%s: a session was started", name)
+		}
+	}
+
+	old := tmdb.BaseURL
+	defer func() { tmdb.BaseURL = old }()
+	tmdb.BaseURL = broken.URL
+	bob.json("GET", "/api/v1/search?query=matrix", "", 500, nil)
+	bob.json("GET", "/api/v1/movie/603", "", 500, nil)
 }

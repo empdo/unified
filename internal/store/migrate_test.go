@@ -350,3 +350,46 @@ func TestMigrateBlocklistReasons(t *testing.T) {
 		t.Errorf("blocklist %+v", list)
 	}
 }
+
+// What was in the library before seasons were recorded is the owner's,
+// unless a request brought it in, and whole, that of whoever requested it.
+func TestMigrateSeasonRequests(t *testing.T) {
+	dir := t.TempDir()
+	db := rawDB(t, dir)
+	if err := migrate(db, migrations[:19]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO media (id, kind, tmdb_id, title, year, added_by) VALUES
+			(1, 'movie', 603, 'The Matrix', 1999, 0), (2, 'show', 100, 'Show', 2020, 0), (3, 'movie', 8, 'The Grinch', 2018, 7);
+		INSERT INTO users (id, jellyfin_id, name) VALUES (7, 'j7', 'bob');
+		INSERT INTO request_log (user_id, media_id, kind, count, at) VALUES
+			(7, 2, 'show', 1, '2026-12-01T00:00:00Z'), (7, 2, 'show', 1, '2026-12-02T00:00:00Z'),
+			(7, 3, 'movie', 1, '2026-12-01T00:00:00Z'), (7, 9, 'movie', 1, '2026-12-01T00:00:00Z');`); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reqs, err := st.Requesters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reqs.Of(1, 0); !slices.Equal(got, []int64{Owner}) {
+		t.Errorf("the owner's movie: %v", got)
+	}
+	if got := reqs.Of(2, 3); !slices.Equal(got, []int64{Owner, 7}) {
+		t.Errorf("show: %v", got)
+	}
+	if !reqs.OnlyBy(3, 0, 7) {
+		t.Errorf("the movie bob's request brought in is not his alone: %v", reqs.Of(3, 0))
+	}
+	if reqs.OnlyBy(2, 1, 7) || !reqs.Asked(2, 7) || reqs.Asked(1, 7) {
+		t.Errorf("show is bob's alone, or bob asked for the owner's movie: %v", reqs)
+	}
+	if len(reqs) != 3 {
+		t.Errorf("a removed title's request was carried over: %v", reqs)
+	}
+}

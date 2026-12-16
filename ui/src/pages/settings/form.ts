@@ -1,4 +1,4 @@
-import type { DownloadFolder, Indexer, Naming, Profile, Quality, RequestLimits, Transfer } from '../../api'
+import type { DownloadFolder, Indexer, NameMatch, Naming, Profile, Quality, Transfer } from '../../api'
 
 /** The settings as they are being edited. The page holds it, and each tab
  * gets the parts it shows and the functions that change them. */
@@ -19,13 +19,26 @@ export interface Form {
   jellyfinUrl: string
   jellyfinApiKey: string
   episodeNumbering: 'tmdb' | 'tvdb'
+  strmUrl: string
   naming: Naming
   subtitles: { languages: string; openSubtitlesKey: string; openSubtitlesUser: string; openSubtitlesPassword: string; subdlKey: string }
-  requests: RequestLimits
   transfer: Transfer
   newPassword: string
   removePassword: boolean
+  /** The OIDC sign-in, with its users as typed: comma-separated. */
+  oidc: {
+    issuer: string
+    clientId: string
+    clientSecret: string
+    users: string
+    redirectUrl: string
+    name: string
+    jellyfinNames: Keyed<NameMatch>[]
+  }
 }
+
+/** Whether a form's OIDC sign-in is on: it needs both an issuer and a client ID. */
+export const oidcOn = (o: Form['oidc']) => !!o.issuer.trim() && !!o.clientId.trim()
 
 /** A row of a list in the form, with a key of its own in the page: React
  * keys and the state of a row follow the row, not its place in the list.

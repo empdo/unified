@@ -78,6 +78,10 @@ func (s *server) seerrRoutes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/media/{id}/file", s.signedIn(s.seerrDeleteFiles))
 	mux.HandleFunc("GET /api/v1/service/{kind}", s.signedIn(s.seerrServices))
 	mux.HandleFunc("GET /api/v1/service/{kind}/{id}", s.signedIn(s.seerrService))
+	// unified's own, for its sign-in page (members.go).
+	mux.HandleFunc("GET /api/v1/unified/signin", s.memberSignInOptions)
+	mux.HandleFunc("GET /api/v1/unified/users", s.memberUsers)
+	mux.HandleFunc("GET /api/v1/unified/users/{id}/image", s.memberUserImage)
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		seerrError(w, http.StatusNotFound, "unified does not offer this part of Seerr's API")
 	})
@@ -142,6 +146,12 @@ func seerrError(w http.ResponseWriter, code int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]string{"message": message})
+}
+
+// seerrFail answers with an error as Seerr does, with the status a refusal
+// (refuse) carries, or 500.
+func seerrFail(w http.ResponseWriter, err error) {
+	seerrError(w, errorCode(err), err.Error())
 }
 
 func writeJSONStatus(w http.ResponseWriter, code int, v any) {
@@ -246,8 +256,12 @@ func (s *server) seerrQuickConnectDone(w http.ResponseWriter, r *http.Request) {
 	}
 	// Not counted as a wrong password: the secret is Jellyfin's own long
 	// random one, which nobody guesses, and apps may ask again and again
-	// while the code waits to be approved.
+	// while the code waits to be approved (403).
 	u, err := s.jellyfin().QuickConnectUser(req.Secret)
+	if errors.Is(err, jellyfin.ErrNotFound) {
+		seerrError(w, http.StatusNotFound, "This Quick Connect code is no longer valid. Get a new one.")
+		return
+	}
 	s.startSession(w, r, u, err)
 }
 
@@ -261,18 +275,39 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		s.jellyfinError(w, err)
 		return
 	}
-	u, err := s.st.SaveUser(store.User{JellyfinID: ju.ID, Name: ju.Name, Admin: ju.Admin})
+	// With an API key, unified asks Jellyfin about users with that, and ends
+	// the session the sign-in opened at once: it only needed to know who
+	// signed in. Without one, it keeps the session's token to ask with.
+	keep := ""
+	if s.conf.Get().JellyfinAPIKey == "" {
+		keep = ju.Token
+	} else if ju.Token != "" {
+		s.jellyfin().SignOut(ju.Token)
+	}
+	u, err := s.startMemberSession(w, r, ju, keep)
 	if err != nil {
+		if keep != "" {
+			s.jellyfin().SignOut(keep)
+		}
 		seerrError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	writeJSON(w, newSeerrUser(u))
+}
+
+// startMemberSession signs a browser or app in as a Jellyfin user, with a
+// session cookie, keeping the token of their Jellyfin session if given.
+func (s *server) startMemberSession(w http.ResponseWriter, r *http.Request, ju jellyfin.User, keep string) (store.User, error) {
+	u, err := s.st.SaveUser(store.User{JellyfinID: ju.ID, Name: ju.Name, Admin: ju.Admin, CheckedAt: time.Now()})
+	if err != nil {
+		return u, err
 	}
 	b := make([]byte, 32)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
 	expires := time.Now().Add(sessionLife)
-	if err := s.st.AddSession(token, u.ID, expires); err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+	if err := s.st.AddSession(token, u.ID, expires, keep); err != nil {
+		return u, err
 	}
 	cookie := &http.Cookie{
 		Name: seerrCookie, Value: token, Path: "/", Expires: expires, HttpOnly: true,
@@ -286,8 +321,8 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, ju jellyfi
 		cookie.SameSite = http.SameSiteNoneMode
 	}
 	http.SetCookie(w, cookie)
-	s.run.Logf("%s signed in to make requests", u.Name)
-	writeJSON(w, newSeerrUser(u))
+	s.run.Logf("%s signed in with Jellyfin", u.Name)
+	return u, nil
 }
 
 // jellyfinError reports a Jellyfin server unified could not use, naming the
@@ -299,34 +334,86 @@ func (s *server) jellyfinError(w http.ResponseWriter, err error) {
 }
 
 func (s *server) seerrSignOut(w http.ResponseWriter, r *http.Request) {
+	s.endSessions(w, r)
+	writeJSON(w, map[string]string{"status": "ok"})
+}
+
+// endSessions signs a browser out of everything: its session as a Jellyfin
+// user, and its web UI session.
+func (s *server) endSessions(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(seerrCookie); err == nil {
-		if err := s.st.RemoveSession(c.Value); err != nil {
+		token, err := s.st.RemoveSession(c.Value)
+		if err != nil {
 			s.run.Warnf("could not end a session: %v", err)
 		}
+		// Signed out everywhere, the user's session in Jellyfin is of no
+		// more use either.
+		if token != "" {
+			if err := s.jellyfin().SignOut(token); err != nil {
+				s.run.Warnf("could not end a session in Jellyfin: %v", err)
+			}
+		}
+		http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
 	}
-	http.SetCookie(w, &http.Cookie{Name: seerrCookie, Value: "", Path: "/", MaxAge: -1})
-	writeJSON(w, map[string]string{"status": "ok"})
+	if c, err := r.Cookie(webCookie); err == nil {
+		if err := s.st.RemoveWebSession(c.Value); err != nil {
+			s.run.Warnf("could not end a web session: %v", err)
+		}
+		http.SetCookie(w, &http.Cookie{Name: webCookie, Value: "", Path: "/", MaxAge: -1})
+	}
+}
+
+// errNotSignedIn is a request without a session as a Jellyfin user.
+var errNotSignedIn = errors.New("not signed in")
+
+// member is whom a request is signed in as with Jellyfin. Once Jellyfin's
+// word on them is an hour old it is asked again: those it no longer lets
+// in get errUserGone, and their sessions end.
+func (s *server) member(r *http.Request) (store.User, error) {
+	c, err := r.Cookie(seerrCookie)
+	if err != nil {
+		return store.User{}, errNotSignedIn
+	}
+	u, err := s.st.SessionUser(c.Value)
+	if errors.Is(err, store.ErrNoSession) {
+		return u, errNotSignedIn
+	}
+	if err != nil {
+		return u, err
+	}
+	if time.Since(u.CheckedAt) >= userCheckLife && s.checks.due(u.ID) {
+		switch checked, err := s.checkUser(u); {
+		case errors.Is(err, errUserGone):
+			return u, err
+		case errors.Is(err, errCannotCheck):
+			// Signed in before tokens were kept, and there is no API
+			// key: nothing to ask with, which their next sign-in fixes.
+		case err != nil:
+			// A short outage should not sign everyone out: they go on
+			// with the rights they had, though without deleting files.
+			s.run.Warnf("could not check with Jellyfin whether %s may still sign in: %v", u.Name, err)
+		default:
+			u = checked
+		}
+	}
+	return u, nil
 }
 
 // signedIn passes on requests from a signed-in user; others get a 401, which
 // apps take as the sign to sign in.
 func (s *server) signedIn(next func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(seerrCookie)
-		if err != nil {
+		u, err := s.member(r)
+		switch {
+		case errors.Is(err, errNotSignedIn):
 			seerrError(w, http.StatusUnauthorized, "You do not have permission to access this endpoint")
-			return
-		}
-		u, err := s.st.SessionUser(c.Value)
-		if errors.Is(err, store.ErrNoSession) {
-			seerrError(w, http.StatusUnauthorized, "You do not have permission to access this endpoint")
-			return
-		}
-		if err != nil {
+		case errors.Is(err, errUserGone):
+			seerrError(w, http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
+		case err != nil:
 			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+		default:
+			next(w, r, u)
 		}
-		next(w, r, u)
 	}
 }
 
@@ -966,9 +1053,27 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		seerrError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	m, err := s.requestTitle(u, kind, req.MediaID, all, seasons, profile)
+	if err != nil {
+		seerrFail(w, err)
+		return
+	}
+	s.writeRequest(w, http.StatusCreated, m)
+}
+
+// requestTitle adds a movie or show to the library for someone who asks for
+// it, wanting the movie, or all of a show's seasons or those listed, as
+// Seerr's apps are shown them (seasonSplit). A show already in the library
+// gets the episodes TMDB has added since. Asked for in a quality profile
+// other than its own, a title in the library is replaced in that one; ""
+// keeps its profile, and gives a new title the default. Whoever asks takes
+// every season they asked for as theirs, and is refused at their space
+// limit. The Seerr API asks with it, and so do members in the web UI.
+func (s *server) requestTitle(u store.User, kind string, tmdbID int, all bool, seasons map[int]bool, profile string) (store.Media, error) {
+	cfg := s.conf.Get()
 	var sp *seasonSplit
 	if kind == "show" {
-		sp = s.seasonSplit(req.MediaID)
+		sp = s.seasonSplit(tmdbID)
 	}
 
 	// What was wanted or in the library before, to tell whether the request
@@ -981,12 +1086,11 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	var upgradeIDs []int64
 	upgradeSeasons := map[int]bool{}
 	existing := int64(0)
-	if id := s.st.MediaByTMDB(kind, req.MediaID); id != 0 {
+	if id := s.st.MediaByTMDB(kind, tmdbID); id != 0 {
 		existing = id
 		items, err := s.st.Items(id)
 		if err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.Media{}, err
 		}
 		for _, it := range items {
 			before[[2]int{it.Season, it.Episode}] = it.State != store.Ignored
@@ -1003,50 +1107,47 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 	want := func(season, episode int) bool {
 		return kind == "movie" || all || seasons[sp.season(season, episode)]
 	}
-	pick, err := tmdb.New(cfg.TMDBKey).Details(kind, req.MediaID)
+	pick, err := tmdb.New(cfg.TMDBKey).Details(kind, tmdbID)
+	if errors.Is(err, tmdb.ErrNotFound) {
+		return store.Media{}, refuse(http.StatusNotFound, "Unable to retrieve details")
+	}
 	if err != nil {
-		s.tmdbError(w, err)
-		return
+		return store.Media{}, err
 	}
 	// Seerr refuses a request that asks for nothing new before changing
 	// anything; here that is only known for titles already in the library.
 	if len(before) > 0 && kind == "movie" && before[[2]int{0, 0}] && len(upgradeIDs) == 0 {
-		seerrError(w, http.StatusConflict, "Request for this media already exists.")
-		return
+		return store.Media{}, refuse(http.StatusConflict, requestExists)
 	}
-	if !u.Admin {
-		if msg, err := s.overQuota(u, kind, req.MediaID, all, seasons, before, len(upgradeSeasons), sp); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
-		} else if msg != "" {
-			seerrError(w, http.StatusForbidden, msg)
-			return
-		}
+	if err := s.spaceLeft(u); err != nil {
+		return store.Media{}, err
 	}
 	if len(upgradeIDs) > 0 {
 		if err := s.st.SetProfile(existing, profile); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.Media{}, err
 		}
 		if err := s.st.WantUpgrade(upgradeIDs); err != nil {
-			seerrError(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.Media{}, err
 		}
 	}
 	id, _, _, err := library.Add(cfg, s.st, kind, pick, profile, want)
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+		return store.Media{}, err
+	}
+	// Brought into the library by this request, it is the requester's,
+	// not the owner's (see store.AddMedia).
+	if existing == 0 {
+		if err := s.st.HandOver(id); err != nil {
+			s.run.Warnf("could not record who requested %s: %v", pick.Title, err)
+		}
 	}
 	m, err := s.st.Media(id)
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+		return store.Media{}, err
 	}
 	items, err := s.st.Items(id)
 	if err != nil {
-		seerrError(w, http.StatusInternalServerError, err.Error())
-		return
+		return store.Media{}, err
 	}
 	var added []store.Item
 	for _, it := range items {
@@ -1055,9 +1156,20 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 	}
 	if len(added) == 0 && len(upgradeIDs) == 0 {
-		seerrError(w, http.StatusConflict, "Request for this media already exists.")
-		return
+		return store.Media{}, refuse(http.StatusConflict, requestExists)
 	}
+	// Every season asked for is theirs too, also what of it someone else
+	// wanted first: its files count towards their space.
+	var asked []int
+	for _, it := range items {
+		if n := tvdbSeason(it); it.State != store.Ignored && want(it.Season, it.Episode) && !slices.Contains(asked, n) {
+			asked = append(asked, n)
+		}
+	}
+	if err := s.st.AddSeasonRequests(id, u.ID, asked); err != nil {
+		s.run.Warnf("could not record what %s requested of %s: %v", u.Name, m.Title, err)
+	}
+	s.spaceChanged()
 	if len(upgradeIDs) > 0 {
 		s.record(store.EventAdded, id, library.Describe(m, nil),
 			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, len(upgradeIDs)))
@@ -1080,21 +1192,49 @@ func (s *server) seerrRequest(w http.ResponseWriter, r *http.Request, u store.Us
 		s.run.Warnf("could not log the request of %s: %v", m.Title, err)
 	}
 	s.run.Wake()
-	s.writeRequest(w, http.StatusCreated, m)
+	return m, nil
 }
 
-// seerrWithdraw stops wanting what of a title is not in the library yet, and
-// stops its downloads. A title with nothing in the library is removed from
-// it, as though never requested.
+// requestExists is Seerr's answer to a request that asks for nothing new,
+// which its apps know.
+const requestExists = "Request for this media already exists."
+
+// spaceFull is the answer to a request from someone at their space limit.
+const spaceFull = "You're out of space. Remove something you asked for to make room, then ask again."
+
+// seerrWithdraw, for admins, stops wanting what of a title is not in the
+// library yet, and stops its downloads. A title with nothing in the library
+// is removed from it, as though never requested. Others may withdraw their
+// own request where someone else wants the title too (withdraw): it stays
+// for the others.
 func (s *server) seerrWithdraw(w http.ResponseWriter, r *http.Request, u store.User) {
-	if !u.Admin {
-		// Seerr lets people withdraw their own requests only while they
-		// await approval, and requests here are approved at once.
-		seerrError(w, http.StatusForbidden, "You do not have permission to delete this request.")
-		return
-	}
 	m, ok := s.requestFor(w, r)
 	if !ok {
+		return
+	}
+	if !u.Admin {
+		// Seerr lets people withdraw their own requests only while they
+		// await approval, and requests here are approved at once; what
+		// only they asked for they remove on unified's own pages instead.
+		items, err := s.st.Items(m.ID)
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		reqs, err := s.st.Requesters()
+		if err != nil {
+			seerrError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !yoursOf(viewer{User: u, Via: viaJellyfin}, reqs, m, items, nil).CanWithdraw {
+			seerrError(w, http.StatusForbidden, "You do not have permission to delete this request.")
+			return
+		}
+		if err := s.withdraw(u, m, items, reqs, store.WholeTitle); err != nil {
+			seerrFail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	items, err := s.st.Items(m.ID)
@@ -1137,6 +1277,25 @@ func (s *server) seerrWithdraw(w http.ResponseWriter, r *http.Request, u store.U
 // library, no longer wanted.
 func (s *server) seerrDeleteFiles(w http.ResponseWriter, r *http.Request, u store.User) {
 	if !u.Admin {
+		seerrError(w, http.StatusForbidden, "You do not have permission to delete media.")
+		return
+	}
+	// Deleted files are gone for good, so Jellyfin is asked again whether
+	// they are still an admin, however recently it was, and without its
+	// answer nothing is deleted.
+	u, err := s.checkUser(u)
+	switch {
+	case errors.Is(err, errUserGone):
+		seerrError(w, http.StatusUnauthorized, "Your Jellyfin account may no longer sign in here.")
+		return
+	case errors.Is(err, errCannotCheck):
+		seerrError(w, http.StatusForbidden, "Sign in again before deleting media, so that unified can check with Jellyfin that you are an admin.")
+		return
+	case err != nil:
+		s.run.Warnf("could not check with Jellyfin whether %s is still an admin: %v", u.Name, err)
+		seerrError(w, http.StatusServiceUnavailable, "unified could not check with Jellyfin that you are still an admin, so it deleted nothing. Try again later.")
+		return
+	case !u.Admin:
 		seerrError(w, http.StatusForbidden, "You do not have permission to delete media.")
 		return
 	}

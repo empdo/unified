@@ -21,7 +21,7 @@ func (r *Runner) grabByHand(g grabRequest, up bool) {
 		g.reply <- errors.New("the VPN is down, torrents are paused")
 		return
 	}
-	dl, err := r.start(g.items, g.title, g.link, g.indexer, 0)
+	dl, err := r.start(g.items, g.title, g.link, g.indexer, 0, true)
 	if err == nil {
 		r.Logf("grabbed [%d] %s (chosen by hand)", dl.ID, dl.Name)
 		r.recordDownload(store.EventGrabbed, dl.ID, dl.Name+" (chosen by hand)")
@@ -170,6 +170,28 @@ func searchDue(it store.Item, now time.Time) bool {
 	return !now.Before(it.SearchedAt.Add(wait))
 }
 
+// SetHold has the runner leave wanted items alone, not searching for them
+// nor grabbing them from feeds, while hold gives a reason, which their
+// search status shows: as for someone over their space (see server).
+func (r *Runner) SetHold(hold func(store.Item) string) { r.hold.Store(&hold) }
+
+// notHeld leaves out the items SetHold's function holds back, noting why.
+func (r *Runner) notHeld(items []store.Item) []store.Item {
+	hold := r.hold.Load()
+	if hold == nil {
+		return items
+	}
+	var out []store.Item
+	for _, it := range items {
+		if why := (*hold)(it); why != "" {
+			r.setSearch([]store.Item{it}, "notFound", why)
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
 // planSearch starts a round, in place of any still under way, of the wanted
 // items whose turn has come, or with force, all of them.
 func (r *Runner) planSearch(force bool) error {
@@ -178,7 +200,7 @@ func (r *Runner) planSearch(force bool) error {
 	if err != nil {
 		return err
 	}
-	wanted = r.settleUpgrades(wanted)
+	wanted = r.settleUpgrades(r.notHeld(wanted))
 	if len(wanted) > 0 && len(r.cfg().Indexers) == 0 {
 		r.Warnf("%d items wanted, but no indexers are configured", len(wanted))
 		r.setSearch(wanted, "notFound", "No indexers are set up")
@@ -499,7 +521,7 @@ func (r *Runner) grabFrom(m store.Media, items []store.Item, w release.Want, rel
 			continue
 		}
 		attempts++
-		dl, err := r.start(ids, c.Title, c.Link, c.Indexer, need)
+		dl, err := r.start(ids, c.Title, c.Link, c.Indexer, need, false)
 		if err != nil {
 			warnf("  skipping %s: %v", c.Title, err)
 			continue

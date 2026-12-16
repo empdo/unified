@@ -110,7 +110,7 @@ func (r *Runner) grabFromFeed(f feed) error {
 	if err != nil {
 		return err
 	}
-	for _, g := range bySeason(r.settleUpgrades(wanted)) {
+	for _, g := range bySeason(r.settleUpgrades(r.notHeld(wanted))) {
 		items, err := r.stillWanted(g.items)
 		if err != nil || len(items) == 0 {
 			continue
@@ -158,7 +158,7 @@ func (r *Runner) grabFromFeed(f feed) error {
 // same resolution and source, of a download finished lately whose items are
 // all in the library. Importing it replaces their files.
 func (r *Runner) replaceWithPropers(f feed) error {
-	dls, err := r.st.Downloads(false)
+	dls, err := r.st.FinishedSince(time.Now().Add(-properWindow))
 	if err != nil {
 		return err
 	}

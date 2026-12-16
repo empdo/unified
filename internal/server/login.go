@@ -2,7 +2,11 @@ package server
 
 // Signing in to the web UI without OIDC: with a password, kept as an
 // Argon2id hash in the database, or with none, as its owner chooses on the
-// setup page the first time unified is opened from the network.
+// setup page the first time unified is opened from the network. Later, it
+// may sign in with Jellyfin accounts instead: Jellyfin's admins get all of
+// the web UI, everyone else what a member may use of it (roles.go), and
+// the password, if kept, is the way in for scripts and for when Jellyfin is
+// down.
 
 import (
 	"crypto/sha256"
@@ -16,6 +20,7 @@ import (
 	"time"
 
 	"unified/internal/config"
+	"unified/internal/jellyfin"
 	"unified/internal/password"
 	"unified/internal/store"
 )
@@ -45,7 +50,12 @@ func privateHost(host string) bool {
 	return false
 }
 
-// requireLogin lets through who may use the web UI and its API:
+// requireLogin lets through who may use the web UI and its API, saying
+// whom a request comes from (withViewer):
+//   - signing in with Jellyfin accounts, everyone signed in with one, and
+//     with the password if one is kept (see jellyfinGate);
+//   - otherwise too, with requests on, people signed in with Jellyfin on the
+//     sign-in page, as members, beside the owner's way in (asMember);
 //   - with OIDC set up, whom it signed in;
 //   - with allow_no_password, everyone, as something in front decides;
 //   - with a password, a browser signed in with it, or a script sending it
@@ -56,37 +66,48 @@ func privateHost(host string) bool {
 func (s *server) requireLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c := s.conf.Get()
-		if c.OIDC.Enabled() {
-			if s.webUser(r) != "" {
-				next.ServeHTTP(w, r)
-				return
-			}
-			signInNeeded(w, r, "oidc", "auth/login")
-			return
-		}
-		if c.AllowNoPassword {
-			next.ServeHTTP(w, r)
-			return
-		}
 		login, err := s.st.WebLogin()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		if login.Mode == store.LoginJellyfin {
+			s.jellyfinGate(w, r, next, login)
+			return
+		}
+		if c.OIDC.Enabled() {
+			if name := s.webUser(r); name != "" {
+				next.ServeHTTP(w, withViewer(r, ownerViewer(viaOIDC, name)))
+				return
+			}
+			if s.asMember(w, r, next) {
+				return
+			}
+			signInNeeded(w, r, "oidc", "auth/login")
+			return
+		}
+		owner := withViewer(r, ownerViewer(viaNone, ""))
+		if c.AllowNoPassword {
+			next.ServeHTTP(w, owner)
+			return
+		}
 		switch login.Mode {
 		case store.LoginPassword:
+			if _, _, basic := r.BasicAuth(); !basic && !s.passwordSession(r) && s.asMember(w, r, next) {
+				return
+			}
 			if s.passwordSignedIn(w, r, login.Hash) {
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, withViewer(r, ownerViewer(viaPassword, "")))
 			}
 		case store.LoginNone:
 			if !privateHost(r.Host) {
 				notHere(w, r)
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, owner)
 		default:
 			if !s.exposed && localHost(r.Host) {
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, owner)
 				return
 			}
 			if !privateHost(r.Host) {
@@ -96,6 +117,65 @@ func (s *server) requireLogin(next http.Handler) http.Handler {
 			signInNeeded(w, r, "setup", "auth/setup")
 		}
 	})
+}
+
+// asMember lets in, as a member, someone signed in with Jellyfin on the
+// sign-in page while Jellyfin accounts are not the way in to all of
+// unified: whatever Jellyfin makes them, they may use only what members may
+// (roles.go), as the owner chose another way in for admins. It reports
+// whether it let them in; without such a sign-in it answers nothing.
+func (s *server) asMember(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
+	if s.conf.Get().JellyfinURL == "" {
+		return false
+	}
+	u, err := s.member(r)
+	if err != nil {
+		return false
+	}
+	u.Admin = false
+	next.ServeHTTP(w, withViewer(r, viewer{User: u, Via: viaJellyfin}))
+	return true
+}
+
+// jellyfinGate lets in everyone signed in with Jellyfin on the sign-in
+// page: its admins to all of the web UI, everyone else as members, with
+// what rights gives them. Without a Jellyfin sign-in, or beside a member's,
+// the password signs in, if one is kept.
+func (s *server) jellyfinGate(w http.ResponseWriter, r *http.Request, next http.Handler, login store.WebLogin) {
+	u, err := s.member(r)
+	switch {
+	case err == nil && u.Admin:
+		next.ServeHTTP(w, withViewer(r, viewer{User: u, Via: viaJellyfin}))
+		return
+	case err != nil && !errors.Is(err, errNotSignedIn) && !errors.Is(err, errUserGone):
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if login.Hash != "" {
+		_, _, basic := r.BasicAuth()
+		if basic || s.passwordSession(r) {
+			if s.passwordSignedIn(w, r, login.Hash) {
+				next.ServeHTTP(w, withViewer(r, ownerViewer(viaPassword, "")))
+			}
+			return
+		}
+	}
+	if err != nil {
+		signInNeeded(w, r, "jellyfin", "signin/")
+		return
+	}
+	// Signed in, but not as an admin.
+	next.ServeHTTP(w, withViewer(r, viewer{User: u, Via: viaJellyfin}))
+}
+
+// passwordSession reports whether a browser is signed in with the password.
+func (s *server) passwordSession(r *http.Request) bool {
+	c, err := r.Cookie(webCookie)
+	if err != nil {
+		return false
+	}
+	name, err := s.st.WebSession(c.Value)
+	return err == nil && name == store.PasswordSession
 }
 
 // signInNeeded sends someone opening the app to a page (relative to the
@@ -126,10 +206,8 @@ func notHere(w http.ResponseWriter, r *http.Request) {
 // passwordSignedIn reports whether a request is signed in with the
 // password, by its session or basic auth, and answers it when not.
 func (s *server) passwordSignedIn(w http.ResponseWriter, r *http.Request, hash string) bool {
-	if c, err := r.Cookie(webCookie); err == nil {
-		if name, err := s.st.WebSession(c.Value); err == nil && name == store.PasswordSession {
-			return true
-		}
+	if s.passwordSession(r) {
+		return true
 	}
 	_, given, ok := r.BasicAuth()
 	if !ok {
@@ -166,10 +244,68 @@ func (s *server) checkPassword(hash, given string) bool {
 	return true
 }
 
-// passwordSet reports whether the web UI signs in with a password.
+// passwordSet reports whether the web UI signs in with a password, alone
+// or beside Jellyfin accounts.
 func (s *server) passwordSet() bool {
 	login, err := s.st.WebLogin()
-	return err == nil && login.Mode == store.LoginPassword
+	return err == nil && login.Hash != "" && (login.Mode == store.LoginPassword || login.Mode == store.LoginJellyfin)
+}
+
+// passwordUsable reports whether the password sign-in page is a way in:
+// with a password, unless OIDC signs in instead, or beside Jellyfin
+// accounts.
+func (s *server) passwordUsable(login store.WebLogin) bool {
+	switch login.Mode {
+	case store.LoginPassword:
+		return !s.conf.Get().OIDC.Enabled()
+	case store.LoginJellyfin:
+		return login.Hash != ""
+	}
+	return false
+}
+
+// jellyfinSignIn reports whether the web UI signs in with Jellyfin accounts.
+func (s *server) jellyfinSignIn() bool {
+	login, err := s.st.WebLogin()
+	return err == nil && login.Mode == store.LoginJellyfin
+}
+
+// setJellyfinSignIn turns signing in with Jellyfin accounts on or off. On,
+// it needs Jellyfin to answer to jellyfin_api_key, with which unified looks
+// up people signing in with OIDC and checks on everyone signed in. Off, the
+// password, if kept, signs in alone, and without one nobody needs to.
+func (s *server) setJellyfinSignIn(on bool) error {
+	login, err := s.st.WebLogin()
+	if err != nil {
+		return err
+	}
+	if !on {
+		if login.Mode != store.LoginJellyfin {
+			return nil
+		}
+		login.Mode = store.LoginNone
+		if login.Hash != "" {
+			login.Mode = store.LoginPassword
+		}
+		return s.st.SetWebLogin(login)
+	}
+	c := s.conf.Get()
+	if c.JellyfinURL == "" || c.JellyfinAPIKey == "" {
+		return errors.New("set the Jellyfin address and an API key first, under Jellyfin")
+	}
+	jf := jellyfin.New(c.JellyfinURL)
+	if _, _, err := jf.ServerInfo(c.JellyfinAPIKey); err != nil {
+		if errors.Is(err, jellyfin.ErrDenied) {
+			return errors.New("Jellyfin refused the API key; check it under Jellyfin")
+		}
+		return fmt.Errorf("could not reach Jellyfin at %s: %w", c.JellyfinURL, err)
+	}
+	if login.Mode == store.LoginPassword || login.Mode == store.LoginJellyfin {
+		login.Mode = store.LoginJellyfin
+	} else {
+		login = store.WebLogin{Mode: store.LoginJellyfin}
+	}
+	return s.st.SetWebLogin(login)
 }
 
 // setPassword makes a new password the web UI's, or with "" none, signing
@@ -191,6 +327,10 @@ func (s *server) storePassword(pw string) error {
 			return err
 		}
 		login = store.WebLogin{Mode: store.LoginPassword, Hash: hash}
+	}
+	// Beside Jellyfin accounts, the password is only kept or dropped.
+	if s.jellyfinSignIn() {
+		login.Mode = store.LoginJellyfin
 	}
 	if err := s.st.SetWebLogin(login); err != nil {
 		return err
@@ -315,14 +455,14 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 // passwordPage asks for the password.
 func (s *server) passwordPage(w http.ResponseWriter, r *http.Request) {
 	login, err := s.st.WebLogin()
-	if err != nil || login.Mode != store.LoginPassword || s.conf.Get().OIDC.Enabled() {
+	if err != nil || !s.passwordUsable(login) {
 		backToApp(w)
 		return
 	}
-	passwordForm(w, http.StatusOK, "")
+	s.passwordForm(w, http.StatusOK, "")
 }
 
-func passwordForm(w http.ResponseWriter, code int, problem string) {
+func (s *server) passwordForm(w http.ResponseWriter, code int, problem string) {
 	body := ""
 	if problem != "" {
 		body += `<p class="problem">` + html.EscapeString(problem) + `</p>`
@@ -331,42 +471,45 @@ func passwordForm(w http.ResponseWriter, code int, problem string) {
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button>Sign in</button>
 </form>`
+	// Someone who only asks for things to watch has no password, but a
+	// Jellyfin account, which the sign-in page signs in with.
+	if s.jellyfinSignIn() {
+		body += `<p class="muted"><a href="../signin/">Sign in with your Jellyfin account instead</a>.</p>`
+	} else if s.conf.Get().JellyfinURL != "" {
+		body += `<p class="muted">Here to ask for something to watch? <a href="../signin/">Sign in with your Jellyfin account</a>.</p>`
+	}
 	page(w, code, "Sign in to unified", body)
 }
 
 // signIn checks the password from the sign-in page.
 func (s *server) signIn(w http.ResponseWriter, r *http.Request) {
 	login, err := s.st.WebLogin()
-	if err != nil || login.Mode != store.LoginPassword || s.conf.Get().OIDC.Enabled() {
+	if err != nil || !s.passwordUsable(login) {
 		backToApp(w)
 		return
 	}
 	if ok, wait := s.guesses.try(r); !ok {
 		w.Header().Set("Retry-After", retryAfter(wait))
-		passwordForm(w, http.StatusTooManyRequests, tooManyGuesses(wait))
+		s.passwordForm(w, http.StatusTooManyRequests, tooManyGuesses(wait))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<14)
 	if err := r.ParseForm(); err != nil || !s.checkPassword(login.Hash, r.PostForm.Get("password")) {
-		passwordForm(w, http.StatusUnauthorized, "Wrong password.")
+		s.passwordForm(w, http.StatusUnauthorized, "Wrong password.")
 		return
 	}
 	s.guesses.refund(r)
 	if err := s.startWebSession(w, r, store.PasswordSession); err != nil {
-		passwordForm(w, http.StatusInternalServerError, err.Error())
+		s.passwordForm(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	backToApp(w)
 }
 
-// signOut ends a browser's session, whether OIDC or the password began it.
+// signOut ends a browser's sessions, whether OIDC, the password or
+// Jellyfin began them.
 func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(webCookie); err == nil {
-		if err := s.st.RemoveWebSession(c.Value); err != nil {
-			s.run.Warnf("could not end a web session: %v", err)
-		}
-	}
-	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: "", Path: "/", MaxAge: -1})
+	s.endSessions(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -383,7 +526,7 @@ func (s *server) adoptConfigPassword() error {
 	if err != nil {
 		return err
 	}
-	if login.Mode != store.LoginPassword || !s.checkPassword(login.Hash, c.Password) {
+	if login.Hash == "" || !s.checkPassword(login.Hash, c.Password) {
 		if err := s.storePassword(c.Password); err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -118,12 +119,17 @@ type Config struct {
 	// or "tvdb", as with Jellyfin's TheTVDB plugin. They differ for much
 	// anime, which TMDB keeps in one long season and TVDB splits.
 	EpisodeNumbering string `toml:"episode_numbering"`
+	// unified's address as Jellyfin and its apps reach it, such as
+	// "http://192.168.1.10:8080". When set, a movie or episode that is
+	// downloading shows in Jellyfin at once, as a .strm file with a link to
+	// play it while it downloads, until the real file takes its place.
+	// Empty: no .strm files.
+	StrmURL string `toml:"strm_url"`
 	// How folders and files in the library are named; see Naming.
 	Naming Naming `toml:"naming"`
 	// Sign in to the web UI with an OpenID Connect provider; when set up,
 	// it replaces the password.
 	OIDC      OIDC      `toml:"oidc"`
-	Requests  Requests  `toml:"requests"`
 	Subtitles Subtitles `toml:"subtitles"`
 	Quality   Quality   `toml:"quality"`
 	// Quality profiles a movie or show can have, the first the default.
@@ -150,8 +156,6 @@ var defaults = map[string]func(*Config){
 	"max_active_seeds":     func(c *Config) { c.MaxActiveSeeds = 3 },
 	"max_connections":      func(c *Config) { c.MaxConnections = 200 },
 	"jellyfin_url":         func(c *Config) { c.JellyfinURL = DefaultJellyfinURL },
-	"requests.movie_days":  func(c *Config) { c.Requests.MovieDays = DefaultQuotaDays },
-	"requests.season_days": func(c *Config) { c.Requests.SeasonDays = DefaultQuotaDays },
 	"subtitles.languages":  func(c *Config) { c.Subtitles.Languages = []string{"sv", "en"} },
 	"quality.avoid_dubbed": func(c *Config) { c.Quality.AvoidDubbed = true },
 }
@@ -159,22 +163,6 @@ var defaults = map[string]func(*Config){
 // DefaultJellyfinURL is Jellyfin's address in a Docker network where it runs
 // as a container named jellyfin.
 const DefaultJellyfinURL = "http://jellyfin:8096"
-
-// DefaultQuotaDays is how many days back a request quota counts requests.
-const DefaultQuotaDays = 7
-
-// Requests is how much each person who requests through the Seerr API may
-// request, as Seerr's request limits. They apply to everyone without limits
-// of their own, but never to Jellyfin admins.
-type Requests struct {
-	// Movies a person may request within MovieDays days; 0 is no limit.
-	MovieLimit int `toml:"movie_limit"`
-	MovieDays  int `toml:"movie_days"`
-	// Seasons of shows a person may request within SeasonDays days; 0 is no
-	// limit.
-	SeasonLimit int `toml:"season_limit"`
-	SeasonDays  int `toml:"season_days"`
-}
 
 // OIDC is an OpenID Connect provider for signing in to the web UI, such as
 // Pocket ID, Authelia, Authentik or Keycloak.
@@ -189,6 +177,14 @@ type OIDC struct {
 	// Who may sign in, by email or user name. Empty: anyone the provider
 	// signs in for this client.
 	Users []string `toml:"users"`
+	// The provider's name on the sign-in page, as in "Sign in with Pocket
+	// ID". Optional; empty says "single sign-on".
+	Name string `toml:"name"`
+	// With Jellyfin accounts, the Jellyfin account a provider's user name
+	// signs in as, where the two differ, regardless of case. A Jellyfin
+	// account named here is reached only from the names that point at it.
+	// Everyone else signs in as the Jellyfin account of their own name.
+	JellyfinNames map[string]string `toml:"jellyfin_names"`
 }
 
 // Subtitles is which subtitles to find for what is in the library, and the
@@ -561,6 +557,12 @@ jellyfin_api_key = ""
 # episodes by default, or "tvdb" (Show - S02E01), as with Jellyfin's TheTVDB
 # plugin. They differ for much anime, which TMDB keeps in one long season.
 episode_numbering = "tmdb"
+# unified's address as Jellyfin and its apps reach it, such as
+# "http://192.168.1.10:8080". When set, what is downloading shows in Jellyfin
+# at once and can be played there while it downloads (as a .strm file, until
+# the real file takes its place). Apps often open the address themselves, so
+# it must work from them too, not only from Jellyfin. Empty turns it off.
+strm_url = ""
 
 # How library folders and files are named, of {Title}, {Year}, {Season},
 # {Episode}, {Season:00}, {Episode:00}, {EpisodeTitle}, {Quality},
@@ -577,7 +579,8 @@ movie_file    = "{Title} ({Year})"
 # Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
 # Authentik, Keycloak...) instead of the password, which then no longer works.
 # Register unified with the provider as a confidential client with the
-# redirect URI https://<unified's address>/auth/callback.
+# redirect URI https://<unified's address>/auth/callback. Also set under
+# Settings → Login in the web UI.
 [oidc]
 issuer        = ""   # e.g. "https://id.example.com"
 client_id     = ""
@@ -587,16 +590,14 @@ client_secret = ""
 users         = []
 # Only needed if unified can't tell its own address, e.g. behind some proxies.
 # redirect_url = "https://unified.example.com/auth/callback"
-
-# How much each person requesting through the Seerr API may request: at most
-# this many movies, and this many seasons of shows, within this many days. 0
-# is no limit. Jellyfin admins have none, and each person can be given limits
-# of their own in the settings.
-[requests]
-movie_limit  = 0
-movie_days   = 7
-season_limit = 0
-season_days  = 7
+# Optional: the provider's name on the sign-in page ("Sign in with Pocket ID").
+# name = "Pocket ID"
+# With Jellyfin accounts, people sign in as the Jellyfin account of their
+# provider user name. Where the two differ, match them here (also under
+# Settings → Login); a Jellyfin account listed here is then reached only from
+# the names matched to it.
+# [oidc.jellyfin_names]
+# "emil.e" = "Emil"
 
 # Subtitles for what is in the library, in these languages (ISO 639-1 codes,
 # e.g. ["sv", "en"]). Found on OpenSubtitles.com, which needs an API key (a
@@ -771,20 +772,9 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("naming.%s is a name, without / or ..", name)
 		}
 	}
-	for name, v := range map[string]int{
-		"requests.movie_limit": c.Requests.MovieLimit, "requests.movie_days": c.Requests.MovieDays,
-		"requests.season_limit": c.Requests.SeasonLimit, "requests.season_days": c.Requests.SeasonDays,
-	} {
-		if v < 0 {
-			return fmt.Errorf("%s cannot be negative", name)
-		}
-	}
-	// A window of no days would count nothing.
-	if c.Requests.MovieDays == 0 {
-		c.Requests.MovieDays = DefaultQuotaDays
-	}
-	if c.Requests.SeasonDays == 0 {
-		c.Requests.SeasonDays = DefaultQuotaDays
+	c.StrmURL = strings.TrimRight(strings.TrimSpace(c.StrmURL), "/")
+	if c.StrmURL != "" && !strings.HasPrefix(c.StrmURL, "http://") && !strings.HasPrefix(c.StrmURL, "https://") {
+		return fmt.Errorf("strm_url must start with http:// or https://")
 	}
 	switch c.EpisodeNumbering {
 	case "":
@@ -822,6 +812,18 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("seerr_origins: %w", err)
 		}
 		c.SeerrOrigins[i] = canon
+	}
+	// Matched regardless of case, so one name listed twice would match by chance.
+	names := map[string]bool{}
+	for from, to := range c.OIDC.JellyfinNames {
+		key := strings.ToLower(strings.TrimSpace(from))
+		switch {
+		case key == "" || strings.TrimSpace(to) == "":
+			return fmt.Errorf("[oidc.jellyfin_names]: every line needs a user name and a Jellyfin account")
+		case names[key]:
+			return fmt.Errorf("[oidc.jellyfin_names]: %q is listed twice", from)
+		}
+		names[key] = true
 	}
 	if len(c.Quality.Resolutions) == 0 {
 		c.Quality.Resolutions = []string{"1080p", "720p"}
@@ -900,6 +902,7 @@ func (c *Config) clone() *Config {
 	n.Indexers = slices.Clone(c.Indexers)
 	n.Quality.PreferLanguages = slices.Clone(c.Quality.PreferLanguages)
 	n.OIDC.Users = slices.Clone(c.OIDC.Users)
+	n.OIDC.JellyfinNames = maps.Clone(c.OIDC.JellyfinNames)
 	n.SeerrOrigins = slices.Clone(c.SeerrOrigins)
 	n.Profiles = slices.Clone(c.Profiles)
 	for i := range n.Profiles {

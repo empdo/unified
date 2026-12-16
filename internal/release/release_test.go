@@ -464,3 +464,50 @@ func TestAbsoluteNumbering(t *testing.T) {
 		t.Error("matched by absolute number without one")
 	}
 }
+
+func TestRankStrictOrder(t *testing.T) {
+	q := config.Quality{
+		Resolutions: []string{"2160p", "1080p"}, PreferCodecs: []string{"x265"}, MinSeeders: 1,
+		PreferLanguages: []string{"sv"}, AvoidDubbed: true, AllowUnverified4K: true,
+	}
+	for _, tt := range []struct {
+		name         string
+		first, later string
+	}{
+		{"codec, HDR and PROPER do not beat a native 4K",
+			"Film.2020.2160p.AMZN.WEB-DL.x264-NATIVE",
+			"Film.2020.PROPER.2160p.WEB-DL.HDR.x265-STACKED"},
+		{"native 4K and codec do not beat a preferred language",
+			"Film.2020.NORDiC.2160p.WEB-DL.x264-LANG",
+			"Film.2020.2160p.AMZN.WEB-DL.x265-NATIVE"},
+		{"a dub comes last even in the best resolution",
+			"Film.2020.1080p.WEB-DL.x264-PLAIN",
+			"Film.2020.DUBBED.2160p.AMZN.WEB-DL.HDR.x265-DUB"},
+		{"codec beats HDR, PROPER and seeders",
+			"Film.2020.1080p.WEB-DL.x265-CODEC",
+			"Film.2020.PROPER.1080p.WEB-DL.HDR.x264-REST"},
+		{"HDR beats PROPER and seeders",
+			"Film.2020.1080p.WEB-DL.HDR.x264-HDR",
+			"Film.2020.PROPER.1080p.WEB-DL.x264-REST"},
+		{"PROPER beats seeders",
+			"Film.2020.PROPER.1080p.WEB-DL.x264-PROPER",
+			"Film.2020.1080p.WEB-DL.x264-REST"},
+	} {
+		// The better release has the fewest seeders, so only the order
+		// of the rules can put it first.
+		rels := []torznab.Release{{Title: tt.later, Seeders: 9999, Size: gb}, {Title: tt.first, Seeders: 1, Size: gb}}
+		got := Rank(q, Want{Title: "Film", Year: 2020}, rels, nil)
+		if got[0].Title != tt.first || got[0].Reject != "" || got[1].Reject != "" {
+			t.Errorf("%s: got %q first (%q, %q), want %q", tt.name, got[0].Title, got[0].Reject, got[1].Reject, tt.first)
+		}
+	}
+
+	// Seeders break a tie.
+	got := Rank(q, Want{Title: "Film", Year: 2020}, []torznab.Release{
+		{Title: "Film.2020.1080p.WEB-DL.x264-FEW", Seeders: 10, Size: gb},
+		{Title: "Film.2020.1080p.WEB-DL.x264-MANY", Seeders: 300, Size: gb},
+	}, nil)
+	if got[0].Info.Group != "MANY" {
+		t.Errorf("seeders did not break the tie: %s first", got[0].Info.Group)
+	}
+}

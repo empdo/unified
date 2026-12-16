@@ -2,20 +2,32 @@ import { useState, type ReactNode } from 'react'
 
 // The building blocks every settings tab is made of.
 
-export function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+export function Section(props: { title: string; hint?: ReactNode; more?: ReactNode; children: ReactNode }) {
+  const { title, hint, more, children } = props
   return (
     <section className="panel">
       <h2>{title}</h2>
       {hint && <p className="muted small">{hint}</p>}
+      {more && <More>{more}</More>}
       {children}
     </section>
   )
 }
 
+/** The rest of an explanation, behind one line that says what it is. */
+export function More({ children }: { children: ReactNode }) {
+  return (
+    <details className="more">
+      <summary>How this works</summary>
+      <div className="small muted">{children}</div>
+    </details>
+  )
+}
+
 /** A labelled control. Use group for several controls, since a <label>
  * forwards clicks on its text to the first control inside it. */
-export function Field(props: { label: string; help?: ReactNode; group?: boolean; children: ReactNode }) {
-  const { label, help, group, children } = props
+export function Field(props: { label: string; help?: ReactNode; more?: ReactNode; group?: boolean; children: ReactNode }) {
+  const { label, help, more, group, children } = props
   const body = (
     <>
       <span className="field-label">{label}</span>
@@ -23,13 +35,23 @@ export function Field(props: { label: string; help?: ReactNode; group?: boolean;
       {help && <span className="muted small">{help}</span>}
     </>
   )
-  return group ? (
-    <div className="field" role="group" aria-label={label}>
-      {body}
-    </div>
-  ) : (
-    <label className="field">{body}</label>
-  )
+  // The explanation stays outside the <label>, which would pass clicks on it to the control.
+  const extra = more && <More>{more}</More>
+  if (group)
+    return (
+      <div className="field" role="group" aria-label={label}>
+        {body}
+        {extra}
+      </div>
+    )
+  if (extra)
+    return (
+      <div className="field">
+        <label className="field">{body}</label>
+        {extra}
+      </div>
+    )
+  return <label className="field">{body}</label>
 }
 
 export function SecretInput(props: { label: string; value: string; onChange: (v: string) => void }) {

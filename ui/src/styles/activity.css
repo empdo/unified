@@ -1,0 +1,217 @@
+/* Activity: what runs now, the history, the blocklist and the log, under one heading. */
+
+.activity-summary { font-variant-numeric: tabular-nums; }
+.activity-summary .vpn-alarm { color: var(--failed); font-weight: 700; }
+.activity-summary .vpn-none { color: var(--warn-text); font-weight: 600; }
+.activity-search .error-text { max-width: 32ch; }
+
+/* The views, as pills under the head; the view's content keeps its distance. */
+.activity-views { margin: 0 0 24px; }
+.activity-views .count-pending { min-width: 2ch; }
+.activity-view > :first-child { margin-top: 0; }
+.section-intro { margin: -4px 0 14px; font-size: 14px; color: var(--muted); max-width: 70ch; }
+.measure { max-width: 70ch; }
+
+/* The machinery in one quiet line. */
+.wire {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  margin: 0 0 28px;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.wire > span { display: inline-flex; align-items: center; }
+.wire-vpn { gap: 6px; }
+.wire > span + span::before { content: "·"; margin: 0 10px; color: var(--line-strong); }
+.wire-vpn svg { color: var(--imported); }
+.wire-rates { font-weight: 600; }
+.wire-rates.moving { color: var(--downloading); gap: 12px; }
+.wire-rates > span { display: inline-flex; align-items: center; gap: 3px; }
+/* Room for "118.4 MB/s", so the line after the rates holds still as they change every few seconds. */
+.wire-rates.moving > span { min-width: calc(10ch + 18px); }
+
+/*
+ * What runs, coming in as the view opens (data-enter, Downloads.tsx): the
+ * machinery line, then the downloads, the queue and the seeds as one wave
+ * down the page. Rows arriving later come in on their own (data-settled).
+ */
+.activity-now[data-enter] .downloads > * { --d0: 40ms; --rise: 12px; }
+.activity-now[data-enter] [aria-labelledby="queued-title"] .rows > * { --d0: 130ms; --rise: 6px; }
+.activity-now[data-enter] [aria-labelledby="seeding-title"] .rows > * { --d0: 190ms; --rise: 6px; }
+
+/* History: each day comes in after the one above it (.stagger on .history). */
+.history.stagger > * { --rise: 8px; }
+
+/* Running downloads: one card each. */
+.downloads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.dl {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dl p { margin: 0; }
+.dl-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.dl-what { flex: 1 1 18rem; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.dl-what h3 { overflow-wrap: anywhere; }
+.dl-release { color: var(--muted); font-size: 13px; }
+.dl-actions { flex: none; }
+.dl-actions .button[aria-expanded="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.dl-meta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dl-stuck { font-size: 14px; color: var(--warn-text); background: var(--warn-bg); border-radius: var(--radius-sm); padding: 8px 12px; max-width: 70ch; }
+.stream-links { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.stream-links p { margin: 0; max-width: 70ch; }
+.stream-links .list { background: var(--bg); }
+.list li.stream-file { flex-wrap: wrap; }
+.stream-what { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.stream-url { flex: 2 1 240px; min-width: 0; font-family: var(--mono); font-size: 12px; }
+
+/* Rows of the queue, the seeds and the retired: the title, then the release on its own line. */
+.list li.row { flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 8px 14px; }
+.row-pos { flex: none; width: 28px; font: 800 20px/1 var(--display); color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+.row-main { flex: 1 1 16rem; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row-title { font: 700 16px/1.3 var(--serif); overflow-wrap: anywhere; }
+.row-release { color: var(--muted); font-size: 13px; }
+.row-facts { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-left: auto; }
+
+/* History */
+
+.history-filters { margin: 0 0 24px; }
+/* The filters sit under the view pills, a size smaller. */
+.history-filters .pill { min-height: 34px; padding: 0 13px; font-size: 13px; }
+@media (pointer: coarse) {
+  .history-filters .pill { min-height: 44px; }
+}
+.history-scope { margin: -8px 0 20px; }
+.history { display: flex; flex-direction: column; gap: 24px; }
+.history > section.history-day { margin: 0; }
+.history-day > .history-date { margin: 0 0 8px; padding: 0; border: none; }
+.list li.history-event { flex-wrap: wrap; justify-content: flex-start; align-items: flex-start; gap: 6px 14px; }
+.history-when { flex: none; display: flex; align-items: center; gap: 12px; width: 12.5rem; }
+.history-time { width: 42px; flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.history-what { flex: 1 1 18rem; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding-top: 1px; }
+.history-title { font: 700 16px/1.3 var(--serif); overflow-wrap: anywhere; }
+a.history-title { color: var(--text); }
+.history-detail { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.media-history { margin-top: 36px; }
+.media-history .history-day > .history-date { margin-bottom: 8px; }
+
+/* A grab and fail loop, as one row that opens to the attempts. */
+.history-loop-summary { font-size: 14px; }
+.history-loop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 0 -8px; }
+.chevron { transition: transform 0.18s ease-out; }
+.chevron.open { transform: rotate(180deg); }
+.attempts {
+  margin: 8px 0 2px;
+  padding: 2px 0 2px 14px;
+  border-left: 2px dashed color-mix(in srgb, var(--failed) 45%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.attempts ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.list .attempts li { display: flex; flex-wrap: nowrap; justify-content: flex-start; gap: 12px; align-items: baseline; min-width: 0; padding: 0; border: none; }
+.attempts p { margin: 0; }
+.attempt-what { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.attempts .release-name { font-size: 13px; }
+
+/* Blocklist */
+
+.block-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 14px; }
+.block-filter { flex: 0 1 26rem; min-width: 0; display: flex; }
+.block-filter input { width: 100%; }
+.block-none { padding: 16px 0; }
+.list li.block {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "pick name allow" ". facts allow";
+  align-items: center;
+  gap: 2px 12px;
+  padding: 10px 8px 10px 16px;
+}
+.list li.block.selected { background: var(--surface-2); }
+.block input[type="checkbox"] { grid-area: pick; width: 18px; height: 18px; margin: 0; }
+.block-name { grid-area: name; cursor: pointer; }
+.block-facts { grid-area: facts; }
+.block .button { grid-area: allow; }
+.block-more { margin-top: 12px; }
+
+/* Log */
+
+.log {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: 12.5px/1.55 var(--mono);
+}
+.log li { display: flex; gap: 14px; padding: 3px 16px; }
+.log li:nth-child(even) { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
+.log-time { flex: none; color: var(--muted); }
+.log-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Seed ratio rings */
+
+.ring { width: 40px; height: 40px; flex: none; }
+.ring-track { fill: none; stroke: var(--surface-2); stroke-width: 4; }
+.ring-fill { fill: none; stroke: var(--imported); stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray 0.6s ease; }
+.ring-paused .ring-fill { stroke: var(--line-strong); }
+.ring-text { font: 700 semi-condensed 11px var(--narrow); fill: var(--text); font-variant-numeric: tabular-nums; }
+.ring-done .ring-fill { stroke: var(--imported); }
+.ring-check { fill: none; stroke: var(--imported); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.seed-what { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+/* A rubber stamp, pressed on as a seed retires. */
+.stamp {
+  font: 800 14px var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  border: 2.5px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 8px;
+  transform: rotate(-6deg);
+  animation: stamp 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+@keyframes stamp {
+  from { opacity: 0; transform: rotate(-14deg) scale(2.2); }
+  to { opacity: 1; transform: rotate(-6deg) scale(1); }
+}
+.seed-retired-now .ring-check { stroke-dasharray: 24; animation: check 0.5s 0.2s ease-out both; }
+@keyframes check { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .stamp, .seed-retired-now .ring-check { animation: none; }
+  .ring-fill, .chevron { transition: none; }
+}
+
+@media (max-width: 720px) {
+  .activity-search { width: 100%; }
+  .activity-views { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 20px; padding: 0 16px; }
+  .activity-views::-webkit-scrollbar { display: none; }
+  .activity-views .pill { flex: none; }
+  .history-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 18px; padding: 0 16px; }
+  .history-filters::-webkit-scrollbar { display: none; }
+  .history-filters .pill { flex: none; }
+  .wire { margin-bottom: 22px; gap: 4px 16px; }
+  .wire > span + span::before { content: none; }
+  .queue-row .row-side { padding-left: 42px; }
+  .dl { padding: 12px 14px 14px; }
+  .dl-actions { width: 100%; }
+  .dl-actions > .button.quiet:first-child, .queue-row .row-side .button.quiet { margin-left: -8px; }
+  .history-when { width: auto; }
+  .list li.history-event { padding: 12px 14px; }
+  .row-side { margin-left: 0; }
+  .block-filter { flex-basis: 100%; }
+  .list li.block { grid-template-areas: "pick name name" ". facts allow"; padding: 8px 12px 8px 14px; align-items: start; }
+  .block input[type="checkbox"] { margin-top: 1px; }
+  .block .button { align-self: center; }
+}

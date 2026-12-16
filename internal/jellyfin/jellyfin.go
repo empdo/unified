@@ -1,5 +1,6 @@
 // Package jellyfin signs users in against a Jellyfin server, as Seerr does:
-// with a user name and password, or with Quick Connect.
+// with a user name and password, or with Quick Connect. It also looks them
+// up again, to tell whether they may still sign in.
 package jellyfin
 
 import (
@@ -7,14 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
 
 // ErrDenied is a sign-in Jellyfin refused: a wrong password, or a Quick
-// Connect code nobody approved.
+// Connect code nobody approved. It is also a token or API key it refused.
 var ErrDenied = errors.New("jellyfin refused the sign-in")
+
+// ErrNotFound is what Jellyfin answers for something it does not have, such
+// as a user who was deleted.
+var ErrNotFound = errors.New("jellyfin: not found")
 
 type Client struct {
 	Base string
@@ -25,11 +32,15 @@ func New(base string) *Client {
 	return &Client{Base: strings.TrimRight(base, "/"), HTTP: &http.Client{Timeout: 15 * time.Second}}
 }
 
-// User is who signed in.
+// User is who signed in, or was looked up.
 type User struct {
-	ID    string
-	Name  string
-	Admin bool
+	ID       string
+	Name     string
+	Admin    bool
+	Disabled bool
+	// Token is the session a sign-in opened in Jellyfin, which SignOut
+	// ends; "" for a user looked up.
+	Token string
 }
 
 // authHeader identifies unified to Jellyfin as a client device, with the
@@ -64,36 +75,139 @@ func (c *Client) do(method, path, token string, body, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	// Errors name the path without its query, which may hold a secret.
+	where, _, _ := strings.Cut(path, "?")
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ErrDenied
+	case resp.StatusCode == http.StatusNotFound:
+		return fmt.Errorf("%w: %s", ErrNotFound, where)
 	case resp.StatusCode >= 300:
-		return fmt.Errorf("jellyfin: %s for %s", resp.Status, path)
+		return fmt.Errorf("jellyfin: %s for %s", resp.Status, where)
 	case out == nil:
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-type authResult struct {
-	User struct {
-		ID     string `json:"Id"`
-		Name   string `json:"Name"`
-		Policy struct {
-			IsAdministrator bool `json:"IsAdministrator"`
-		} `json:"Policy"`
-	} `json:"User"`
-	AccessToken string `json:"AccessToken"`
+// PublicUser is someone Jellyfin shows on its login screen: every user not
+// hidden from it ("Hide this user from login screens").
+type PublicUser struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// They have a profile picture.
+	HasImage bool `json:"hasImage"`
 }
 
-// finish turns a sign-in into its user, and signs the session it opened
-// out again: unified only needs to know who it is, and this keeps a stale
-// "unified" device from piling up in Jellyfin's list of sessions.
-func (c *Client) finish(r authResult) User {
-	if r.AccessToken != "" {
-		c.post("/Sessions/Logout", r.AccessToken, nil, nil)
+// PublicUsers lists the users Jellyfin shows on its login screen, which
+// needs no sign-in.
+func (c *Client) PublicUsers() ([]PublicUser, error) {
+	var list []struct {
+		ID              string `json:"Id"`
+		Name            string `json:"Name"`
+		PrimaryImageTag string `json:"PrimaryImageTag"`
 	}
-	return User{ID: r.User.ID, Name: r.User.Name, Admin: r.User.Policy.IsAdministrator}
+	if err := c.do("GET", "/Users/Public", "", nil, &list); err != nil {
+		return nil, err
+	}
+	out := []PublicUser{}
+	for _, u := range list {
+		out = append(out, PublicUser{ID: u.ID, Name: u.Name, HasImage: u.PrimaryImageTag != ""})
+	}
+	return out, nil
+}
+
+// UserImage fetches a user's profile picture, at most size pixels wide, as
+// its bytes and media type.
+func (c *Client) UserImage(id string, size int) ([]byte, string, error) {
+	req, err := http.NewRequest("GET", fmt.Sprintf("%s/Users/%s/Images/Primary?fillWidth=%d&fillHeight=%d&quality=90", c.Base, url.PathEscape(id), size, size), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", authHeader(""))
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, "", fmt.Errorf("%w: picture of %s", ErrNotFound, id)
+	case resp.StatusCode >= 300:
+		return nil, "", fmt.Errorf("jellyfin: %s for the picture of %s", resp.Status, id)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	return b, resp.Header.Get("Content-Type"), err
+}
+
+// userDTO is a user as Jellyfin's API gives one.
+type userDTO struct {
+	ID     string `json:"Id"`
+	Name   string `json:"Name"`
+	Policy struct {
+		IsAdministrator bool `json:"IsAdministrator"`
+		IsDisabled      bool `json:"IsDisabled"`
+	} `json:"Policy"`
+}
+
+func (d userDTO) user() User {
+	return User{ID: d.ID, Name: d.Name, Admin: d.Policy.IsAdministrator, Disabled: d.Policy.IsDisabled}
+}
+
+type authResult struct {
+	User        userDTO `json:"User"`
+	AccessToken string  `json:"AccessToken"`
+}
+
+// finish turns a sign-in into its user, with the token of the session it
+// opened. Every sign-in comes from the same device, and Jellyfin ends the
+// session a user's last sign-in from it opened, so unified never has more
+// than one per user in Jellyfin's list of devices.
+func (c *Client) finish(r authResult) User {
+	u := r.User.user()
+	u.Token = r.AccessToken
+	return u
+}
+
+// SignOut ends the session a sign-in opened.
+func (c *Client) SignOut(token string) error {
+	return c.post("/Sessions/Logout", token, nil, nil)
+}
+
+// Me looks up whose session a token is. It returns ErrDenied when the
+// session was signed out, or its user deleted or disabled.
+func (c *Client) Me(token string) (User, error) {
+	var d userDTO
+	if err := c.do("GET", "/Users/Me", token, nil, &d); err != nil {
+		return User{}, err
+	}
+	return d.user(), nil
+}
+
+// UserByID looks up a user with an API key. It returns ErrNotFound when
+// there is no such user, and ErrDenied when Jellyfin refuses the key.
+func (c *Client) UserByID(apiKey, id string) (User, error) {
+	var d userDTO
+	if err := c.do("GET", "/Users/"+url.PathEscape(id), apiKey, nil, &d); err != nil {
+		return User{}, err
+	}
+	return d.user(), nil
+}
+
+// UserByName looks up a user by name, as Jellyfin compares names: without
+// regard to case. It returns ErrNotFound when there is no such user, and
+// ErrDenied when Jellyfin refuses the key.
+func (c *Client) UserByName(apiKey, name string) (User, error) {
+	var list []userDTO
+	if err := c.do("GET", "/Users", apiKey, nil, &list); err != nil {
+		return User{}, err
+	}
+	for _, d := range list {
+		if strings.EqualFold(d.Name, name) {
+			return d.user(), nil
+		}
+	}
+	return User{}, fmt.Errorf("%w: no user named %s", ErrNotFound, name)
 }
 
 // SignIn checks a user name and password.
@@ -120,8 +234,20 @@ func (c *Client) QuickConnect() (code, secret string, err error) {
 }
 
 // QuickConnectUser finishes a Quick Connect sign-in once its code is
-// approved; before that it returns ErrDenied.
+// approved; before that it returns ErrDenied, and for a code Jellyfin no
+// longer knows (it keeps them for minutes) ErrNotFound. It asks first, as
+// Jellyfin's own apps do: signing in with a code not yet approved is "not
+// found" too in newer versions of Jellyfin.
 func (c *Client) QuickConnectUser(secret string) (User, error) {
+	var state struct {
+		Authenticated bool `json:"Authenticated"`
+	}
+	if err := c.do("GET", "/QuickConnect/Connect?Secret="+url.QueryEscape(secret), "", nil, &state); err != nil {
+		return User{}, err
+	}
+	if !state.Authenticated {
+		return User{}, ErrDenied
+	}
 	var r authResult
 	if err := c.post("/Users/AuthenticateWithQuickConnect", "", map[string]string{"Secret": secret}, &r); err != nil {
 		return User{}, err

@@ -17,6 +17,7 @@ const (
 	EventRemoved   = "removed"   // removed from the library
 	EventSeeded    = "seeded"    // stopped seeding at the seed ratio
 	EventSubtitle  = "subtitle"  // a subtitle was downloaded
+	EventWithdrawn = "withdrawn" // someone took back their request, which others still want
 )
 
 // Event is one entry of the history.

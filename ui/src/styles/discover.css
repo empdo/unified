@@ -1,0 +1,62 @@
+/* Discover and calendar. */
+
+/* Discover: one row of filters under the page head, then a grid of posters. */
+.discover-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 20px; }
+.discover-controls .pills + .pills { padding-left: 24px; border-left: 1px solid var(--line); }
+.pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 28px 0; }
+.pager .button { gap: 6px; }
+
+.disc-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 24px 16px; }
+.disc-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.disc-poster .poster { width: 100%; box-shadow: var(--shadow-poster-sm); transition: translate var(--dur-base) var(--ease-out), rotate var(--dur-base) var(--ease-out), box-shadow var(--dur-base) ease; }
+/* A poster picked up from the pile: it lifts under the pointer. */
+@media (hover: hover) and (pointer: fine) {
+  .disc-card:hover .disc-poster .poster { translate: 0 -4px; rotate: -1deg; box-shadow: var(--shadow-poster); }
+}
+/* A page of posters is dealt onto the table (.stagger): a longer lift than lists, as posters are larger. */
+.disc-grid.stagger > * { --rise: 16px; }
+.calendar.stagger > * { --rise: 8px; }
+.disc-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.disc-title { font: 700 16px/1.25 var(--serif); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.disc-meta { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.disc-body .tk { margin-top: 4px; }
+.disc-add { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; margin-top: 4px; }
+.disc-add select { width: 100%; min-width: 0; font-size: 13px; }
+.disc-add .button { align-self: flex-start; gap: 4px; }
+
+/* Lists you follow */
+.lists-intro { max-width: 70ch; margin: 0 0 24px; }
+.list li.watchlist { flex-wrap: wrap; padding: 14px 16px; }
+.watchlist-body { flex: 1 1 18rem; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.watchlist-name { font: 700 17px/1.25 var(--serif); overflow-wrap: anywhere; }
+.add-list { margin-top: 32px; max-width: 760px; }
+
+/* Calendar: a day at a time, under a dated rule. */
+.calendar { display: flex; flex-direction: column; gap: 4px; }
+.calendar-day { margin: 20px 0 0; }
+.calendar section > h2.calendar-date,
+.calendar-date { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 8px; padding: 0 0 6px; border-bottom: 1px solid var(--line); }
+.calendar-today .calendar-date { border-bottom: 1px solid var(--line); color: var(--text); }
+.calendar-now { font-weight: 800; color: var(--bg); background: var(--ink); padding: 1px 8px; border-radius: 3px; }
+.calendar-empty { margin: 0; }
+.list li.calendar-episode { justify-content: flex-start; flex-wrap: wrap; align-items: flex-start; }
+.calendar-episode .poster { margin-top: 2px; }
+.calendar-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 12rem; }
+.calendar-show { font-weight: 600; overflow-wrap: anywhere; }
+.calendar-episode .item-status { flex: none; }
+
+@media (max-width: 720px) {
+  .discover-controls { gap: 10px; }
+  .discover-controls .pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; flex-basis: calc(100% + 32px); }
+  .discover-controls .pills + .pills { padding-left: 16px; border-left: none; }
+  .discover-controls .pills::-webkit-scrollbar { display: none; }
+  .discover-controls .pill { flex: none; }
+  .disc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 12px; }
+  .page-head > .pills, .page-head > .actions { flex: 1 1 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reloading { transition: none; }
+  .disc-poster .poster { transition: none; }
+  .disc-card:hover .disc-poster .poster { translate: none; rotate: none; }
+}

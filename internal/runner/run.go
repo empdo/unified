@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -125,6 +126,10 @@ func (a *activeDownload) measureUpload(now time.Time) float64 {
 // Runner drives items through wanted -> downloading -> imported. Everything
 // except the snapshot and the request channels belongs to the loop goroutine.
 type Runner struct {
+	// Says why a wanted item waits rather than being searched for or
+	// grabbed, or "" (see SetHold).
+	hold atomic.Pointer[func(store.Item) string]
+
 	ctx    context.Context
 	cfg    func() *config.Config // the current config; it can change while running
 	st     *store.Store
@@ -167,6 +172,9 @@ type Runner struct {
 	// gap in it was last told; only the loop goroutine uses these.
 	feedSeen    map[string]map[string]bool
 	feedGapSaid map[string]time.Time
+	// The .strm files each download put in the library for Jellyfin; see
+	// strm.go. Only the loop goroutine uses it.
+	strms map[int64][]string
 	// The download folder's size when last measured, for its limit; only
 	// the loop goroutine uses these.
 	folderUsed   uint64
@@ -211,6 +219,7 @@ func New(ctx context.Context, cfg func() *config.Config, st *store.Store) (*Runn
 		ctx: ctx, cfg: cfg, st: st, eng: eng,
 		active:   map[int64]*activeDownload{},
 		seeding:  map[int64]*activeDownload{},
+		strms:    map[int64][]string{},
 		searches: map[int64]ItemSearch{},
 		wake:     make(chan struct{}, 1),
 		wakeAll:  make(chan struct{}, 1),
@@ -328,6 +337,9 @@ func (r *Runner) Run(keepRunning bool) error {
 	r.before = [2]int64{r.st.Counter(store.TotalDownloaded), r.st.Counter(store.TotalUploaded)}
 	r.measureTransfer()
 	defer r.saveTransfers()
+	if err := r.loadStrms(); err != nil {
+		return err
+	}
 	if err := r.resume(keepRunning); err != nil {
 		return err
 	}
@@ -473,6 +485,7 @@ func (r *Runner) Run(keepRunning bool) error {
 		if err := r.fillSlots(); err != nil {
 			return err
 		}
+		r.sweepStrms()
 		r.stopSeeding()
 		r.limitSeeds()
 		r.balanceConns()
