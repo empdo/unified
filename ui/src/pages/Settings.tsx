@@ -6,7 +6,7 @@ import { useAction, useData, usePageTitle } from '../hooks'
 import { StatusContext } from '../status'
 import { plural } from '../format'
 import { href } from '../router'
-import { keyRows, unkeyRows, type Form } from './settings/form'
+import { keyRows, oidcOn, unkeyRows, type Form } from './settings/form'
 import SourcesTab from './settings/SourcesTab'
 import QualityTab from './settings/QualityTab'
 import DownloadsTab from './settings/DownloadsTab'
@@ -40,6 +40,7 @@ const toForm = (s: Settings): Form => ({
   transfer: s.transfer,
   newPassword: '',
   removePassword: false,
+  oidc: { ...s.oidc, users: s.oidc.users.join(', ') },
 })
 
 // The groups of settings, each on a page of its own, with the form fields
@@ -51,7 +52,7 @@ const TABS = [
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
   { id: 'notifications', label: 'Notifications', hint: 'ntfy, Discord, after import', keys: ['notifyURL', 'onImportUrl'] },
   { id: 'jellyfin', label: 'Jellyfin', hint: 'Requests, library updates', keys: ['jellyfinUrl', 'jellyfinApiKey', 'strmUrl', 'episodeNumbering', 'naming'] },
-  { id: 'login', label: 'Login', hint: 'Jellyfin, password, OIDC', keys: ['newPassword', 'removePassword'] },
+  { id: 'login', label: 'Login', hint: 'Jellyfin, password, OIDC', keys: ['newPassword', 'removePassword', 'oidc'] },
   { id: 'storage', label: 'Storage', hint: 'Disk use, folders', keys: [] },
   { id: 'system', label: 'System', hint: 'Folders, ports', keys: [] },
 ] as const satisfies readonly { id: string; label: string; hint: string; keys: readonly (keyof Form)[] }[]
@@ -67,6 +68,8 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
   const [saved, setSaved] = useState(false)
   const save = useAction()
   const confirm = useConfirm()
+  // Jellyfin accounts are turned on and off at once on the Login tab, without reloading the settings.
+  const [jellyfinSignIn, setJellyfinSignIn] = useState<boolean>()
   usePageTitle(`${tab.label} · Settings`)
 
   useEffect(() => {
@@ -74,6 +77,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
     // Back from a question about leaving: the edits are as they were.
     setForm(stash ?? toForm(settings.data))
     stash = undefined
+    setJellyfinSignIn(undefined)
   }, [settings.data])
 
   // The latest form, for the handlers below, which are set up once.
@@ -176,7 +180,43 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
   const updateSubs = (change: Partial<Form['subtitles']>) => update({ subtitles: { ...form.subtitles, ...change } })
   const updateNaming = (change: Partial<Naming>) => update({ naming: { ...form.naming, ...change } })
 
+  const jellyfin = jellyfinSignIn ?? s.jellyfinSignIn
+  const oidcChanged = JSON.stringify(form.oidc) !== JSON.stringify(saved0.oidc)
+
+  // Without Jellyfin accounts, OIDC replaces the password: turning it on, or on with another provider, can lock
+  // everyone out, and turning it off can let anyone in. Beside Jellyfin accounts it only adds a button.
+  const oidcQuestion = async () => {
+    if (!oidcChanged || jellyfin) return true
+    const was = saved0.oidc
+    const now = { issuer: form.oidc.issuer.trim(), clientId: form.oidc.clientId.trim() }
+    if (oidcOn(form.oidc) && !(oidcOn(was) && now.issuer === was.issuer && now.clientId === was.clientId))
+      return confirm({
+        title: oidcOn(was) ? 'Sign in with another OIDC client?' : 'Sign in with OIDC instead of the password?',
+        body: (
+          <>
+            Everyone signs in through {now.issuer}, and the password stops working, also for scripts. This browser stays
+            signed in, so a mistake can be put right here. Locked out? On the machine unified runs on, run{' '}
+            <code>unified password --none</code> and restart unified, or empty <code>[oidc]</code> in the config file.
+          </>
+        ),
+        confirm: 'Sign in with OIDC',
+      })
+    if (!oidcOn(form.oidc) && oidcOn(was)) {
+      const password = !form.removePassword && (s.passwordSet || !!form.newPassword)
+      return confirm({
+        title: 'Stop signing in with OIDC?',
+        body: password
+          ? 'The password signs in to unified again.'
+          : 'There is no password, so anyone who can reach unified by its address on your network can use all of it. Set a password on this tab first to keep a way in.',
+        confirm: 'Stop',
+        danger: !password,
+      })
+    }
+    return true
+  }
+
   const submit = async () => {
+    if (!(await oidcQuestion())) return
     const ok = await save.run(() =>
       api.saveSettings({
         tmdbKey: form.tmdbKey.trim(),
@@ -211,6 +251,15 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         },
         transfer: { ...form.transfer, altSchedule: form.transfer.altSchedule.trim() },
         password: form.removePassword ? '' : form.newPassword || undefined,
+        oidc: oidcChanged
+          ? {
+              issuer: form.oidc.issuer.trim(),
+              clientId: form.oidc.clientId.trim(),
+              clientSecret: form.oidc.clientSecret.trim(),
+              users: form.oidc.users.split(',').map((u) => u.trim()).filter(Boolean),
+              redirectUrl: form.oidc.redirectUrl.trim(),
+            }
+          : undefined,
       }),
     )
     if (ok) {
@@ -256,7 +305,16 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               settings={s}
             />
           )}
-          {tab.id === 'login' && <LoginTab form={form} update={update} settings={s} user={user} />}
+          {tab.id === 'login' && (
+            <LoginTab
+              form={form}
+              update={update}
+              settings={s}
+              user={user}
+              jellyfin={jellyfin}
+              setJellyfin={setJellyfinSignIn}
+            />
+          )}
           {tab.id === 'storage' && <StorageContent />}
           {tab.id === 'system' && <SystemTab settings={s} />}
         </div>

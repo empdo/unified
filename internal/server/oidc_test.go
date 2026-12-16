@@ -121,7 +121,15 @@ type browser struct {
 }
 
 func (b *browser) get(method, path string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, "http://unified.test"+path, nil)
+	return b.send(method, path, "")
+}
+
+// send is get with a JSON body, as the app sends one.
+func (b *browser) send(method, path, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://unified.test"+path, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	if b.https {
 		r.Header.Set("X-Forwarded-Proto", "https")
 	}
@@ -259,5 +267,169 @@ func TestPasswordWithoutOIDC(t *testing.T) {
 	}
 	if got := do(h, "GET", "/api/library", "", "hunter2").Code; got != 200 {
 		t.Errorf("password without OIDC: %d", got)
+	}
+}
+
+// oidcBody is a save of the settings page with an OIDC sign-in.
+func oidcBody(issuer, clientID string, users ...string) string {
+	b, _ := json.Marshal(map[string]any{
+		"quality": map[string]any{"resolutions": []string{"1080p"}},
+		"oidc":    oidcView{Issuer: issuer, ClientID: clientID, ClientSecret: "secret", Users: users},
+	})
+	return string(b)
+}
+
+// OIDC is set up from the settings page: checked with its provider first,
+// put into effect at once, and turned off again.
+func TestOIDCSettings(t *testing.T) {
+	s, h := newTestServer(t, "hunter2")
+	p := newFakeProvider(t)
+	put := func(body, password string) *httptest.ResponseRecorder { return do(h, "PUT", "/api/settings", body, password) }
+
+	// Refused, changing nothing: half of it, an address that isn't one, and
+	// an issuer with no provider at it.
+	nothing := httptest.NewServer(http.NotFoundHandler())
+	defer nothing.Close()
+	for _, body := range []string{
+		oidcBody(p.URL, ""),
+		oidcBody("", "unified"),
+		oidcBody("id.example.com", "unified"),
+		oidcBody(nothing.URL, "unified"),
+	} {
+		if w := put(body, "hunter2"); w.Code != 400 {
+			t.Errorf("%s: %d %s, want 400", body, w.Code, w.Body)
+		}
+	}
+	if w := put(oidcBody(nothing.URL, "unified"), "hunter2"); !strings.Contains(w.Body.String(), "found no OIDC provider at "+nothing.URL) {
+		t.Errorf("no provider: %s", w.Body)
+	}
+	if s.conf.Get().OIDC.Enabled() {
+		t.Fatal("a refused save turned OIDC on")
+	}
+
+	// Turned on, the password stops working, but the browser that turned
+	// it on stays signed in, to put a mistake right.
+	w := put(oidcBody(p.URL, " unified ", " Emil@Example.com", "", "emil@example.com", "friend"), "hunter2")
+	if w.Code != 204 {
+		t.Fatalf("turning OIDC on: %d %s", w.Code, w.Body)
+	}
+	if c := s.conf.Get().OIDC; c.Issuer != p.URL || c.ClientID != "unified" || strings.Join(c.Users, " ") != "Emil@Example.com friend" {
+		t.Errorf("saved %+v", c)
+	}
+	if got := do(h, "GET", "/api/library", "", "hunter2").Code; got != 401 {
+		t.Errorf("password with OIDC on: %d, want 401", got)
+	}
+	owner := &browser{h: h, cookies: map[string]string{}}
+	for _, c := range w.Result().Cookies() {
+		owner.cookies[c.Name] = c.Value
+	}
+	var got struct {
+		OIDCIssuer string   `json:"oidcIssuer"`
+		OIDC       oidcView `json:"oidc"`
+	}
+	if w := owner.get("GET", "/api/settings"); w.Code != 200 {
+		t.Fatalf("the browser that turned OIDC on: %d", w.Code)
+	} else {
+		json.Unmarshal(w.Body.Bytes(), &got)
+	}
+	if got.OIDCIssuer != p.URL || got.OIDC.ClientSecret != "secret" || len(got.OIDC.Users) != 2 {
+		t.Errorf("settings read back: %+v", got)
+	}
+
+	// Signing in works, and fewer users sign out whoever is no longer one,
+	// but not the browser making the change.
+	emil, friend := &browser{h: h, cookies: map[string]string{}}, &browser{h: h, cookies: map[string]string{}}
+	emil.signIn(t, p, map[string]any{"email": "emil@example.com"})
+	friend.signIn(t, p, map[string]any{"preferred_username": "friend"})
+	if emil.get("GET", "/api/library").Code != 200 || friend.get("GET", "/api/library").Code != 200 {
+		t.Fatal("signing in with OIDC after setting it up")
+	}
+	// Adding someone signs nobody out.
+	if w := emil.send("PUT", "/api/settings", oidcBody(p.URL, "unified", "emil@example.com", "friend", "third")); w.Code != 204 {
+		t.Fatalf("adding a user: %d %s", w.Code, w.Body)
+	}
+	if friend.get("GET", "/api/library").Code != 200 {
+		t.Error("adding a user signed others out")
+	}
+	if w := emil.send("PUT", "/api/settings", oidcBody(p.URL, "unified", "emil@example.com")); w.Code != 204 {
+		t.Fatalf("taking a user off: %d %s", w.Code, w.Body)
+	}
+	if friend.get("GET", "/api/library").Code != 401 || owner.get("GET", "/api/library").Code != 401 {
+		t.Error("taking users off left other browsers signed in")
+	}
+	if emil.get("GET", "/api/library").Code != 200 {
+		t.Error("the browser making the change was signed out")
+	}
+
+	// Another provider is asked anew, not the one before it.
+	p2 := newFakeProvider(t)
+	if w := emil.send("PUT", "/api/settings", oidcBody(p2.URL, "unified")); w.Code != 204 {
+		t.Fatalf("changing the issuer: %d %s", w.Code, w.Body)
+	}
+	b := &browser{h: h, cookies: map[string]string{}}
+	if w := b.signIn(t, p2, map[string]any{"email": "someone@example.com"}); w.Code != 302 {
+		t.Errorf("signing in at the new provider: %d %s", w.Code, w.Body)
+	}
+	// With the issuer as it was, saving doesn't need the provider.
+	p2.Close()
+	if w := emil.send("PUT", "/api/settings", oidcBody(p2.URL, "unified", "someone@example.com")); w.Code != 204 {
+		t.Errorf("saving with the provider down: %d %s", w.Code, w.Body)
+	}
+
+	// Turned off, the password signs in again.
+	if w := emil.send("PUT", "/api/settings", oidcBody("", "")); w.Code != 204 {
+		t.Fatalf("turning OIDC off: %d %s", w.Code, w.Body)
+	}
+	if s.conf.Get().OIDC.Enabled() {
+		t.Error("OIDC still on")
+	}
+	if got := do(h, "GET", "/api/library", "", "hunter2").Code; got != 200 {
+		t.Errorf("password with OIDC off: %d", got)
+	}
+	if got := emil.get("GET", "/api/library").Code; got != 401 {
+		t.Errorf("an OIDC session with OIDC off: %d, want 401", got)
+	}
+}
+
+// Members never see the OIDC client secret, nor change the sign-in.
+func TestOIDCSettingsAdminsOnly(t *testing.T) {
+	s, _, _, bob, alice := membersServer(t)
+	if err := s.conf.Update(func(c *config.Config) error {
+		c.OIDC = config.OIDC{Issuer: "https://id.example.com", ClientID: "unified", ClientSecret: "very-secret"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/settings", "/api/status", "/api/me"} {
+		if w := web(bob, "GET", path, ""); strings.Contains(w.Body.String(), "very-secret") {
+			t.Errorf("a member reads the client secret at %s", path)
+		}
+	}
+	if w := web(bob, "GET", "/api/settings", ""); w.Code != 403 {
+		t.Errorf("member GET settings: %d", w.Code)
+	}
+	if w := web(bob, "PUT", "/api/settings", oidcBody("", "")); w.Code != 403 {
+		t.Errorf("member PUT settings: %d", w.Code)
+	}
+	if !s.conf.Get().OIDC.Enabled() {
+		t.Error("a member turned OIDC off")
+	}
+	if w := web(alice, "GET", "/api/settings", ""); !strings.Contains(w.Body.String(), "very-secret") {
+		t.Errorf("an admin does not get the client secret: %d %s", w.Code, w.Body)
+	}
+	// Beside Jellyfin accounts, OIDC only adds a way in: admins keep their
+	// Jellyfin sign-in, and no session of the owner's is made.
+	p := newFakeProvider(t)
+	w := web(alice, "PUT", "/api/settings", oidcBody(p.URL, "unified"))
+	if w.Code != 204 {
+		t.Fatalf("admin saving OIDC: %d %s", w.Code, w.Body)
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == webCookie {
+			t.Error("saving OIDC beside Jellyfin accounts started an owner's session")
+		}
+	}
+	if web(alice, "GET", "/api/settings", "").Code != 200 || web(bob, "GET", "/api/library", "").Code != 200 {
+		t.Error("saving OIDC signed out Jellyfin accounts")
 	}
 }

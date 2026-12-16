@@ -549,6 +549,8 @@ export interface Settings {
   jellyfinSignIn: boolean
   /** The OIDC provider the web UI signs in with; empty when the password is used. */
   oidcIssuer: string
+  /** The OIDC sign-in as the config file has it. */
+  oidc: OIDCSettings
   fixed: {
     dataDir: string
     downloadDir: string
@@ -565,6 +567,17 @@ export interface Settings {
     /** Events older than this many days are deleted from the history; 0: kept for good. */
     historyDays: number
   }
+}
+
+/** Signing in with an OpenID Connect provider, such as Pocket ID. Off unless both issuer and client ID are set. */
+export interface OIDCSettings {
+  issuer: string
+  clientId: string
+  clientSecret: string
+  /** Who may sign in, by email or user name; empty: anyone the provider signs in. */
+  users: string[]
+  /** Where the provider sends people back; empty: the address unified is opened at, plus /auth/callback. */
+  redirectUrl: string
 }
 
 export interface SettingsUpdate {
@@ -593,6 +606,8 @@ export interface SettingsUpdate {
   transfer: Transfer
   /** Omitted: unchanged. Empty string: remove the password. */
   password?: string
+  /** Omitted: unchanged. An empty issuer and client ID turn OIDC off. */
+  oidc?: OIDCSettings
 }
 
 // Paths are relative, so the app works under any path prefix.

@@ -65,8 +65,8 @@
 .more > div { margin-top: 6px; }
 @media (pointer: coarse) { .more summary { min-height: 44px; display: flex; align-items: center; } }
 
-.secret { display: flex; gap: 6px; }
-.secret input { flex: 1; font-family: ui-monospace, monospace; font-size: 13px; }
+.secret, .copy-field { display: flex; gap: 6px; }
+.secret input, .copy-field input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 13px; }
 .indexer { display: flex; flex-direction: column; gap: 12px; padding-top: 18px; border-top: 1px solid var(--line); }
 /* Rows inside a panel are divided by rules, not boxed: no cards in cards. */
 .panel > .indexer:first-of-type, .panel > :not(.indexer) + .indexer { margin-top: 4px; }

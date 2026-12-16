@@ -570,7 +570,8 @@ movie_file    = "{Title} ({Year})"
 # Sign in to the web UI with an OpenID Connect provider (Pocket ID, Authelia,
 # Authentik, Keycloak...) instead of the password, which then no longer works.
 # Register unified with the provider as a confidential client with the
-# redirect URI https://<unified's address>/auth/callback.
+# redirect URI https://<unified's address>/auth/callback. Also set under
+# Settings → Login in the web UI.
 [oidc]
 issuer        = ""   # e.g. "https://id.example.com"
 client_id     = ""

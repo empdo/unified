@@ -353,6 +353,26 @@ func TestWebLogin(t *testing.T) {
 	if l, _ := s.WebLogin(); l.Hash != "h2" {
 		t.Errorf("after changing: %+v", l)
 	}
+	// Ending web sessions keeps one browser's, and the password's if asked.
+	s.AddWebSession("c", PasswordSession, time.Now().Add(time.Hour))
+	s.AddWebSession("d", "bob@example.com", time.Now().Add(time.Hour))
+	if err := s.EndWebSessions("b", true); err != nil {
+		t.Fatal(err)
+	}
+	for token, want := range map[string]bool{"b": true, "c": true, "d": false} {
+		if _, err := s.WebSession(token); (err == nil) != want {
+			t.Errorf("session %s kept: %v, want %v", token, err == nil, want)
+		}
+	}
+	if err := s.EndWebSessions("b", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WebSession("c"); err != ErrNoSession {
+		t.Errorf("password session not ended: %v", err)
+	}
+	if _, err := s.WebSession("b"); err != nil {
+		t.Errorf("kept session ended: %v", err)
+	}
 }
 
 func TestTrimHistory(t *testing.T) {

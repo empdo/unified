@@ -26,6 +26,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
+
 	"unified/internal/config"
 	"unified/internal/disk"
 	"unified/internal/importer"
@@ -1258,6 +1260,10 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"passwordSet":      s.passwordSet(),
 		"jellyfinSignIn":   s.jellyfinSignIn(),
 		"oidcIssuer":       oidcIssuer(live),
+		"oidc": oidcView{
+			Issuer: c.OIDC.Issuer, ClientID: c.OIDC.ClientID, ClientSecret: c.OIDC.ClientSecret,
+			Users: nonNil(c.OIDC.Users), RedirectURL: c.OIDC.RedirectURL,
+		},
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
@@ -1314,6 +1320,9 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		Transfer      *transferView       `json:"transfer"`
 		// nil leaves the password as it is; "" removes it.
 		Password *string `json:"password"`
+		// nil leaves the OIDC sign-in as it is; an empty issuer and client
+		// ID turn it off.
+		OIDC *oidcView `json:"oidc"`
 		// nil leaves the profiles as they are, but for the default one's
 		// resolutions and sizes, which Quality then sets.
 		Profiles []profileView `json:"profiles"`
@@ -1337,6 +1346,16 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		case *req.Password != "" && len([]rune(*req.Password)) < password.MinLength:
 			writeError(w, http.StatusBadRequest, fmt.Errorf("the password needs at least %d characters", password.MinLength))
+			return
+		}
+	}
+	// So is the OIDC sign-in, which may ask its provider.
+	var oidcOld, oidcNew config.OIDC
+	var provider *oidc.Provider
+	if req.OIDC != nil {
+		var err error
+		if oidcNew, provider, err = checkOIDC(*req.OIDC, s.conf.File().OIDC); err != nil {
+			writeError(w, http.StatusBadRequest, err)
 			return
 		}
 	}
@@ -1473,11 +1492,18 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule = t.AltDownloadKBps, t.AltUploadKBps, strings.TrimSpace(t.AltSchedule)
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections = t.MaxActiveDownloads, t.MaxActiveSeeds, t.MaxConnections
 		}
+		if req.OIDC != nil {
+			oidcOld, c.OIDC = c.OIDC, oidcNew
+		}
 		return nil
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
+	}
+	// Before the password, whose change signs this browser in afresh.
+	if req.OIDC != nil {
+		s.oidcSaved(w, r, oidcOld, oidcNew, provider)
 	}
 	if req.Password != nil {
 		// Kept as a hash in the database, never in the config file.

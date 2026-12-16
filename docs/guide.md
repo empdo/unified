@@ -81,7 +81,9 @@ After that, the web UI asks for it on a sign-in page and stays signed in for
 30 days; Settings → Login changes or removes it, and signs out. Scripts can
 send it with HTTP basic auth (any user name). Forgot it? `unified password`
 sets a new one from a terminal (`docker exec -it unified unified password`),
-and `unified password --none` takes it away.
+and `unified password --none` takes it away. Both also turn
+[OIDC](#signing-in-with-oidc) off, if it is on, unless Jellyfin accounts sign
+in.
 
 Without a password, unified only answers at its IP address, `localhost` or a
 local name (`nas`, `nas.local`, `*.lan`, `*.home.arpa`), so a web page can't
@@ -112,19 +114,33 @@ bodies with `Content-Type: application/json` (as `curl --json` does).
 
 Instead of the password, the web UI can sign in through an OpenID Connect
 provider such as Pocket ID, Authelia, Authentik or Keycloak. Register unified
-there as a confidential client with the redirect URI
-`https://<unified's address>/auth/callback`, then fill in `[oidc]` in the
-config file: `issuer`, `client_id` and `client_secret`. Opening unified then
-goes to the provider, and back once signed in; a sign-in lasts 30 days.
-`users` limits who may sign in, by email or user name. Leave it empty only
-when the provider itself decides who may use unified, never with one anyone
-can sign up at, such as Google.
+there as a confidential client (one with a secret; in Pocket ID, under OIDC
+Clients) with the callback URL `https://<unified's address>/auth/callback`,
+then fill in its issuer URL, client ID and secret under Settings → Login →
+Single sign-on, which shows the callback URL to copy. The config file's
+`[oidc]` holds the same (`issuer`, `client_id`, `client_secret`). Opening
+unified then goes to the provider, and back once signed in; a sign-in lasts
+30 days. Allowed users (`users`) limits who may sign in, by email or user
+name. Leave it empty only when the provider itself decides who may use
+unified, never with one anyone can sign up at, such as Google.
 
 With OIDC set up the password no longer works, also not for scripts. The
 Seerr API keeps signing in with Jellyfin, and `/health` stays open. If
-unified can't tell the address it is opened at, behind some proxies, set
-`redirect_url`. Signing in with Jellyfin accounts (below) changes what OIDC
-does.
+unified can't tell the address it is opened at, behind some proxies or
+under a path, set the redirect URL (`redirect_url`). Signing in with
+Jellyfin accounts (below) changes what OIDC does.
+
+Saving a new issuer under Settings first checks that the provider answers
+there, and refuses it otherwise. Since a wrong client ID or secret would
+still lock everyone out, the page asks before turning OIDC on, and the
+browser that saved it stays signed in, so a mistake can be put right from
+it. Changing the issuer or client ID, or taking someone off the allowed
+users, signs out every other browser. Emptying the issuer and client ID
+turns OIDC off: the password signs in again, or, without one, anyone on
+your network gets in, which the page asks about first. Locked out?
+`unified password --none` (or `unified password` for a new password) from
+a terminal also empties `[oidc]` in the config file; restart unified after
+it. Editing the config file and restarting works too.
 
 ### Signing in with Jellyfin accounts
 
@@ -185,7 +201,8 @@ for when Jellyfin is down: the sign-in page links to it. Changing or
 removing it keeps signing in with Jellyfin; without one, only Jellyfin
 accounts get in, so keep one unless you never need a way in without
 Jellyfin. Locked out? `unified password` from a terminal sets one and keeps
-Jellyfin accounts on; `unified password --none` turns both off. While it is
+Jellyfin accounts on; `unified password --none` turns both off, and OIDC
+too, then restart unified. While it is
 on, Settings won't clear the Jellyfin address or key. Turning it off goes
 back to the password, or to none if there is none.
 
@@ -193,12 +210,13 @@ back to the password, or to none if there is none.
 provider, with Jellyfin's SSO plugin, have no Jellyfin password, so they
 can't sign in here with one. Quick Connect works for them, if it is on in
 Jellyfin's dashboard. Or register unified at the same provider as a client
-of its own, and fill in `[oidc]` as [above](#signing-in-with-oidc): the
+of its own, and set it up under Settings → Login → Single sign-on (or
+`[oidc]`) as [above](#signing-in-with-oidc): the
 sign-in page then offers **Use single sign-on**, which goes to the provider
 and back, and signs in as the Jellyfin account whose name is the provider's
 `preferred_username` (as the SSO plugin names accounts), regardless of case.
-Nobody without a Jellyfin account of that name gets in, and `users` under
-`[oidc]` still limits who may try. With Jellyfin accounts on, signing in
+Nobody without a Jellyfin account of that name gets in, and the allowed
+users (`users` under `[oidc]`) still limit who may try. With Jellyfin accounts on, signing in
 through OIDC no longer gives all of the web UI by itself: only Jellyfin's
 admins get it, and everyone else what members may do.
 
@@ -785,7 +803,7 @@ The others, from `unified help`:
 | `run [--seed]` | grab, download and import everything wanted |
 | `downloads` | list downloads |
 | `fail <download-id>` | blocklist a download and look for another release |
-| `password [--none]` | set the web UI's password, or let it go without one |
+| `password [--none]` | set the web UI's password, or let it go without one; also turns OIDC off, unless Jellyfin accounts sign in (restart unified after) |
 | `parse <release name>` | show how a release name is parsed |
 | `get <magnet or .torrent url>` | download a single torrent, nothing else |
 
@@ -968,7 +986,8 @@ without `/`, `\` or `..`.
 
 Sign in to the web UI with an OpenID Connect provider instead of the password,
 which then no longer works. See [Signing in with OIDC](#signing-in-with-oidc).
-It is on when `issuer` and `client_id` are set. While people sign in with
+It is on when `issuer` and `client_id` are set. All of it can also be set
+under Settings → Login → Single sign-on, which keeps the file's comments. While people sign in with
 Jellyfin accounts, it signs in as the Jellyfin account named by
 `preferred_username` instead; see
 [single sign-on](#signing-in-with-jellyfin-accounts).
