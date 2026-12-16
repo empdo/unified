@@ -173,7 +173,8 @@ function Shell({ me }: { me: Me }) {
               onClose={() => setSearching(false)}
             />
             <div className="masthead-status">
-              {me.admin ? <VpnStatus /> : <Account />}
+              {me.admin && <VpnStatus />}
+              <Account />
               <button
                 type="button"
                 className="search-toggle"
@@ -201,7 +202,8 @@ function Shell({ me }: { me: Me }) {
             ))}
             <div className="machine">
               <TransferRates />
-              {me.admin ? <VpnStatus /> : <Account />}
+              {me.admin && <VpnStatus />}
+              <Account />
             </div>
           </nav>
         </header>
@@ -313,21 +315,27 @@ function AdminsOnly() {
   )
 }
 
-/** Who is signed in, and a way out: for members, who have no settings to sign out from. */
+/**
+ * Who is signed in, and a way out. The password signs in no one by name, so
+ * it shows as the owner; without any sign-in there is no one to show.
+ */
 function Account() {
   const me = useMe()
   const [busy, setBusy] = useState(false)
+  if (!me.via) return null
+  const name = me.name || 'Owner'
   const signOut = async () => {
     setBusy(true)
     await api.signOut().catch(() => undefined)
-    window.location.href = 'signin/'
+    // Jellyfin accounts sign in at signin/; the password and OIDC at the start.
+    window.location.href = me.via === 'jellyfin' ? 'signin/' : './'
   }
   return (
     <span className="account">
-      <span className="account-name" title={`Signed in as ${me.name}`}>
-        {me.name}
+      <span className="account-name" title={`Signed in as ${name}`}>
+        {name}
       </span>
-      <button type="button" className="button quiet small" onClick={signOut} disabled={busy} aria-label={`Sign out ${me.name}`}>
+      <button type="button" className="button quiet small" onClick={signOut} disabled={busy} aria-label={`Sign out ${name}`}>
         <LogOut size={16} aria-hidden="true" />
         <span className="account-out">Sign out</span>
       </button>
