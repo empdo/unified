@@ -284,7 +284,9 @@ func oidcBody(issuer, clientID string, users ...string) string {
 func TestOIDCSettings(t *testing.T) {
 	s, h := newTestServer(t, "hunter2")
 	p := newFakeProvider(t)
-	put := func(body, password string) *httptest.ResponseRecorder { return do(h, "PUT", "/api/settings", body, password) }
+	put := func(body, password string) *httptest.ResponseRecorder {
+		return do(h, "PUT", "/api/settings", body, password)
+	}
 
 	// Refused, changing nothing: half of it, an address that isn't one, and
 	// an issuer with no provider at it.
@@ -431,5 +433,54 @@ func TestOIDCSettingsAdminsOnly(t *testing.T) {
 	}
 	if web(alice, "GET", "/api/settings", "").Code != 200 || web(bob, "GET", "/api/library", "").Code != 200 {
 		t.Error("saving OIDC signed out Jellyfin accounts")
+	}
+}
+
+// The provider's name is optional and only labels the sign-in page's
+// button: kept short, trimmed, and told to the sign-in page.
+func TestOIDCProviderName(t *testing.T) {
+	s, h := newTestServer(t, "hunter2")
+	p := newFakeProvider(t)
+	body := func(name string) string {
+		b, _ := json.Marshal(map[string]any{
+			"quality": map[string]any{"resolutions": []string{"1080p"}},
+			"oidc":    oidcView{Issuer: p.URL, ClientID: "unified", ClientSecret: "secret", Name: name},
+		})
+		return string(b)
+	}
+	if w := do(h, "PUT", "/api/settings", body(strings.Repeat("x", 41)), "hunter2"); w.Code != 400 {
+		t.Errorf("a 41-character name: %d %s, want 400", w.Code, w.Body)
+	}
+	if w := do(h, "PUT", "/api/settings", body(" Pocket ID "), "hunter2"); w.Code != 204 {
+		t.Fatalf("saving with a name: %d %s", w.Code, w.Body)
+	}
+	if got := s.conf.Get().OIDC.Name; got != "Pocket ID" {
+		t.Errorf("saved name %q, want Pocket ID", got)
+	}
+	var opts struct {
+		OwnerSSO bool   `json:"ownerSSO"`
+		OIDCName string `json:"oidcName"`
+	}
+	w := do(h, "GET", "/api/v1/unified/signin", "", "")
+	json.Unmarshal(w.Body.Bytes(), &opts)
+	if !opts.OwnerSSO || opts.OIDCName != "Pocket ID" {
+		t.Errorf("sign-in options %s", w.Body)
+	}
+}
+
+// Without a name, which is optional, OIDC still signs in, and the sign-in
+// page falls back to "single sign-on".
+func TestOIDCProviderNameOptional(t *testing.T) {
+	s, h := newTestServer(t, "hunter2")
+	p := newFakeProvider(t)
+	if w := do(h, "PUT", "/api/settings", oidcBody(p.URL, "unified"), "hunter2"); w.Code != 204 {
+		t.Fatalf("saving without a name: %d %s", w.Code, w.Body)
+	}
+	if !s.conf.Get().OIDC.Enabled() {
+		t.Fatal("OIDC is not on")
+	}
+	w := do(h, "GET", "/api/v1/unified/signin", "", "")
+	if !strings.Contains(w.Body.String(), `"oidcName":""`) {
+		t.Errorf("sign-in options %s", w.Body)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -355,6 +356,8 @@ type oidcView struct {
 	ClientSecret string   `json:"clientSecret"`
 	Users        []string `json:"users"`
 	RedirectURL  string   `json:"redirectUrl"`
+	// Optional: the provider's name on the sign-in page.
+	Name string `json:"name"`
 }
 
 // checkOIDC tidies and checks an OIDC sign-in from the settings page:
@@ -366,6 +369,7 @@ func checkOIDC(v oidcView, old config.OIDC) (config.OIDC, *oidc.Provider, error)
 	c := config.OIDC{
 		Issuer: strings.TrimSpace(v.Issuer), ClientID: strings.TrimSpace(v.ClientID),
 		ClientSecret: strings.TrimSpace(v.ClientSecret), RedirectURL: strings.TrimSpace(v.RedirectURL),
+		Name: strings.TrimSpace(v.Name),
 	}
 	for _, u := range v.Users {
 		if u = strings.TrimSpace(u); u != "" && !slices.ContainsFunc(c.Users, func(o string) bool { return strings.EqualFold(o, u) }) {
@@ -377,6 +381,9 @@ func checkOIDC(v oidcView, old config.OIDC) (config.OIDC, *oidc.Provider, error)
 	}
 	if c.Issuer != "" && !webAddress(c.Issuer) {
 		return c, nil, errors.New("the OIDC issuer URL must start with https:// or http://")
+	}
+	if utf8.RuneCountInString(c.Name) > 40 {
+		return c, nil, errors.New("the provider name is shown on a button: keep it to 40 characters")
 	}
 	if c.RedirectURL != "" && !webAddress(c.RedirectURL) {
 		return c, nil, errors.New("the OIDC redirect URL must start with https:// or http://")

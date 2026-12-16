@@ -200,10 +200,10 @@ function SignIn({ options }: { options: SignInOptions }) {
       )}
       {options.oidc && (
         <div className="panel enter signin-other">
-          <h2>Sign in to Jellyfin with single sign-on?</h2>
+          <h2>Sign in to Jellyfin with {options.oidcName || 'single sign-on'}?</h2>
           <p className="muted">Sign in here the same way, with the account you use for it.</p>
           <a className="button" href="../auth/login">
-            Use single sign-on
+            {options.oidcName ? `Sign in with ${options.oidcName}` : 'Use single sign-on'}
           </a>
         </div>
       )}
@@ -252,7 +252,7 @@ function SignIn({ options }: { options: SignInOptions }) {
           {options.password ? (
             <a href="../auth/password">Sign in with unified's password</a>
           ) : (
-            <a href="../auth/login">Sign in with your single sign-on provider</a>
+            <a href="../auth/login">Sign in with {options.oidcName || 'your single sign-on provider'}</a>
           )}
           .
         </p>

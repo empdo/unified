@@ -1262,7 +1262,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		"oidcIssuer":       oidcIssuer(live),
 		"oidc": oidcView{
 			Issuer: c.OIDC.Issuer, ClientID: c.OIDC.ClientID, ClientSecret: c.OIDC.ClientSecret,
-			Users: nonNil(c.OIDC.Users), RedirectURL: c.OIDC.RedirectURL,
+			Users: nonNil(c.OIDC.Users), RedirectURL: c.OIDC.RedirectURL, Name: c.OIDC.Name,
 		},
 		"subtitles": subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,

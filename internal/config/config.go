@@ -176,6 +176,9 @@ type OIDC struct {
 	// Who may sign in, by email or user name. Empty: anyone the provider
 	// signs in for this client.
 	Users []string `toml:"users"`
+	// The provider's name on the sign-in page, as in "Sign in with Pocket
+	// ID". Optional; empty says "single sign-on".
+	Name string `toml:"name"`
 }
 
 // Subtitles is which subtitles to find for what is in the library, and the
@@ -581,6 +584,8 @@ client_secret = ""
 users         = []
 # Only needed if unified can't tell its own address, e.g. behind some proxies.
 # redirect_url = "https://unified.example.com/auth/callback"
+# Optional: the provider's name on the sign-in page ("Sign in with Pocket ID").
+# name = "Pocket ID"
 
 # Subtitles for what is in the library, in these languages (ISO 639-1 codes,
 # e.g. ["sv", "en"]). Found on OpenSubtitles.com, which needs an API key (a

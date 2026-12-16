@@ -258,6 +258,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               clientSecret: form.oidc.clientSecret.trim(),
               users: form.oidc.users.split(',').map((u) => u.trim()).filter(Boolean),
               redirectUrl: form.oidc.redirectUrl.trim(),
+              name: form.oidc.name.trim(),
             }
           : undefined,
       }),
