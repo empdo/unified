@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -60,14 +61,28 @@ func (a *oidcAuth) providerFor(issuer string) (*oidc.Provider, error) {
 	if a.provider != nil && a.issuer == issuer {
 		return a.provider, nil
 	}
-	// The provider keeps this context to fetch its keys later, so it must
-	// outlive the request.
-	p, err := oidc.NewProvider(oidc.ClientContext(context.Background(), &http.Client{Timeout: 15 * time.Second}), issuer)
+	p, err := discover(issuer)
 	if err != nil {
 		return nil, err
 	}
 	a.issuer, a.provider = issuer, p
 	return p, nil
+}
+
+// discover reads a provider's discovery document, at the issuer plus
+// /.well-known/openid-configuration, without the cache.
+func discover(issuer string) (*oidc.Provider, error) {
+	// The provider keeps this context to fetch its keys later, so it must
+	// outlive the request.
+	return oidc.NewProvider(oidc.ClientContext(context.Background(), &http.Client{Timeout: 15 * time.Second}), issuer)
+}
+
+// use makes a provider just looked up the one signed in with, and drops
+// sign-ins started with the one before.
+func (a *oidcAuth) use(issuer string, p *oidc.Provider) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.issuer, a.provider, a.pending = issuer, p, nil
 }
 
 func (a *oidcAuth) start(state string, l pendingLogin) {
@@ -223,7 +238,7 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		who := cmpOr(claims.Email, claims.Username, idToken.Subject)
 		s.run.Warnf("%s signed in with OIDC but is not in [oidc] users", who)
-		loginPage(w, http.StatusForbidden, who+" may not use unified. Add them to users under [oidc] in the config.")
+		loginPage(w, http.StatusForbidden, who+" may not use unified. Add them to the allowed users under Settings → Login, or users under [oidc] in the config file.")
 		return
 	}
 	if login, err := s.st.WebLogin(); err != nil {
@@ -331,4 +346,108 @@ func (s *server) webUser(r *http.Request) string {
 		return ""
 	}
 	return name
+}
+
+// oidcView is the OIDC sign-in as the settings page shows and saves it.
+type oidcView struct {
+	Issuer       string   `json:"issuer"`
+	ClientID     string   `json:"clientId"`
+	ClientSecret string   `json:"clientSecret"`
+	Users        []string `json:"users"`
+	RedirectURL  string   `json:"redirectUrl"`
+}
+
+// checkOIDC tidies and checks an OIDC sign-in from the settings page:
+// an issuer and client ID, or neither to turn it off, and addresses that
+// are. Signing in with an issuer it did not sign in with before, the
+// provider must answer there, with the provider it found; a mistake
+// there would leave nobody able to sign in.
+func checkOIDC(v oidcView, old config.OIDC) (config.OIDC, *oidc.Provider, error) {
+	c := config.OIDC{
+		Issuer: strings.TrimSpace(v.Issuer), ClientID: strings.TrimSpace(v.ClientID),
+		ClientSecret: strings.TrimSpace(v.ClientSecret), RedirectURL: strings.TrimSpace(v.RedirectURL),
+	}
+	for _, u := range v.Users {
+		if u = strings.TrimSpace(u); u != "" && !slices.ContainsFunc(c.Users, func(o string) bool { return strings.EqualFold(o, u) }) {
+			c.Users = append(c.Users, u)
+		}
+	}
+	if (c.Issuer == "") != (c.ClientID == "") {
+		return c, nil, errors.New("OIDC needs both the issuer URL and the client ID; empty both to turn it off")
+	}
+	if c.Issuer != "" && !webAddress(c.Issuer) {
+		return c, nil, errors.New("the OIDC issuer URL must start with https:// or http://")
+	}
+	if c.RedirectURL != "" && !webAddress(c.RedirectURL) {
+		return c, nil, errors.New("the OIDC redirect URL must start with https:// or http://")
+	}
+	if !c.Enabled() || old.Enabled() && c.Issuer == old.Issuer {
+		return c, nil, nil
+	}
+	p, err := discover(c.Issuer)
+	if err != nil {
+		return c, nil, fmt.Errorf("found no OIDC provider at %s (%v); check the issuer URL, which for Pocket ID is its address, such as https://id.example.com", c.Issuer, err)
+	}
+	return c, p, nil
+}
+
+func webAddress(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+}
+
+// oidcSaved puts a change to the OIDC sign-in into effect. When it signs
+// in with another provider or client, or lets fewer people in, everyone it
+// let in is signed out, and without Jellyfin accounts every other browser
+// too, since OIDC then replaces the password. The browser that made the
+// change stays signed in, so that a mistake can be put right from it.
+func (s *server) oidcSaved(w http.ResponseWriter, r *http.Request, old, now config.OIDC, p *oidc.Provider) {
+	if p != nil || !now.Enabled() {
+		s.oidc.use(now.Issuer, p)
+	}
+	if old.Issuer == now.Issuer && old.ClientID == now.ClientID && !narrower(old.Users, now.Users) {
+		return
+	}
+	jellyfin := s.jellyfinSignIn()
+	keep := ""
+	if c, err := r.Cookie(webCookie); err == nil {
+		if _, err := s.st.WebSession(c.Value); err == nil {
+			keep = c.Value
+		}
+	}
+	if err := s.st.EndWebSessions(keep, jellyfin); err != nil {
+		s.run.Warnf("signing out browsers after the OIDC change: %v", err)
+	}
+	// This browser got in some other way, which OIDC now replaces.
+	if keep == "" && !jellyfin && now.Enabled() {
+		if err := s.startWebSession(w, r, store.PasswordSession); err != nil {
+			s.run.Warnf("could not keep this browser signed in: %v", err)
+		}
+	}
+	switch {
+	case now.Enabled() && !old.Enabled() && jellyfin:
+		s.run.Logf("people can now sign in with OIDC at %s, as their Jellyfin account", now.Issuer)
+	case now.Enabled() && !old.Enabled():
+		s.run.Logf("the web UI now signs in with OIDC at %s; the password no longer works", now.Issuer)
+	case now.Enabled():
+		s.run.Logf("the OIDC sign-in changed; browsers signed in with it before are signed out")
+	case jellyfin || s.passwordSet():
+		s.run.Logf("OIDC sign-in is off")
+	default:
+		s.run.Warnf("OIDC sign-in is off, and there is no password: anyone who reaches the web UI by a local name can use it")
+	}
+}
+
+// narrower reports whether a list of who may sign in lets in fewer than
+// before.
+func narrower(old, now []string) bool {
+	if len(now) == 0 {
+		return false
+	}
+	if len(old) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(old, func(o string) bool {
+		return !slices.ContainsFunc(now, func(n string) bool { return strings.EqualFold(o, n) })
+	})
 }

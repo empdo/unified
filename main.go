@@ -42,7 +42,8 @@ const usage = `usage: unified <command>
   run [--seed]                      grab, download and import everything wanted
   downloads                         list downloads
   fail <download-id>                blocklist a download and look for another release
-  password [--none]                 set the web UI's password, or let it go without one
+  password [--none]                 set the web UI's password, or let it go without one;
+                                    also turns OIDC off, unless Jellyfin accounts sign in
 
   parse <release name>              show how a release name is parsed
   get <magnet or .torrent url>      download a single torrent, nothing else
@@ -395,7 +396,9 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 // it at once, and the browsers signed in with the old one are signed out.
 // A new password keeps signing in with Jellyfin accounts, beside which it is
 // the way in when Jellyfin is down; --none also stops that, so that whoever
-// is locked out gets in.
+// is locked out gets in. Without Jellyfin accounts, OIDC would sign in in
+// place of either, so it is turned off in the config file, which a running
+// unified takes when restarted.
 func cmdPassword(st *store.Store, args []string) error {
 	old, err := st.WebLogin()
 	if err != nil {
@@ -435,9 +438,20 @@ func cmdPassword(st *store.Store, args []string) error {
 		return err
 	}
 	// One still written in the config would replace this at the next start.
-	if conf, err := config.NewLive(config.DefaultPath()); err == nil && conf.File().Password != "" {
-		if err := conf.Update(func(c *config.Config) error { c.Password = ""; return nil }); err != nil {
-			return fmt.Errorf("taking the old password out of the config file: %w", err)
+	oidcOff := false
+	if conf, err := config.NewLive(config.DefaultPath()); err == nil {
+		file := conf.File()
+		oidcOff = file.OIDC.Enabled() && login.Mode != store.LoginJellyfin
+		if file.Password != "" || oidcOff {
+			if err := conf.Update(func(c *config.Config) error {
+				c.Password = ""
+				if oidcOff {
+					c.OIDC = config.OIDC{}
+				}
+				return nil
+			}); err != nil {
+				return fmt.Errorf("changing the config file: %w", err)
+			}
 		}
 	}
 	switch {
@@ -447,6 +461,9 @@ func cmdPassword(st *store.Store, args []string) error {
 		fmt.Println("the web UI now goes without a password")
 	default:
 		fmt.Println("the web UI's password is set")
+	}
+	if oidcOff {
+		fmt.Println("OIDC sign-in is turned off ([oidc] in the config file is emptied); restart unified now for that to take effect")
 	}
 	if config.FromEnv("password") {
 		fmt.Println("note: UNIFIED_PASSWORD is set, and replaces this the next time unified starts; take it out of the environment")

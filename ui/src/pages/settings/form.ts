@@ -25,7 +25,12 @@ export interface Form {
   transfer: Transfer
   newPassword: string
   removePassword: boolean
+  /** The OIDC sign-in, with its users as typed: comma-separated. */
+  oidc: { issuer: string; clientId: string; clientSecret: string; users: string; redirectUrl: string }
 }
+
+/** Whether a form's OIDC sign-in is on: it needs both an issuer and a client ID. */
+export const oidcOn = (o: Form['oidc']) => !!o.issuer.trim() && !!o.clientId.trim()
 
 /** A row of a list in the form, with a key of its own in the page: React
  * keys and the state of a row follow the row, not its place in the list.

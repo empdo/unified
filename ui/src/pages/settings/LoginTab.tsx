@@ -1,16 +1,17 @@
 import { useState } from 'react'
 import { api, type Settings } from '../../api'
-import { Busy } from '../../components'
+import { Busy, Stack } from '../../components'
 import { useConfirm } from '../../confirm'
 import { useAction } from '../../hooks'
-import type { Form, Update } from './form'
-import { Field, Section } from './shared'
+import { oidcOn, type Form, type Update } from './form'
+import { Field, SecretInput, Section } from './shared'
 
-/** How people sign in to this web interface. */
-export default function LoginTab(props: { form: Form; update: Update<Form>; settings: Settings; user: string }) {
-  const { settings: s } = props
-  // Changed here at once, not with the form's Save.
-  const [jellyfin, setJellyfin] = useState(s.jellyfinSignIn)
+type Props = { form: Form; update: Update<Form>; settings: Settings; user: string }
+
+/** How people sign in to this web interface. Jellyfin accounts are turned on and off here at once, not with the
+ * form's Save; the page keeps whether they are, so the save asks the right questions. */
+export default function LoginTab(props: Props & { jellyfin: boolean; setJellyfin: (on: boolean) => void }) {
+  const { settings: s, jellyfin, setJellyfin } = props
   const toggle = useAction()
   const confirm = useConfirm()
   const canTurnOn = !!s.jellyfinUrl && !!s.jellyfinApiKey
@@ -88,13 +89,15 @@ export default function LoginTab(props: { form: Form; update: Update<Form>; sett
         {toggle.error && <p className="error-text">{toggle.error}</p>}
       </Section>
       <PasswordSection {...props} jellyfin={jellyfin} />
+      <OIDCSection {...props} jellyfin={jellyfin} />
     </>
   )
 }
 
-function PasswordSection(props: { form: Form; update: Update<Form>; settings: Settings; user: string; jellyfin: boolean }) {
+function PasswordSection(props: Props & { jellyfin: boolean }) {
   const { form, update, settings: s, user, jellyfin } = props
-  const oidc = !!s.oidcIssuer && !jellyfin
+  // OIDC replaces the password without Jellyfin accounts, also while being turned on here.
+  const oidc = oidcOn(form.oidc) && !jellyfin
   const signOut = (
     <button
       className="button"
@@ -120,10 +123,17 @@ function PasswordSection(props: { form: Form; update: Update<Form>; settings: Se
       {oidc ? (
         <>
           <p className="muted small">
-            {user ? <>Signed in as {user} with </> : <>Signed in with </>}
-            <code>{s.oidcIssuer}</code>. The password is not used. Change this under [oidc] in the config file.
+            {s.oidcIssuer ? (
+              <>
+                {user ? <>Signed in as {user} with </> : <>Signed in with </>}
+                <code>{s.oidcIssuer}</code>. The password is not used; change how people sign in under Single sign-on
+                below.
+              </>
+            ) : (
+              'Once saved, the password stops working: everyone signs in through your OIDC provider.'
+            )}
           </p>
-          {signOut}
+          {s.oidcIssuer && signOut}
         </>
       ) : s.passwordFromEnv ? (
         <>
@@ -163,6 +173,104 @@ function PasswordSection(props: { form: Form; update: Update<Form>; settings: Se
           {(s.passwordSet || jellyfin) && signOut}
         </>
       )}
+    </Section>
+  )
+}
+
+function OIDCSection(props: Props & { jellyfin: boolean }) {
+  const { form, update, settings: s, jellyfin } = props
+  const o = form.oidc
+  const set = (change: Partial<Form['oidc']>) => update({ oidc: { ...o, ...change } })
+  // The app's address, with any path in front of unified, as the provider must send people back to it.
+  const base = new URL('.', window.location.href)
+  const callback = o.redirectUrl.trim() || new URL('auth/callback', base).href
+  const underPath = base.pathname !== '/' && !o.redirectUrl.trim()
+  const [copied, setCopied] = useState(false)
+  // The clipboard is only there on HTTPS and localhost; elsewhere the address is selected to copy by hand.
+  const canCopy = window.isSecureContext && !!navigator.clipboard
+  const copy = () =>
+    navigator.clipboard.writeText(callback).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    )
+  return (
+    <Section
+      title="Single sign-on (OIDC)"
+      hint={
+        jellyfin
+          ? 'Adds “Use single sign-on” to the sign-in page, through a provider such as Pocket ID. Whoever signs in there gets in as the Jellyfin account with their user name (preferred_username).'
+          : 'Sign in through a provider such as Pocket ID instead of the password. Once set up, the password no longer works, also not for scripts.'
+      }
+      more={
+        <>
+          Register unified at your provider as a client with a secret (in Pocket ID, under OIDC Clients) and the
+          callback URL below, then fill in its issuer URL, client ID and secret here. Saving checks that the provider
+          answers at the issuer URL. Empty the issuer and client ID to turn it off. Locked out? On the machine unified
+          runs on, run <code>unified password --none</code> (or <code>unified password</code> for a new password) and
+          restart unified, or empty <code>[oidc]</code> in the config file and restart it.
+        </>
+      }
+    >
+      <Field label="Issuer URL" help="The provider's address; for Pocket ID, the address it is opened at.">
+        <input
+          type="url"
+          placeholder="https://id.example.com"
+          spellCheck={false}
+          value={o.issuer}
+          onChange={(e) => set({ issuer: e.target.value })}
+        />
+      </Field>
+      <Field label="Client ID">
+        <input spellCheck={false} value={o.clientId} onChange={(e) => set({ clientId: e.target.value })} />
+      </Field>
+      <Field label="Client secret" group>
+        <SecretInput label="OIDC client secret" value={o.clientSecret} onChange={(v) => set({ clientSecret: v })} />
+      </Field>
+      <Field
+        label="Allowed users"
+        help={
+          jellyfin
+            ? 'Emails or user names, comma-separated, who may try; they still need a Jellyfin account. Empty: anyone the provider signs in.'
+            : 'Emails or user names, comma-separated. Empty: anyone the provider signs in, so set it with a provider anyone can sign up at.'
+        }
+      >
+        <input spellCheck={false} value={o.users} onChange={(e) => set({ users: e.target.value })} />
+      </Field>
+      <Field
+        label="Callback URL"
+        help={
+          underPath
+            ? 'Register this at the provider. unified is opened under a path here, so also set it as the redirect URL below.'
+            : 'Register this at the provider.'
+        }
+        group
+      >
+        <span className="copy-field">
+          <input readOnly value={callback} aria-label="Callback URL" onFocus={(e) => e.currentTarget.select()} />
+          {canCopy && (
+            <button type="button" className="button small" onClick={copy}>
+              <Stack show={copied ? 1 : 0}>{['Copy', 'Copied']}</Stack>
+            </button>
+          )}
+        </span>
+      </Field>
+      <details className="more" open={!!s.oidc.redirectUrl || undefined}>
+        <summary>Redirect URL</summary>
+        <div>
+          <Field
+            label="Redirect URL"
+            help="Only needed where unified can't tell its own address, as behind some proxies or under a path. Empty: the address unified is opened at, plus /auth/callback."
+          >
+            <input
+              type="url"
+              placeholder="https://unified.example.com/auth/callback"
+              spellCheck={false}
+              value={o.redirectUrl}
+              onChange={(e) => set({ redirectUrl: e.target.value })}
+            />
+          </Field>
+        </div>
+      </details>
     </Section>
   )
 }

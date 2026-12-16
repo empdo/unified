@@ -203,3 +203,15 @@ func (s *Store) RemoveWebSession(token string) error {
 	_, err := s.db.Exec(`DELETE FROM web_sessions WHERE token = ?`, hashToken(token))
 	return err
 }
+
+// EndWebSessions signs out of the web UI every browser but the one with the
+// token keep (none if ""), and, unless keepPassword, also those signed in
+// with the password.
+func (s *Store) EndWebSessions(keep string, keepPassword bool) error {
+	q, args := `DELETE FROM web_sessions WHERE token != ?`, []any{hashToken(keep)}
+	if keepPassword {
+		q, args = q+` AND name != ?`, append(args, PasswordSession)
+	}
+	_, err := s.db.Exec(q, args...)
+	return err
+}
