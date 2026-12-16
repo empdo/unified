@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -268,8 +269,8 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 
 // oidcAsJellyfinUser signs in, after the provider did, as the Jellyfin
 // user of the same name, as Jellyfin's SSO plugin names them after
-// preferred_username: admins get all of the web UI, the rest what members
-// may of it.
+// preferred_username, or of the name jellyfin_names gives theirs: admins
+// get all of the web UI, the rest what members may of it.
 func (s *server) oidcAsJellyfinUser(w http.ResponseWriter, r *http.Request, username string) {
 	c := s.conf.Get()
 	if username == "" {
@@ -280,11 +281,21 @@ func (s *server) oidcAsJellyfinUser(w http.ResponseWriter, r *http.Request, user
 		loginPage(w, http.StatusInternalServerError, "unified needs jellyfin_api_key to find your Jellyfin account.")
 		return
 	}
-	ju, err := s.jellyfin().UserByName(c.JellyfinAPIKey, username)
+	account, ok := jellyfinNameFor(c.OIDC.JellyfinNames, username)
+	if !ok {
+		s.run.Warnf("%s signed in with OIDC, but the Jellyfin account %s is matched to other names under Settings → Login", username, account)
+		loginPage(w, http.StatusForbidden, "The Jellyfin account "+account+" is matched to another user name of your provider, so "+username+" can't sign in as it. Ask whoever runs unified to match "+username+" to your Jellyfin account under Settings → Login.")
+		return
+	}
+	ju, err := s.jellyfin().UserByName(c.JellyfinAPIKey, account)
 	switch {
+	case errors.Is(err, jellyfin.ErrNotFound) && account != username:
+		s.run.Warnf("%s signed in with OIDC, matched to the Jellyfin account %s, which does not exist", username, account)
+		loginPage(w, http.StatusForbidden, username+" is matched to the Jellyfin account "+account+", but Jellyfin has no account of that name. Ask whoever runs unified to fix the match under Settings → Login.")
+		return
 	case errors.Is(err, jellyfin.ErrNotFound):
 		s.run.Warnf("%s signed in with OIDC, but has no Jellyfin account of that name", username)
-		loginPage(w, http.StatusForbidden, "There is no Jellyfin account named "+username+". Sign in to Jellyfin once to have it made, or ask whoever runs it.")
+		loginPage(w, http.StatusForbidden, "There is no Jellyfin account named "+username+". Sign in to Jellyfin once to have it made, or ask whoever runs unified to match your name to your Jellyfin account.")
 		return
 	case err != nil:
 		loginPage(w, http.StatusBadGateway, fmt.Sprintf("unified could not ask Jellyfin at %s about %s: %v", c.JellyfinURL, username, err))
@@ -301,6 +312,25 @@ func (s *server) oidcAsJellyfinUser(w http.ResponseWriter, r *http.Request, user
 	// they may use; relative, so a path prefix in front of unified stays.
 	w.Header().Set("Location", "../")
 	w.WriteHeader(http.StatusFound)
+}
+
+// jellyfinNameFor is the Jellyfin account a provider's user name signs in
+// as: the one the list matches it to, or else the one of the same name,
+// regardless of case. A Jellyfin account the list matches names to is
+// theirs alone, so that nobody given its name at the provider gets in as
+// it: for any other name it reports that account and false.
+func jellyfinNameFor(names map[string]string, username string) (string, bool) {
+	for from, to := range names {
+		if strings.EqualFold(from, username) {
+			return to, true
+		}
+	}
+	for _, to := range names {
+		if strings.EqualFold(to, username) {
+			return to, false
+		}
+	}
+	return username, true
 }
 
 // allowedUser says whether whom the provider signed in may use unified,
@@ -358,6 +388,28 @@ type oidcView struct {
 	RedirectURL  string   `json:"redirectUrl"`
 	// Optional: the provider's name on the sign-in page.
 	Name string `json:"name"`
+	// Provider user names and the Jellyfin accounts they sign in as, where
+	// the two differ; in the order the page lists them.
+	JellyfinNames []nameMatch `json:"jellyfinNames"`
+}
+
+// nameMatch is a provider's user name and the Jellyfin account it signs in as.
+type nameMatch struct {
+	Provider string `json:"provider"`
+	Jellyfin string `json:"jellyfin"`
+}
+
+// nameMatches lists jellyfin_names for the settings page, sorted by the
+// provider's name, as a map has no order of its own.
+func nameMatches(m map[string]string) []nameMatch {
+	out := []nameMatch{}
+	for from, to := range m {
+		out = append(out, nameMatch{from, to})
+	}
+	slices.SortFunc(out, func(a, b nameMatch) int {
+		return strings.Compare(strings.ToLower(a.Provider), strings.ToLower(b.Provider))
+	})
+	return out
 }
 
 // checkOIDC tidies and checks an OIDC sign-in from the settings page:
@@ -370,6 +422,24 @@ func checkOIDC(v oidcView, old config.OIDC) (config.OIDC, *oidc.Provider, error)
 		Issuer: strings.TrimSpace(v.Issuer), ClientID: strings.TrimSpace(v.ClientID),
 		ClientSecret: strings.TrimSpace(v.ClientSecret), RedirectURL: strings.TrimSpace(v.RedirectURL),
 		Name: strings.TrimSpace(v.Name),
+	}
+	for _, m := range v.JellyfinNames {
+		from, to := strings.TrimSpace(m.Provider), strings.TrimSpace(m.Jellyfin)
+		switch {
+		case from == "" && to == "":
+			continue
+		case from == "" || to == "":
+			return c, nil, errors.New("each matched name needs both the provider's user name and the Jellyfin account")
+		}
+		for have := range c.JellyfinNames {
+			if strings.EqualFold(have, from) {
+				return c, nil, fmt.Errorf("%s is matched twice; give each user name one Jellyfin account", from)
+			}
+		}
+		if c.JellyfinNames == nil {
+			c.JellyfinNames = map[string]string{}
+		}
+		c.JellyfinNames[from] = to
 	}
 	for _, u := range v.Users {
 		if u = strings.TrimSpace(u); u != "" && !slices.ContainsFunc(c.Users, func(o string) bool { return strings.EqualFold(o, u) }) {
@@ -404,15 +474,15 @@ func webAddress(s string) bool {
 }
 
 // oidcSaved puts a change to the OIDC sign-in into effect. When it signs
-// in with another provider or client, or lets fewer people in, everyone it
-// let in is signed out, and without Jellyfin accounts every other browser
+// in with another provider or client, lets fewer people in, or matches
+// names to other Jellyfin accounts, everyone it let in is signed out, and without Jellyfin accounts every other browser
 // too, since OIDC then replaces the password. The browser that made the
 // change stays signed in, so that a mistake can be put right from it.
 func (s *server) oidcSaved(w http.ResponseWriter, r *http.Request, old, now config.OIDC, p *oidc.Provider) {
 	if p != nil || !now.Enabled() {
 		s.oidc.use(now.Issuer, p)
 	}
-	if old.Issuer == now.Issuer && old.ClientID == now.ClientID && !narrower(old.Users, now.Users) {
+	if old.Issuer == now.Issuer && old.ClientID == now.ClientID && !narrower(old.Users, now.Users) && maps.Equal(old.JellyfinNames, now.JellyfinNames) {
 		return
 	}
 	jellyfin := s.jellyfinSignIn()

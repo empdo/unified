@@ -40,7 +40,7 @@ const toForm = (s: Settings): Form => ({
   transfer: s.transfer,
   newPassword: '',
   removePassword: false,
-  oidc: { ...s.oidc, users: s.oidc.users.join(', ') },
+  oidc: { ...s.oidc, users: s.oidc.users.join(', '), jellyfinNames: keyRows(s.oidc.jellyfinNames ?? []) },
 })
 
 // The groups of settings, each on a page of its own, with the form fields
@@ -259,6 +259,9 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
               users: form.oidc.users.split(',').map((u) => u.trim()).filter(Boolean),
               redirectUrl: form.oidc.redirectUrl.trim(),
               name: form.oidc.name.trim(),
+              jellyfinNames: unkeyRows(form.oidc.jellyfinNames)
+                .map((m) => ({ provider: m.provider.trim(), jellyfin: m.jellyfin.trim() }))
+                .filter((m) => m.provider || m.jellyfin),
             }
           : undefined,
       }),

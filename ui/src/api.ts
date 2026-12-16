@@ -580,6 +580,14 @@ export interface OIDCSettings {
   redirectUrl: string
   /** Optional: the provider's name on the sign-in page ("Sign in with Pocket ID"); empty says "single sign-on". */
   name: string
+  /** With Jellyfin accounts: provider user names and the Jellyfin account each signs in as, where they differ. */
+  jellyfinNames: NameMatch[]
+}
+
+/** A provider's user name and the Jellyfin account it signs in as. */
+export interface NameMatch {
+  provider: string
+  jellyfin: string
 }
 
 export interface SettingsUpdate {

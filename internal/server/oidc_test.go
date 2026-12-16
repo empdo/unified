@@ -484,3 +484,44 @@ func TestOIDCProviderNameOptional(t *testing.T) {
 		t.Errorf("sign-in options %s", w.Body)
 	}
 }
+
+// Matched names from the settings page: trimmed, blank lines dropped,
+// half lines and a name matched twice refused, read back in order.
+func TestOIDCNameMatchSettings(t *testing.T) {
+	s, h := newTestServer(t, "hunter2")
+	p := newFakeProvider(t)
+	body := func(m ...nameMatch) string {
+		b, _ := json.Marshal(map[string]any{
+			"quality": map[string]any{"resolutions": []string{"1080p"}},
+			"oidc":    oidcView{Issuer: p.URL, ClientID: "unified", ClientSecret: "secret", JellyfinNames: m},
+		})
+		return string(b)
+	}
+	for _, bad := range []string{
+		body(nameMatch{"emil.e", ""}),
+		body(nameMatch{"", "Emil"}),
+		body(nameMatch{"emil.e", "Emil"}, nameMatch{"Emil.E", "other"}),
+	} {
+		if w := do(h, "PUT", "/api/settings", bad, "hunter2"); w.Code != 400 {
+			t.Errorf("%s: %d %s, want 400", bad, w.Code, w.Body)
+		}
+	}
+	w := do(h, "PUT", "/api/settings", body(nameMatch{" zed ", " Zed "}, nameMatch{"", ""}, nameMatch{"emil.e", "Emil"}), "hunter2")
+	if w.Code != 204 {
+		t.Fatalf("saving: %d %s", w.Code, w.Body)
+	}
+	if got := s.conf.Get().OIDC.JellyfinNames; len(got) != 2 || got["zed"] != "Zed" || got["emil.e"] != "Emil" {
+		t.Errorf("saved %v", got)
+	}
+	owner := &browser{h: h, cookies: map[string]string{}}
+	for _, c := range w.Result().Cookies() {
+		owner.cookies[c.Name] = c.Value
+	}
+	var got struct {
+		OIDC oidcView `json:"oidc"`
+	}
+	json.Unmarshal(owner.get("GET", "/api/settings").Body.Bytes(), &got)
+	if m := got.OIDC.JellyfinNames; len(m) != 2 || m[0].Provider != "emil.e" || m[1].Provider != "zed" {
+		t.Errorf("read back %+v", m)
+	}
+}

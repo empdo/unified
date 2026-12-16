@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -179,6 +180,11 @@ type OIDC struct {
 	// The provider's name on the sign-in page, as in "Sign in with Pocket
 	// ID". Optional; empty says "single sign-on".
 	Name string `toml:"name"`
+	// With Jellyfin accounts, the Jellyfin account a provider's user name
+	// signs in as, where the two differ, regardless of case. A Jellyfin
+	// account named here is reached only from the names that point at it.
+	// Everyone else signs in as the Jellyfin account of their own name.
+	JellyfinNames map[string]string `toml:"jellyfin_names"`
 }
 
 // Subtitles is which subtitles to find for what is in the library, and the
@@ -586,6 +592,12 @@ users         = []
 # redirect_url = "https://unified.example.com/auth/callback"
 # Optional: the provider's name on the sign-in page ("Sign in with Pocket ID").
 # name = "Pocket ID"
+# With Jellyfin accounts, people sign in as the Jellyfin account of their
+# provider user name. Where the two differ, match them here (also under
+# Settings → Login); a Jellyfin account listed here is then reached only from
+# the names matched to it.
+# [oidc.jellyfin_names]
+# "emil.e" = "Emil"
 
 # Subtitles for what is in the library, in these languages (ISO 639-1 codes,
 # e.g. ["sv", "en"]). Found on OpenSubtitles.com, which needs an API key (a
@@ -801,6 +813,18 @@ func (c *Config) normalize() error {
 		}
 		c.SeerrOrigins[i] = canon
 	}
+	// Matched regardless of case, so one name listed twice would match by chance.
+	names := map[string]bool{}
+	for from, to := range c.OIDC.JellyfinNames {
+		key := strings.ToLower(strings.TrimSpace(from))
+		switch {
+		case key == "" || strings.TrimSpace(to) == "":
+			return fmt.Errorf("[oidc.jellyfin_names]: every line needs a user name and a Jellyfin account")
+		case names[key]:
+			return fmt.Errorf("[oidc.jellyfin_names]: %q is listed twice", from)
+		}
+		names[key] = true
+	}
 	if len(c.Quality.Resolutions) == 0 {
 		c.Quality.Resolutions = []string{"1080p", "720p"}
 	}
@@ -878,6 +902,7 @@ func (c *Config) clone() *Config {
 	n.Indexers = slices.Clone(c.Indexers)
 	n.Quality.PreferLanguages = slices.Clone(c.Quality.PreferLanguages)
 	n.OIDC.Users = slices.Clone(c.OIDC.Users)
+	n.OIDC.JellyfinNames = maps.Clone(c.OIDC.JellyfinNames)
 	n.SeerrOrigins = slices.Clone(c.SeerrOrigins)
 	n.Profiles = slices.Clone(c.Profiles)
 	for i := range n.Profiles {

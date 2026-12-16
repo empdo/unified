@@ -1,4 +1,4 @@
-import type { DownloadFolder, Indexer, Naming, Profile, Quality, Transfer } from '../../api'
+import type { DownloadFolder, Indexer, NameMatch, Naming, Profile, Quality, Transfer } from '../../api'
 
 /** The settings as they are being edited. The page holds it, and each tab
  * gets the parts it shows and the functions that change them. */
@@ -26,7 +26,15 @@ export interface Form {
   newPassword: string
   removePassword: boolean
   /** The OIDC sign-in, with its users as typed: comma-separated. */
-  oidc: { issuer: string; clientId: string; clientSecret: string; users: string; redirectUrl: string; name: string }
+  oidc: {
+    issuer: string
+    clientId: string
+    clientSecret: string
+    users: string
+    redirectUrl: string
+    name: string
+    jellyfinNames: Keyed<NameMatch>[]
+  }
 }
 
 /** Whether a form's OIDC sign-in is on: it needs both an issuer and a client ID. */

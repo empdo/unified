@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"unified/internal/config"
@@ -226,5 +227,70 @@ func TestJellyfinSignInWithOIDC(t *testing.T) {
 	b = &browser{h: h, cookies: map[string]string{}}
 	if w := b.signIn(t, p, map[string]any{"preferred_username": "carol"}); w.Code != 403 {
 		t.Errorf("disabled: %d", w.Code)
+	}
+}
+
+// Matched names sign in as the Jellyfin account they are matched to, and
+// that account is then reached only from them: not by its own name.
+func TestJellyfinSignInWithMatchedNames(t *testing.T) {
+	s, h, p := newOIDCServer(t, nil)
+	jf := fakeJellyfin(t)
+	if err := s.conf.Update(func(c *config.Config) error {
+		c.JellyfinURL, c.JellyfinAPIKey = jf.URL, "jfkey"
+		c.OIDC.JellyfinNames = map[string]string{"carol.p": "carol", "stranger": "nobody"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setJellyfinSignIn(t, s, true)
+
+	for _, name := range []string{"carol.p", "Carol.P"} {
+		b := &browser{h: h, cookies: map[string]string{}}
+		if w := b.signIn(t, p, map[string]any{"preferred_username": name}); w.Code != 302 {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+		}
+		var me struct{ Name string }
+		w := b.get("GET", "/api/me")
+		json.Unmarshal(w.Body.Bytes(), &me)
+		if !strings.EqualFold(me.Name, "carol") {
+			t.Errorf("%s signed in as %s", name, w.Body)
+		}
+	}
+
+	// Carol's own name no longer gets in as her; Alice, unmatched, still does.
+	b := &browser{h: h, cookies: map[string]string{}}
+	if w := b.signIn(t, p, map[string]any{"preferred_username": "carol"}); w.Code != 403 || !strings.Contains(w.Body.String(), "matched to another user name") {
+		t.Errorf("carol by her own name: %d %s", w.Code, w.Body)
+	}
+	b = &browser{h: h, cookies: map[string]string{}}
+	if w := b.signIn(t, p, map[string]any{"preferred_username": "alice"}); w.Code != 302 {
+		t.Errorf("alice: %d %s", w.Code, w.Body)
+	}
+	// Matched to an account Jellyfin doesn't have: said so, not signed in.
+	b = &browser{h: h, cookies: map[string]string{}}
+	if w := b.signIn(t, p, map[string]any{"preferred_username": "stranger"}); w.Code != 403 || !strings.Contains(w.Body.String(), "Jellyfin has no account of that name") {
+		t.Errorf("stranger: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestJellyfinNameFor(t *testing.T) {
+	names := map[string]string{"emil.e": "Emil", "bob": "robert"}
+	for _, c := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"emil.e", "Emil", true},
+		{"EMIL.E", "Emil", true},
+		{"alice", "alice", true},
+		{"emil", "Emil", false},     // Emil is matched to emil.e only
+		{"Robert", "robert", false}, // and robert to bob only
+		{"bob", "robert", true},
+	} {
+		if got, ok := jellyfinNameFor(names, c.in); got != c.want || ok != c.ok {
+			t.Errorf("%s: %s %v, want %s %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+	if got, ok := jellyfinNameFor(nil, "alice"); got != "alice" || !ok {
+		t.Errorf("no list: %s %v", got, ok)
 	}
 }
