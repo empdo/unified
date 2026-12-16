@@ -151,6 +151,7 @@
 .rates:hover { text-decoration: underline; }
 .vpn {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 8px;
   font-size: 14px;
@@ -179,12 +180,19 @@
 .rates .moving-down svg, .wire-rates.moving .lucide-arrow-down { animation: drip 1.6s var(--ease-in-out) infinite; }
 @keyframes drip { 0%, 100% { translate: 0 -1px; } 50% { translate: 0 2px; } }
 
-/* Who is signed in, for members (who have no settings), with the way out. */
+/* Who is signed in, with the way out. */
 .account { display: inline-flex; align-items: center; gap: 4px 6px; min-width: 0; }
 .account-name { font-size: 14px; font-weight: 600; color: var(--muted); max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 720px) {
-  .account-name, .account-out { display: none; }
+/* Short of room beside the tabs, Sign out keeps only its icon, and the name
+   gives way before the status does; on a phone the name stays, shorter. */
+@media (max-width: 960px) {
+  .account-out { display: none; }
   .account .button { width: 44px; padding: 0; justify-content: center; }
+  .account-name { max-width: 12ch; }
+  .tabs { column-gap: 20px; }
+}
+@media (max-width: 720px) {
+  .account-name { max-width: 9ch; }
 }
 
 /* The server can't be reached: a red bar across the top. */
