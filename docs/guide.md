@@ -216,8 +216,19 @@ sign-in page then offers **Use single sign-on** (or **Sign in with Pocket
 ID**, if you fill in the optional provider name), which goes to the provider
 and back, and signs in as the Jellyfin account whose name is the provider's
 `preferred_username` (as the SSO plugin names accounts), regardless of case.
-Nobody without a Jellyfin account of that name gets in, and the allowed
-users (`users` under `[oidc]`) still limit who may try. With Jellyfin accounts on, signing in
+Nobody without a Jellyfin account of that name, or one matched to it
+(below), gets in, and the allowed
+users (`users` under `[oidc]`) still limit who may try.
+
+Where someone's user name at the provider isn't their Jellyfin name, match
+the two under **Matched names** (Settings → Login, or
+`[oidc.jellyfin_names]` in the config file, as `"emil.e" = "Emil"`);
+everyone else needs no line there. Names match regardless of case. A
+Jellyfin account matched there is reached only from the names matched to
+it, not by its own name, so nobody can take it by renaming themselves at
+the provider. Saving a change to the list signs out the other browsers
+signed in with Jellyfin accounts, as the matches they signed in by may
+have changed. With Jellyfin accounts on, signing in
 through OIDC no longer gives all of the web UI by itself: only Jellyfin's
 admins get it, and everyone else what members may do.
 
@@ -1001,6 +1012,7 @@ Jellyfin accounts, it signs in as the Jellyfin account named by
 | `users` | `[]` | Who may sign in, by email or user name; empty lets in anyone the provider signs in for this client. |
 | `redirect_url` | not set | Where the provider sends people back. Empty: the address unified is opened at plus `/auth/callback`. |
 | `name` | `""` | Optional. The provider's name on the sign-in page, as in "Sign in with Pocket ID", at most 40 characters. Empty: "single sign-on". |
+| `[oidc.jellyfin_names]` | none | Optional, with Jellyfin accounts. Provider user names and the Jellyfin account each signs in as, where the two differ, one `"provider name" = "Jellyfin name"` per line; each provider name once, regardless of case. A Jellyfin account listed is reached only from the names matched to it. |
 
 ### [subtitles]
 

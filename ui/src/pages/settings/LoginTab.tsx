@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { api, type Settings } from '../../api'
+import { X } from 'lucide-react'
 import { Busy, Stack } from '../../components'
 import { useConfirm } from '../../confirm'
 import { useAction } from '../../hooks'
-import { oidcOn, type Form, type Update } from './form'
+import { newRowId, oidcOn, type Form, type Update } from './form'
 import { Field, SecretInput, Section } from './shared'
 
 type Props = { form: Form; update: Update<Form>; settings: Settings; user: string }
@@ -198,7 +199,7 @@ function OIDCSection(props: Props & { jellyfin: boolean }) {
       title="Single sign-on (OIDC)"
       hint={
         jellyfin
-          ? 'Adds “Use single sign-on” to the sign-in page, through a provider such as Pocket ID. Whoever signs in there gets in as the Jellyfin account with their user name (preferred_username).'
+          ? 'Adds “Use single sign-on” to the sign-in page, through a provider such as Pocket ID. Whoever signs in there gets in as the Jellyfin account with their user name (preferred_username), or the one matched to it below.'
           : 'Sign in through a provider such as Pocket ID instead of the password. Once set up, the password no longer works, also not for scripts.'
       }
       more={
@@ -242,6 +243,7 @@ function OIDCSection(props: Props & { jellyfin: boolean }) {
       >
         <input spellCheck={false} value={o.users} onChange={(e) => set({ users: e.target.value })} />
       </Field>
+      {jellyfin && <NameMatches form={form} update={update} provider={o.name.trim()} />}
       <Field
         label="Callback URL"
         help={
@@ -278,5 +280,77 @@ function OIDCSection(props: Props & { jellyfin: boolean }) {
         </div>
       </details>
     </Section>
+  )
+}
+
+/** Provider user names matched to Jellyfin accounts of another name. */
+function NameMatches(props: { form: Form; update: Update<Form>; provider: string }) {
+  const { form, update, provider } = props
+  const rows = form.oidc.jellyfinNames
+  const setRows = (jellyfinNames: Form['oidc']['jellyfinNames']) => update({ oidc: { ...form.oidc, jellyfinNames } })
+  const theirs = `${provider || 'Provider'} user name`
+  return (
+    <Field
+      label="Matched names (optional)"
+      help={
+        <>
+          Only for people whose {provider || 'provider'} user name isn't their Jellyfin name; everyone else needs no line
+          here. A Jellyfin account matched here is reached only from the names matched to it, so nobody can take it by
+          renaming themselves at the provider.
+        </>
+      }
+      group
+    >
+      {rows.length > 0 && (
+        <div className="name-matches">
+          <span className="muted small" aria-hidden="true">
+            {theirs}
+          </span>
+          <span aria-hidden="true" />
+          <span className="muted small" aria-hidden="true">
+            Jellyfin account
+          </span>
+          <span aria-hidden="true" />
+          {rows.map((m) => (
+            <div key={m.rowId} className="name-match">
+              <input
+                aria-label={theirs}
+                spellCheck={false}
+                autoCapitalize="none"
+                value={m.provider}
+                onChange={(e) => setRows(rows.map((r) => (r.rowId === m.rowId ? { ...r, provider: e.target.value } : r)))}
+              />
+              <span className="muted" aria-hidden="true">
+                →
+              </span>
+              <input
+                aria-label="Jellyfin account"
+                spellCheck={false}
+                autoCapitalize="none"
+                value={m.jellyfin}
+                onChange={(e) => setRows(rows.map((r) => (r.rowId === m.rowId ? { ...r, jellyfin: e.target.value } : r)))}
+              />
+              <button
+                type="button"
+                className="button quiet small"
+                aria-label={`Remove the match for ${m.provider || 'this name'}`}
+                onClick={() => setRows(rows.filter((r) => r.rowId !== m.rowId))}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="actions">
+        <button
+          type="button"
+          className="button small"
+          onClick={() => setRows([...rows, { provider: '', jellyfin: '', rowId: newRowId() }])}
+        >
+          Match a name
+        </button>
+      </div>
+    </Field>
   )
 }

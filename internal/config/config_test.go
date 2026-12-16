@@ -663,3 +663,22 @@ languages = ["sv"]
 		t.Errorf("reads back as %+v, %v", c, err)
 	}
 }
+
+// Provider names matched to Jellyfin accounts: each once, regardless of case.
+func TestOIDCJellyfinNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	base := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
+	os.WriteFile(path, []byte(base+"[oidc.jellyfin_names]\n\"emil.e\" = \"Emil\"\n"), 0o600)
+	if c, err := Load(path); err != nil || c.OIDC.JellyfinNames["emil.e"] != "Emil" {
+		t.Errorf("loaded %v %+v", err, c.OIDC.JellyfinNames)
+	}
+	for _, bad := range []string{
+		"[oidc.jellyfin_names]\n\"emil\" = \"Emil\"\n\"EMIL\" = \"other\"\n",
+		"[oidc.jellyfin_names]\n\"emil\" = \"\"\n",
+	} {
+		os.WriteFile(path, []byte(base+bad), 0o600)
+		if _, err := Load(path); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
