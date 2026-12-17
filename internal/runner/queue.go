@@ -117,19 +117,22 @@ func (r *Runner) unqueue(drop func(queuedDownload) bool) []queuedDownload {
 }
 
 // fillSlots starts queued downloads, oldest first, while there are free
-// slots.
-func (r *Runner) fillSlots() error {
+// slots. One that cannot start is failed; should the database fail to
+// record that, it stays first in line, and is tried again on the next tick.
+func (r *Runner) fillSlots() {
 	for n := freeSlots(r.cfg().MaxActiveDownloads, len(r.active)); n > 0 && len(r.queue) > 0; {
 		q := r.queue[0]
-		r.queue = r.queue[1:]
 		t, err := r.eng.Add(q.dl.Source)
 		if err != nil {
-			r.Warnf("[%d] cannot start %s: %v", q.dl.ID, q.dl.Name, err)
-			if err := r.st.FailDownload(q.dl.ID, fmt.Sprintf("could not start: %v", err), time.Now().Add(swarmBlock)); err != nil {
-				return err
+			if dbErr := r.st.FailDownload(q.dl.ID, fmt.Sprintf("could not start: %v", err), time.Now().Add(swarmBlock)); dbErr != nil {
+				r.dbFailed(kindQueue, fmt.Errorf("[%d] %w", q.dl.ID, dbErr))
+				return
 			}
+			r.queue = r.queue[1:]
+			r.Warnf("[%d] cannot start %s: %v", q.dl.ID, q.dl.Name, err)
 			continue
 		}
+		r.queue = r.queue[1:]
 		if q.waited {
 			r.Logf("[%d] starting %s", q.dl.ID, q.dl.Name)
 		}
@@ -139,7 +142,7 @@ func (r *Runner) fillSlots() error {
 	for i := range r.queue {
 		r.queue[i].waited = true
 	}
-	return nil
+	r.dbOK(kindQueue)
 }
 
 // limitSeeds lets the downloads that finished first seed, up to the limit,

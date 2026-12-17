@@ -118,6 +118,8 @@ export interface Status {
   log: string[]
   vpn: string
   vpnError: string
+  /** The database's error while it can't be written to; unified keeps running and tries again. */
+  dbError: string
   disk: DiskStatus
   /** What is being searched for on the indexers, and how many wanted items wait for a search. */
   search: { current: { mediaId: number; label: string } | null; queued: number }

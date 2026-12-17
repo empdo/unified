@@ -18,18 +18,30 @@ import (
 // the client. Their files stay where they are. Each follows the rules of the
 // indexer it came from, or the global ones; see config.SeedRulesFor.
 // Seeds whose files are gone, as when they were deleted while unified was
-// not running, are stopped too.
+// not running, are stopped too. A seed whose stop the database fails to
+// record seeds on, and is looked at again on the next tick.
 func (r *Runner) stopSeeding() {
 	cfg := r.cfg()
+	var stopErr error
+	defer func() {
+		if stopErr != nil {
+			r.dbFailed(kindSeeds, stopErr)
+		} else {
+			r.dbOK(kindSeeds)
+		}
+	}()
 	for id, a := range r.seeding {
 		if a.resumed && engine.HasInfo(a.t) {
-			a.resumed = false
 			a.skip = r.skipFiles(a, true)
 			if missing := r.missingFile(a); missing != "" {
+				if err := r.stopSeed(a); err != nil {
+					stopErr = err
+					continue
+				}
 				r.Logf("[%d] %s is gone, stopped seeding %s", id, missing, a.dl.Name)
-				r.stopSeed(a)
 				continue
 			}
+			a.resumed = false
 		}
 		rules := cfg.SeedRulesFor(a.dl.Indexer)
 		if rules.Ratio <= 0 && cfg.SeedDays <= 0 && !rules.TimeOnly {
@@ -49,12 +61,15 @@ func (r *Runner) stopSeeding() {
 			reason = fmt.Sprintf("seeded for %.1f days", seeded.Hours()/24)
 		}
 		if reason != "" {
-			r.Logf("[%d] %s, stopped seeding", id, reason)
 			_, up := a.transferred()
+			files := r.torrentFiles(a)
+			if err := r.stopSeed(a); err != nil {
+				stopErr = err
+				continue
+			}
+			r.Logf("[%d] %s, stopped seeding", id, reason)
 			r.record(store.EventSeeded, a.mediaID, r.mediaTitle(a.mediaID, a.dl.Name),
 				fmt.Sprintf("%s: uploaded %s, ratio %.2f (%s)", a.dl.Name, engine.Size(up), ratio, reason))
-			files := r.torrentFiles(a)
-			r.stopSeed(a)
 			r.dropCopy(a.dl, files)
 		}
 	}
@@ -71,7 +86,7 @@ func (r *Runner) inLibrary(a *activeDownload) bool {
 	a.inLibrary = false
 	items, err := r.st.ItemsOfDownload(a.dl.ID)
 	if err != nil {
-		r.Warnf("[%d] %v", a.dl.ID, err)
+		r.warnThrottled("seed in library", "[%d] %v", a.dl.ID, err)
 		return false
 	}
 	files := r.torrentFiles(a)
@@ -91,14 +106,16 @@ func (r *Runner) inLibrary(a *activeDownload) bool {
 }
 
 // stopSeed removes a seed from the client for good: it is not seeded again
-// after a restart. Its files stay.
-func (r *Runner) stopSeed(a *activeDownload) {
+// after a restart. Its files stay. Should the database fail to record that,
+// it seeds on, as the database has it.
+func (r *Runner) stopSeed(a *activeDownload) error {
 	r.saveDownload(a)
+	if err := r.st.SetSeeding(a.dl.ID, false); err != nil {
+		return fmt.Errorf("[%d] %w", a.dl.ID, err)
+	}
 	a.t.Drop()
 	delete(r.seeding, a.dl.ID)
-	if err := r.st.SetSeeding(a.dl.ID, false); err != nil {
-		r.Warnf("[%d] %v", a.dl.ID, err)
-	}
+	return nil
 }
 
 // missingFile returns the first of a seed's files that is not in the

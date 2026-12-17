@@ -195,11 +195,11 @@ func (r *Runner) notHeld(items []store.Item) []store.Item {
 // planSearch starts a round, in place of any still under way, of the wanted
 // items whose turn has come, or with force, all of them.
 func (r *Runner) planSearch(force bool) error {
-	r.plan = nil
 	wanted, err := r.st.WantedItems()
 	if err != nil {
-		return err
+		return err // the round under way, if any, goes on
 	}
+	r.plan = nil
 	wanted = r.settleUpgrades(r.notHeld(wanted))
 	if len(wanted) > 0 && len(r.cfg().Indexers) == 0 {
 		r.Warnf("%d items wanted, but no indexers are configured", len(wanted))
@@ -239,7 +239,7 @@ func (r *Runner) searchingFor(id int64) bool {
 }
 
 // nextSearch takes the round's next search, or returns nil when the round
-// is over.
+// is over. Should the database fail, the search stays first in the round.
 func (r *Runner) nextSearch() (*searchJob, error) {
 	var names []string
 	for _, ix := range r.cfg().Indexers {
@@ -248,9 +248,13 @@ func (r *Runner) nextSearch() (*searchJob, error) {
 	for len(r.plan) > 0 {
 		t := r.plan[0]
 		r.plan = r.plan[1:]
+		putBack := func(err error) (*searchJob, error) {
+			r.plan = append([]searchTask{t}, r.plan...)
+			return nil, err
+		}
 		items, err := r.stillWanted(t.group.items)
 		if err != nil {
-			return nil, err
+			return putBack(err)
 		}
 		if len(items) == 0 {
 			continue
@@ -269,7 +273,7 @@ func (r *Runner) nextSearch() (*searchJob, error) {
 		}
 		m, err := r.st.Media(t.group.media)
 		if err != nil {
-			return nil, err
+			return putBack(err)
 		}
 		job := &searchJob{task: t, m: m, items: items}
 		if !m.IsShow() {
@@ -279,7 +283,7 @@ func (r *Runner) nextSearch() (*searchJob, error) {
 		}
 		all, err := r.st.Items(m.ID)
 		if err != nil {
-			return nil, err
+			return putBack(err)
 		}
 		if t.single {
 			season, episode := items[0].Scene()
@@ -360,7 +364,9 @@ func (r *Runner) runSearch(ctx context.Context, job searchJob) searchResult {
 }
 
 // finishSearch grabs the best of what a search found, or notes why there was
-// nothing, and plans what follows from it.
+// nothing, and plans what follows from it. Should the database fail before
+// anything is grabbed, it returns the error, and is called again with the
+// same result.
 func (r *Runner) finishSearch(res searchResult) error {
 	job := res.job
 	r.mu.Lock()
@@ -406,7 +412,12 @@ func (r *Runner) finishSearch(res searchResult) error {
 	for _, it := range items {
 		ids = append(ids, it.ID)
 	}
-	return r.st.SearchMissed(ids, time.Now())
+	if err := r.st.SearchMissed(ids, time.Now()); err != nil {
+		// Not tried again, as that would search again: the items only wait
+		// less long for their next search.
+		r.warnThrottled("search missed", "could not record that the search found nothing: %v", err)
+	}
+	return nil
 }
 
 // endRound forgets the searches shown as waiting once a round is over, as
@@ -421,28 +432,38 @@ func (r *Runner) endRound() {
 	}
 }
 
-// dispatchSearch hands the round's next search to the worker, when it is
-// free.
-func (r *Runner) dispatchSearch() error {
+// dispatchSearch deals with what the worker found, then hands the round's
+// next search to it, when it is free. Should the database fail, what was
+// found is kept and the search stays under way, or the next search stays
+// first in the round, and that is tried again on the next pass.
+func (r *Runner) dispatchSearch() {
+	if r.found != nil {
+		if err := r.finishSearch(*r.found); err != nil {
+			r.dbFailed(kindSearch, err)
+			return
+		}
+		r.found, r.inFlight = nil, nil
+	}
 	if r.inFlight != nil {
-		return nil
+		return
 	}
 	job, err := r.nextSearch()
 	if err != nil {
-		return err
+		r.dbFailed(kindSearch, err)
+		return
 	}
+	r.dbOK(kindSearch)
 	if job == nil {
 		if r.roundOpen {
 			r.roundOpen = false
 			r.endRound()
 		}
-		return nil
+		return
 	}
 	r.roundOpen = true
 	r.beginSearch(job)
 	r.inFlight = job
 	r.searchJobs <- *job // the worker is idle, and the channel holds one
-	return nil
 }
 
 // searchWorker runs the searches the loop hands it, one at a time, until

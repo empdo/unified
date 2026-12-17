@@ -141,7 +141,7 @@ func TestStrmReplacedOnImport(t *testing.T) {
 	got, _ := r.st.Item(items[0].ID)
 	delete(r.active, a.dl.ID)
 	*changed = nil
-	if err := r.finishImport(importDone{a: a, m: m, items: []store.Item{got},
+	if _, err := r.finishImport(importDone{a: a, m: m, items: []store.Item{got},
 		results: []importer.Result{{ItemID: got.ID, Dest: dest}}}); err != nil {
 		t.Fatal(err)
 	}

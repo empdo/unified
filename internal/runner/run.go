@@ -42,7 +42,14 @@ const (
 	// How often the bytes downloaded and uploaded are saved, so a crash
 	// loses little of the totals and seed ratios.
 	saveInterval = time.Minute
+	// How long after an import failed, as when the library's disk was full,
+	// it is tried again.
+	importRetry = 5 * time.Minute
 )
+
+// tickEvery is how often the loop follows the downloads; tests make it
+// shorter.
+var tickEvery = 5 * time.Second
 
 type activeDownload struct {
 	dl       store.Download
@@ -70,6 +77,11 @@ type activeDownload struct {
 	// Bytes downloaded and uploaded in earlier runs, before the torrent was
 	// added this time; the torrent's own counts start from 0.
 	downBefore, upBefore int64
+	// An import that finished, its result yet to be recorded: kept while the
+	// database fails, to be recorded on a later tick (see recordImport).
+	imported *importDone
+	// After an import failed, when to try it again.
+	importAgain time.Time
 	// Whether a seed's data is still a file of the library, as of the last
 	// check, which is made at most once a minute.
 	inLibrary        bool
@@ -140,9 +152,12 @@ type Runner struct {
 	// Imported downloads still in the client, until they reach the seed ratio.
 	seeding map[int64]*activeDownload
 	// The searches left in the round under way, the one the worker is
-	// running, and whether a round is open, to tidy up after it.
+	// running, and whether a round is open, to tidy up after it. found is
+	// what the worker found, kept while the database fails, and inFlight
+	// stays set until it is dealt with.
 	plan      []searchTask
 	inFlight  *searchJob
+	found     *searchResult
 	roundOpen bool
 	// To and from the search worker, and the feeds fetched in the
 	// background; feedsBusy while a fetch is under way.
@@ -179,6 +194,14 @@ type Runner struct {
 	// the loop goroutine uses these.
 	folderUsed   uint64
 	folderUsedAt time.Time
+	// Downloads marked as failed whose failure is yet to be recorded, as the
+	// database failed; only the loop goroutine uses it.
+	toFail map[int64]bool
+	// What fails in the database, by the kind of work, and when each kind of
+	// warning was last logged (see dberr.go); only the loop goroutine uses
+	// these.
+	dbFailing map[string]string
+	warnedAt  map[string]time.Time
 
 	// Original languages looked up for the after-import hooks, by media id.
 	langMu sync.Mutex
@@ -193,6 +216,7 @@ type Runner struct {
 	lines     []string
 	vpn       string // interface and addresses, "" when not bound
 	vpnErr    string
+	dbErr     string // the database's latest error, while it fails
 	disk      DiskStatus
 	// Where the search for each wanted item stands, by item, and what is
 	// being searched for right now.
@@ -357,7 +381,7 @@ func (r *Runner) Run(keepRunning bool) error {
 	bg.Go(func() { r.searchWorker(bgCtx) })
 	bg.Go(func() { r.maintain(bgCtx) })
 	r.applyRateLimits()
-	tick := time.NewTicker(5 * time.Second)
+	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
 	retry := time.NewTicker(searchCheck)
 	defer retry.Stop()
@@ -372,19 +396,21 @@ func (r *Runner) Run(keepRunning bool) error {
 		r.applyRateLimits()
 		r.measureTransfer()
 		if pending && up {
+			// Should the database fail, pending stays set, and the round is
+			// planned again on the next pass.
 			if err := r.planSearch(force); err != nil {
-				return err
+				r.dbFailed(kindPlan, err)
+			} else {
+				r.dbOK(kindPlan)
+				pending, force = false, false
 			}
-			pending, force = false, false
 		}
 		if up {
-			if err := r.dispatchSearch(); err != nil {
-				return err
-			}
+			r.dispatchSearch()
 		}
 		r.publish()
 		searching := r.inFlight != nil || len(r.plan) > 0
-		if len(r.active) == 0 && len(r.queue) == 0 && !searching && !keepRunning {
+		if len(r.active) == 0 && len(r.queue) == 0 && len(r.toFail) == 0 && !searching && !keepRunning {
 			r.Logf("nothing left to download")
 			return nil
 		}
@@ -403,17 +429,15 @@ func (r *Runner) Run(keepRunning bool) error {
 			pending = true
 			continue
 		case res := <-r.searchDone:
-			r.inFlight = nil
 			if !up {
 				// Nothing is grabbed while the VPN is down; it is searched
 				// again once it is back.
+				r.inFlight = nil
 				r.setSearch(res.job.items, "queued", "")
 				r.plan = append([]searchTask{res.job.task}, r.plan...)
 				continue
 			}
-			if err := r.finishSearch(res); err != nil {
-				return err
-			}
+			r.found = &res // dealt with at the top of the loop
 			continue
 		case <-rss.C:
 			if c := r.cfg(); up && !r.feedsBusy && len(c.Indexers) > 0 && r.checkDisk() {
@@ -434,19 +458,11 @@ func (r *Runner) Run(keepRunning bool) error {
 			}
 			continue
 		case id := <-r.fails:
-			if a, ok := r.active[id]; ok {
-				delete(r.active, id)
-				if err := r.fail(a, "marked as failed", true); err != nil {
-					return err
-				}
-			} else {
-				for _, q := range r.unqueue(func(q queuedDownload) bool { return q.dl.ID == id }) {
-					r.recordDownload(store.EventFailed, q.dl.ID, q.dl.Name+": marked as failed")
-				}
-				if err := r.st.FailDownload(id, "marked as failed", time.Time{}); err != nil {
-					return err
-				}
+			if r.toFail == nil {
+				r.toFail = map[int64]bool{}
 			}
+			r.toFail[id] = true
+			r.failMarked()
 			pending = true
 			continue
 		case g := <-r.grabs:
@@ -461,30 +477,44 @@ func (r *Runner) Run(keepRunning bool) error {
 				r.stillAwaited(d) // only to delete what was copied for nothing
 				continue
 			}
-			delete(r.active, d.a.dl.ID)
-			if err := r.finishImport(d); err != nil {
-				return err
+			// Should the database fail, the download stays as it is, shown
+			// as importing, and the result is recorded on a later tick.
+			left, err := r.finishImport(d)
+			if err != nil {
+				r.dbFailed(kindDownloads, fmt.Errorf("[%d] %w", d.a.dl.ID, err))
 			}
-			pending = true
+			if left {
+				delete(r.active, d.a.dl.ID)
+				pending = true
+			}
 			continue
 		case <-tick.C:
+		}
+		if len(r.toFail) > 0 {
+			r.failMarked()
 		}
 		if !up {
 			continue
 		}
+		// A download whose step failed in the database stays as it is, and
+		// its step is tried again on the next tick.
+		var stepErr error
 		for id, a := range r.active {
-			changed, err := r.step(a)
+			left, err := r.step(a)
 			if err != nil {
-				return err
+				stepErr = fmt.Errorf("[%d] %w", id, err)
 			}
-			if changed {
+			if left {
 				delete(r.active, id)
 				pending = true
 			}
 		}
-		if err := r.fillSlots(); err != nil {
-			return err
+		if stepErr != nil {
+			r.dbFailed(kindDownloads, stepErr)
+		} else {
+			r.dbOK(kindDownloads)
 		}
+		r.fillSlots()
 		r.sweepStrms()
 		r.stopSeeding()
 		r.limitSeeds()
@@ -543,18 +573,24 @@ func (r *Runner) record(event string, mediaID int64, title, detail string) {
 // recordDownload adds an event about a download to the history, naming what
 // it was meant to bring.
 func (r *Runner) recordDownload(event string, id int64, detail string) {
+	mediaID, title := r.aboutDownload(id)
+	r.record(event, mediaID, title, detail)
+}
+
+// aboutDownload is the movie or show a download is meant to bring, and what
+// of it, for the history. Ask before the download ends: its items no longer
+// point at it then.
+func (r *Runner) aboutDownload(id int64) (mediaID int64, title string) {
 	items, _ := r.st.DownloadItems(id)
 	if len(items) == 0 {
 		mediaID := r.st.DownloadMedia(id)
-		r.record(event, mediaID, r.mediaTitle(mediaID, ""), detail)
-		return
+		return mediaID, r.mediaTitle(mediaID, "")
 	}
 	m, err := r.st.Media(items[0].MediaID)
 	if err != nil {
-		r.record(event, 0, "", detail)
-		return
+		return 0, ""
 	}
-	r.record(event, m.ID, library.Describe(m, items), detail)
+	return m.ID, library.Describe(m, items)
 }
 
 // mediaTitle names a movie or show for the history, or returns fallback when

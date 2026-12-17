@@ -531,7 +531,8 @@ function Dateline({ downloading }: { downloading: number }) {
   const admin = useMe().admin
   const arrived = status?.arrivedToday ?? 0
   const vpnDown = admin && !!status?.status.vpnError
-  const news = arrived > 0 || downloading > 0 || vpnDown
+  const dbDown = admin && !!status?.status.dbError
+  const news = arrived > 0 || downloading > 0 || vpnDown || dbDown
   return (
     <span className={`dateline${news ? ' has-news' : ''}`}>
       {today()}
@@ -559,7 +560,15 @@ function Dateline({ downloading }: { downloading: number }) {
           </a>
         </>
       )}
-      {arrived === 0 && downloading === 0 && !vpnDown && ' · TV & film'}
+      {dbDown && (
+        <>
+          {' · '}
+          <a className="alarm" href={href('/activity')}>
+            Database not saving
+          </a>
+        </>
+      )}
+      {arrived === 0 && downloading === 0 && !vpnDown && !dbDown && ' · TV & film'}
     </span>
   )
 }

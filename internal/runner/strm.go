@@ -154,7 +154,7 @@ func (r *Runner) clearStrms(id int64) []string {
 		removeEmptyDirs(filepath.Dir(path), libraryRoot(path, roots))
 	}
 	if err := r.st.SetStrmFiles(id, nil); err != nil {
-		r.Warnf("[%d] could not record its .strm files as removed: %v", id, err)
+		r.warnThrottled("strm", "[%d] could not record its .strm files as removed: %v", id, err)
 		return removed // tried again next round
 	}
 	delete(r.strms, id)
