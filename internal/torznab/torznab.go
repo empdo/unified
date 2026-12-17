@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"unified/internal/config"
+	"unified/internal/redact"
 )
 
 // Standard Torznab category ids.
@@ -299,7 +300,7 @@ func get(ctx context.Context, ix config.Indexer, q url.Values) ([]byte, error) {
 		return nil, fmt.Errorf("%s: no answer within %s", ix.Name, ix.Timeout())
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", ix.Name, redact(err, ix.APIKey))
+		return nil, fmt.Errorf("%s: %w", ix.Name, redact.Err(err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -320,17 +321,4 @@ func get(ctx context.Context, ix config.Indexer, q url.Values) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %s", ix.Name, resp.Status)
 	}
 	return body, nil
-}
-
-// redact keeps the API key out of error messages, which include the URL.
-func redact(err error, key string) error {
-	if uerr, ok := err.(*url.Error); ok && key != "" {
-		if u, perr := url.Parse(uerr.URL); perr == nil {
-			q := u.Query()
-			q.Set("apikey", "REDACTED")
-			u.RawQuery = q.Encode()
-			uerr.URL = u.String()
-		}
-	}
-	return err
 }

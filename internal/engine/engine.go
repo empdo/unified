@@ -14,6 +14,8 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"golang.org/x/time/rate"
+
+	"unified/internal/redact"
 )
 
 // Connection limits, lower than the library's (50 per torrent, 25 and 100
@@ -205,7 +207,9 @@ func (e *Engine) Resolve(ctx context.Context, link string) (string, error) {
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("fetching torrent: %w", err)
+		// The error names the link, and an indexer's API key or a
+		// tracker's passkey is in it.
+		return "", fmt.Errorf("fetching torrent: %w", redact.Err(err))
 	}
 	defer resp.Body.Close()
 	if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, "magnet:") {

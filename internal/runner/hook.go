@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"unified/internal/redact"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 )
@@ -159,13 +160,14 @@ func (r *Runner) callHookURL(url string, e importEvent) {
 	body, _ := json.Marshal(e)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		r.Warnf("the after-import URL is not usable: %v", err)
+		r.Warnf("the after-import URL is not usable: %v", redact.Whole(err))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		r.Warnf("could not tell the after-import URL about %s: %v", e.Path, err)
+		// A webhook's address is its secret, so the error names its host alone.
+		r.Warnf("could not tell the after-import URL about %s: %v", e.Path, redact.Whole(err))
 		return
 	}
 	defer res.Body.Close()

@@ -136,3 +136,15 @@ func TestParseCleansTitles(t *testing.T) {
 		}
 	}
 }
+
+// An indexer that can't be reached gives an error without its API key.
+func TestSearchKeepsTheKeyOutOfErrors(t *testing.T) {
+	ix := config.Indexer{Name: "Prowlarr", URL: "http://127.0.0.1:1/4/api", APIKey: "70efc2e808c1"}
+	_, err := Search(context.Background(), ix, "dune", 2000)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if msg := err.Error(); strings.Contains(msg, "70efc2e808c1") || !strings.Contains(msg, "apikey=REDACTED") {
+		t.Errorf("error = %q", msg)
+	}
+}

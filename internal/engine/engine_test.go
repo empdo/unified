@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
@@ -97,5 +100,20 @@ func TestDownloadAllFiles(t *testing.T) {
 		if !Downloads(f) {
 			t.Errorf("%s is not set to download", f.Path())
 		}
+	}
+}
+
+// A .torrent link that can't be fetched gives an error without the
+// indexer's API key, which is in the link (as Prowlarr's download links
+// have it), since the error goes to the log and the Activity list.
+func TestResolveKeepsKeysOutOfErrors(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := (&Engine{}).Resolve(ctx, "http://127.0.0.1:1/4/download?apikey=70efc2e808c1&link=bmNF")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if msg := err.Error(); strings.Contains(msg, "70efc2e808c1") || !strings.Contains(msg, "apikey=REDACTED") {
+		t.Errorf("error = %q", msg)
 	}
 }
