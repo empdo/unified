@@ -30,6 +30,7 @@ jobs:
 
       - run: pnpm -C ui install --frozen-lockfile
       - run: pnpm -C ui exec tsc --noEmit -p .
+      - run: pnpm -C ui test
       # The Go code embeds ui/dist, so the UI must be built before vet/test.
       - run: pnpm -C ui build
 
@@ -42,6 +43,45 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+
+  # The web UI in a browser, once per role, against a unified built from this
+  # tree on a scratch config: see "Building and developing" in docs/guide.md.
+  e2e:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: pnpm -C ui install --frozen-lockfile
+      - run: pnpm -C ui exec tsc --noEmit -p e2e
+      - run: pnpm -C ui exec playwright install --with-deps chromium
+      # Builds the UI and the binary itself, then starts and stops unified.
+      - run: pnpm -C ui test:e2e
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            ui/playwright-report/
+            ui/test-results/
+          retention-days: 14
 
   image:
     needs: test

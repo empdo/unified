@@ -912,10 +912,52 @@ to build the UI in place of the app. The API and the downloads run as usual.
 While working on the UI, run `./unified serve` and `pnpm -C ui dev`, and open
 the address Vite prints; API calls are forwarded to the running server.
 
+### Tests
+
+Go: `go vet ./... && go test ./...` (CI runs it with `-race`).
+
+The UI's pure logic (formatting, routing, the wording of an item's state for
+admins and for members) has unit tests, run by Vitest:
+
+    pnpm -C ui test            # once; `pnpm -C ui test:watch` while editing
+
+What the UI shows each role is checked in a browser by Playwright, against a
+real `unified serve` built from your tree:
+
+    pnpm -C ui exec playwright install chromium   # once; CI adds --with-deps
+    pnpm -C ui test:e2e
+
+It needs Node 22 or later, Go and pnpm. The run builds the UI (`pnpm build`)
+and the binary itself, starts unified on a scratch config, and stops it and
+deletes it afterwards. The scratch server is offline and harmless: temp data,
+download, movies and tv folders (nothing from `config/`), no indexers and no
+API keys, torrent traffic bound to loopback (`vpn_interface = "lo"`), and a
+free web port and torrent port. Its library, a movie and a show with
+seasons in different states, is written by `testdata/e2e/seed`, without TMDB.
+A small fake Jellyfin (`ui/e2e/fake-jellyfin.ts`) lists two accounts,
+alice, an admin, and bob, who is not, so the sign-in with Jellyfin accounts
+runs for real.
+
+`ui/e2e/auth.setup.ts` signs in as the owner (with the password), as alice
+and as bob, and the specs, one per role (`admin`, `jellyfin-admin`,
+`member`), run on a desktop and a phone-sized screen. They find things by role
+and text, not by class. The member specs check that no Settings tab shows,
+that `#/settings` says it is for admins, and that nothing of the machinery
+(releases, file paths, removing) shows; the server's own rights are tested in
+`internal/server/roles_test.go`.
+
+Useful while writing tests: `pnpm -C ui exec playwright test --ui`, `E2E_KEEP=1`
+to keep the scratch folder, `E2E_SKIP_BUILD=1` to reuse an earlier
+`ui/dist`. The server's log of the last run is `ui/test-results/unified-server.log`,
+and `pnpm -C ui exec playwright show-report` opens the report after a failure
+in CI's download.
+
 Layout:
 
     main.go, scan_cmd.go, logging.go   the command line
-    ui/                    the web UI (React, TypeScript, Vite)
+    ui/                    the web UI (React, TypeScript, Vite), its unit tests
+                           (src/*.test.ts) and browser tests (e2e/)
+    testdata/e2e/seed      fills the browser tests' scratch library
     Dockerfile, docker/    container image and its startup script
     compose.yaml           unified and Prowlarr for Docker Compose
     internal/config        TOML config
