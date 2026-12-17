@@ -196,7 +196,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
           <>
             Everyone signs in through {now.issuer}, and the password stops working, also for scripts. This browser stays
             signed in, so a mistake can be put right here. Locked out? On the machine unified runs on, run{' '}
-            <code>unified password --none</code> and restart unified, or empty <code>[oidc]</code> in the config file.
+            <code>unified password --none</code>, which turns OIDC off at once.
           </>
         ),
         confirm: 'Sign in with OIDC',

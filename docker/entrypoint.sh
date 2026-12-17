@@ -74,6 +74,9 @@ else
 	exit 1
 fi
 
+# The config file holds only the container's folders and ports; everything
+# else is set in the web UI and kept in the database. init never replaces a
+# file that is there.
 if [ ! -f "$UNIFIED_CONFIG" ]; then
 	unified init
 fi
