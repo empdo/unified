@@ -304,3 +304,29 @@ func TestSyncWithoutAConnectionDoesNothing(t *testing.T) {
 		t.Errorf("%v %+v", err, res)
 	}
 }
+
+// A Prowlarr that suddenly lists no indexers at all, as one starting up or a new one
+// the address was pointed at by mistake, removes nothing.
+func TestSyncKeepsAllWhenProwlarrListsNone(t *testing.T) {
+	p := newFake(t, threeIndexers)
+	sy, conf, _, run := setup(t, p, nil)
+	if _, err := sy.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p.set(false, `[]`)
+	_, err := sy.Sync(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "the 2 from it are kept") {
+		t.Errorf("err = %v", err)
+	}
+	if got := names(conf.Get()); got != "Alpha,Beta" {
+		t.Errorf("indexers = %s", got)
+	}
+	if sy.Status().Error == "" || len(run.warns) != 1 {
+		t.Errorf("status %q, warnings %v", sy.Status().Error, run.warns)
+	}
+	// Removing one of two still works as before.
+	p.set(false, `[{"id":1,"name":"Alpha","enable":true,"protocol":"torrent"}]`)
+	if _, err := sy.Sync(context.Background()); err != nil || names(conf.Get()) != "Alpha" {
+		t.Errorf("after removing one: %v, %s", err, names(conf.Get()))
+	}
+}

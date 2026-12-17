@@ -106,6 +106,15 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 		s.finish(Status{}, err)
 		return Result{}, err
 	}
+	// A Prowlarr that lists no indexers at all, as one starting up or a new
+	// one the address points at by mistake, would have every indexer from it
+	// removed, and their seeding rules with them: that is not done by itself.
+	// Indexers disabled or deleted there one by one are still followed.
+	if n := linkedCount(cfg); n > 0 && len(ixs) == 0 {
+		err := fmt.Errorf("Prowlarr lists no indexers at all, so the %d from it are kept; remove them by hand if that is meant", n)
+		s.finish(Status{}, err)
+		return Result{}, err
+	}
 	// Which are paused is only for showing; not knowing is no reason to fail.
 	paused, _ := c.Paused(ctx)
 
@@ -276,4 +285,15 @@ func (s *Syncer) Every(ctx context.Context, interval time.Duration) {
 			timer.Reset(interval)
 		}
 	}
+}
+
+// linkedCount is how many of the settings' indexers come from Prowlarr.
+func linkedCount(c *config.Config) int {
+	n := 0
+	for _, ix := range c.Indexers {
+		if ix.ProwlarrID != 0 {
+			n++
+		}
+	}
+	return n
 }

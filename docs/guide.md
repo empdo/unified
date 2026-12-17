@@ -259,8 +259,9 @@ keeps its indexers in step with Prowlarr's, when the settings are saved, with
 - One that Prowlarr deleted or disabled is removed, logged as "removed the
   indexer X, which Prowlarr no longer has", and shown in Activity → History.
   Enabling it again in Prowlarr brings it back, as a new indexer.
-- When Prowlarr can't be reached, or says the key is wrong, nothing is removed:
-  the indexers already there keep working. The error shows in Settings →
+- When Prowlarr can't be reached, says the key is wrong, or lists no indexers
+  at all (as one starting up, or another Prowlarr the address points at by
+  mistake), nothing is removed: the indexers already there keep working. The error shows in Settings →
   Sources, and in the log, once an hour for the same one.
 - Where Prowlarr has paused an indexer after failures, Settings shows until
   when.
