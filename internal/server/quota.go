@@ -1,7 +1,7 @@
 package server
 
 // Seerr's apps read how much of their request quotas people have used.
-// unified limits people by the space what they asked for takes (space.go),
+// unified limits people by the space what they asked for takes (the space package),
 // not by how many movies or seasons they ask for, so it answers that there
 // is no limit.
 

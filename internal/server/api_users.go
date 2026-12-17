@@ -19,7 +19,7 @@ type userView struct {
 	// GB the files of what they asked for may take; null for no limit.
 	// Admins have none, whatever is set.
 	SpaceGB *int `json:"spaceGB"`
-	// Bytes the files of what they asked for take; see space.go.
+	// Bytes the files of what they asked for take; see the space package.
 	SpaceUsed uint64 `json:"spaceUsed"`
 }
 
