@@ -9,7 +9,7 @@ export type ItemState = 'ignored' | 'wanted' | 'downloading' | 'imported'
 
 export type SearchState = 'queued' | 'searching' | 'notFound'
 
-export type HistoryEventKind = 'added' | 'scanned' | 'grabbed' | 'imported' | 'failed' | 'cancelled' | 'deleted' | 'removed' | 'seeded' | 'subtitle' | 'withdrawn'
+export type HistoryEventKind = 'added' | 'scanned' | 'grabbed' | 'imported' | 'failed' | 'cancelled' | 'deleted' | 'removed' | 'seeded' | 'subtitle' | 'withdrawn' | 'indexer'
 
 export type ListKind = 'trakt-watchlist' | 'trakt-list' | 'tmdb-list'
 
@@ -743,6 +743,10 @@ export interface Settings {
   traktClientId: string
   indexers: Indexer[]
   quality: Quality
+  /** Prowlarr's address and API key; both empty: no connection. */
+  prowlarrUrl: string
+  prowlarrApiKey: string
+  prowlarr: ProwlarrStatus
   /** 0 means no limit. */
   seedRatio: number
   seedWhileInLibrary: boolean
@@ -838,6 +842,8 @@ export interface SettingsUpdate {
   quality: Quality
   /** nil leaves these as they are. */
   traktClientId?: string | null
+  prowlarrUrl?: string | null
+  prowlarrApiKey?: string | null
   seedRatio?: number | null
   seedWhileInLibrary?: boolean | null
   seedDays?: number | null
@@ -877,6 +883,17 @@ export interface Indexer {
   /** Seeding rules of its own; null uses the global settings. */
   seedRatio: number | null
   minSeedHours: number | null
+  /**
+   * Prowlarr's id of an indexer that comes from Prowlarr, 0 for one added
+   * by hand. Its URL and key follow the Prowlarr connection; the server
+   * keeps them whatever a save says.
+   */
+  prowlarrId: number
+  /**
+   * Until when Prowlarr has paused it after failures, RFC 3339; empty:
+   * it has not. Read-only.
+   */
+  pausedUntil: string
 }
 
 /** Profile is a quality profile as the web UI and the Seerr API show it. */
@@ -1071,6 +1088,40 @@ export interface JellyfinCheck {
   /** Jellyfin's folders for unified's movies and shows; "" when unknown. */
   movies: string
   tv: string
+}
+
+/** ProwlarrTestRequest is a Prowlarr address and API key to check. */
+export interface ProwlarrTestRequest {
+  url: string
+  apiKey: string
+}
+
+/**
+ * ProwlarrCheck says whether Prowlarr answered, and how many of its
+ * indexers unified would use.
+ */
+export interface ProwlarrCheck {
+  ok: boolean
+  error?: string
+  /** Enabled torrent indexers. */
+  indexers: number
+}
+
+/** ProwlarrSync is what a sync with Prowlarr did. */
+export interface ProwlarrSync {
+  /** Why it failed; empty: it worked. */
+  error?: string
+  added: string[]
+  linked: string[]
+  removed: string[]
+}
+
+/** ProwlarrStatus is how the last sync with Prowlarr went. */
+export interface ProwlarrStatus {
+  /** When it ended, RFC 3339; empty: none yet. */
+  syncedAt: string
+  /** Why it failed; empty: it worked. */
+  error: string
 }
 
 /** SignInOptions is how people sign in here, for the sign-in page. */

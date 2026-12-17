@@ -21,6 +21,8 @@ const toForm = (s: Settings): Form => ({
   tmdbKey: s.tmdbKey,
   traktClientId: s.traktClientId,
   indexers: keyRows(s.indexers),
+  prowlarrUrl: s.prowlarrUrl,
+  prowlarrApiKey: s.prowlarrApiKey,
   quality: s.quality,
   profiles: keyRows(s.profiles),
   seedRatio: s.seedRatio,
@@ -46,7 +48,7 @@ const toForm = (s: Settings): Form => ({
 // The groups of settings, each on a page of its own, with the form fields
 // whose changes it holds.
 const TABS = [
-  { id: 'sources', label: 'Sources', hint: 'Indexers, TMDB, Trakt', keys: ['indexers', 'tmdbKey', 'traktClientId'] },
+  { id: 'sources', label: 'Sources', hint: 'Prowlarr, indexers, TMDB', keys: ['indexers', 'prowlarrUrl', 'prowlarrApiKey', 'tmdbKey', 'traktClientId'] },
   { id: 'quality', label: 'Quality', hint: 'Profiles, codecs, sizes', keys: ['quality', 'profiles'] },
   { id: 'downloads', label: 'Downloads', hint: 'Seeding, speed, free space', keys: ['seedRatio', 'seedWhileInLibrary', 'seedDays', 'minSeedHours', 'transfer', 'minFreeGB', 'downloadFolder'] },
   { id: 'subtitles', label: 'Subtitles', hint: 'Languages, sites', keys: ['subtitles'] },
@@ -221,6 +223,8 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
       api.saveSettings({
         tmdbKey: form.tmdbKey.trim(),
         traktClientId: form.traktClientId.trim(),
+        prowlarrUrl: form.prowlarrUrl.trim(),
+        prowlarrApiKey: form.prowlarrApiKey.trim(),
         indexers: unkeyRows(form.indexers).map((ix) => ({ ...ix, name: ix.name.trim(), url: ix.url.trim(), apiKey: ix.apiKey.trim() })),
         quality: {
           ...form.quality,
@@ -296,7 +300,7 @@ export default function SettingsPage({ tab: tabId }: { tab?: string }) {
         </nav>
         </div>
         <div className="settings-content stagger">
-          {tab.id === 'sources' && <SourcesTab form={form} update={update} />}
+          {tab.id === 'sources' && <SourcesTab form={form} update={update} settings={s} dirty={dirty} reload={settings.reload} />}
           {tab.id === 'quality' && <QualityTab form={form} update={update} updateQuality={updateQuality} />}
           {tab.id === 'downloads' && <DownloadsTab form={form} update={update} updateTransfer={updateTransfer} />}
           {tab.id === 'subtitles' && <SubtitlesTab form={form} updateSubs={updateSubs} />}

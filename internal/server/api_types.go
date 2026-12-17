@@ -32,7 +32,7 @@ func APITypes() []tsgen.Def {
 		tsgen.Union("SearchState", "queued", "searching", "notFound"),
 		tsgen.Union("HistoryEventKind", store.EventAdded, store.EventScanned, store.EventGrabbed, store.EventImported,
 			store.EventFailed, store.EventCancelled, store.EventDeleted, store.EventRemoved, store.EventSeeded,
-			store.EventSubtitle, store.EventWithdrawn),
+			store.EventSubtitle, store.EventWithdrawn, store.EventIndexer),
 		tsgen.Union("ListKind", store.TraktWatchlist, store.TraktList, store.TMDBList),
 		tsgen.Union("ListWant", store.WantAll, store.WantFirst, store.WantNone),
 		tsgen.Union("BrowseList", tmdb.Trending, tmdb.Popular, tmdb.TopRated, tmdb.Upcoming),
@@ -134,6 +134,10 @@ func APITypes() []tsgen.Def {
 		tsgen.RequestOf[jellyfinSignInRequest]("JellyfinSignInRequest"),
 		tsgen.RequestOf[jellyfinTestRequest]("JellyfinTestRequest"),
 		tsgen.Of[jellysync.CheckResult]("JellyfinCheck"),
+		tsgen.RequestOf[prowlarrTestRequest]("ProwlarrTestRequest"),
+		tsgen.Of[prowlarrTestResult]("ProwlarrCheck"),
+		tsgen.Of[prowlarrSyncResult]("ProwlarrSync"),
+		tsgen.Of[prowlarrStatusView]("ProwlarrStatus"),
 
 		// The sign-in page, which the app's API only tells whether someone
 		// is signed in; the rest is the Seerr API's, for the user it shows.

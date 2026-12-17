@@ -6,6 +6,8 @@ export interface Form {
   tmdbKey: string
   traktClientId: string
   indexers: Keyed<Indexer>[]
+  prowlarrUrl: string
+  prowlarrApiKey: string
   quality: Quality
   profiles: Keyed<Profile>[]
   seedRatio: number

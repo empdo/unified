@@ -65,6 +65,9 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	member := viewerOf(r).member()
 	for _, e := range events {
 		if member {
+			if e.Event == store.EventIndexer {
+				continue // the machinery, not theirs
+			}
 			e = redactEvent(e)
 		}
 		out = append(out, eventView{e, inLibrary[e.MediaID]})

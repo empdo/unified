@@ -34,6 +34,7 @@ const LABELS: Record<EventKind, string> = {
   seeded: 'Done seeding',
   subtitle: 'Subtitles',
   withdrawn: 'Withdrawn',
+  indexer: 'Indexer removed',
 }
 
 /** What members see instead, in plain words: they don't run the machinery. */
@@ -58,6 +59,7 @@ const TICKETS: Record<EventKind, 'wanted' | 'downloading' | 'imported' | 'ignore
   seeded: 'imported',
   subtitle: 'imported',
   withdrawn: 'ignored',
+  indexer: 'ignored',
 }
 
 /** The history of everything, or of one movie or show, filtered by kind of event. */

@@ -18,6 +18,7 @@ const (
 	EventSeeded    = "seeded"    // stopped seeding at the seed ratio
 	EventSubtitle  = "subtitle"  // a subtitle was downloaded
 	EventWithdrawn = "withdrawn" // someone took back their request, which others still want
+	EventIndexer   = "indexer"   // an indexer was removed because Prowlarr no longer has it
 )
 
 // Event is one entry of the history.
