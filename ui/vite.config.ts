@@ -2,7 +2,7 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig({
-  plugins: [react(), preloadFonts()],
+  plugins: [react(), preloadFonts(), keepPlaceholder()],
   // Relative asset paths, so the app works under any path prefix
   // (Home Assistant ingress serves add-ons under one).
   base: './',
@@ -35,6 +35,21 @@ function preloadFonts(): Plugin {
         attrs: { rel: 'preload', href: up + f, as: 'font', type: 'font/woff2', crossorigin: '' },
         injectTo: 'head' as const,
       }))
+    },
+  }
+}
+
+/**
+ * Puts back dist/.keep, which the build empties out with the rest of dist.
+ * It is the one file of dist in git, so that the Go code, which embeds dist,
+ * builds from a fresh clone before the UI is built.
+ */
+function keepPlaceholder(): Plugin {
+  return {
+    name: 'keep-placeholder',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: '.keep', source: '' })
     },
   }
 }

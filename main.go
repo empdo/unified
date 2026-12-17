@@ -7,6 +7,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"testing/fstest"
 	"time"
 
 	"unified/internal/config"
@@ -384,12 +386,38 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 	case len(args) != 0:
 		return fmt.Errorf("usage: unified serve [--addr host:port]")
 	}
-	ui, err := fs.Sub(uiFiles, "ui/dist")
+	ui, err := webUI()
 	if err != nil {
 		return err
 	}
 	return server.Serve(ctx, st, addr, ui)
 }
+
+// webUI is the web UI's files in the binary. A binary built before the UI
+// (`pnpm -C ui build`), as from a fresh clone, has only ui/dist/.keep, and
+// gets a page that says so in its place, so the API and the download loop
+// still run.
+func webUI() (fs.FS, error) {
+	ui, err := fs.Sub(uiFiles, "ui/dist")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := fs.Stat(ui, "index.html"); err == nil {
+		return ui, nil
+	}
+	slog.Warn("this binary was built without the web UI: run `pnpm -C ui install && pnpm -C ui build`, then build it again")
+	return fstest.MapFS{"index.html": {Data: []byte(noUIPage)}}, nil
+}
+
+const noUIPage = `<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>unified</title>
+<p>This copy of unified was built without its web UI. Build the UI with
+<code>pnpm -C ui install &amp;&amp; pnpm -C ui build</code>, then build unified again.
+The API and the downloads run as usual.</p>
+</html>
+`
 
 // cmdPassword sets the web UI's password from the terminal, as when it is
 // forgotten, or with --none lets it go without one. A running unified takes

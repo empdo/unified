@@ -886,6 +886,10 @@ The web UI is a React app in `ui/`, built into the binary, so build it first:
     pnpm -C ui build
     go build -o unified .
 
+Go builds and tests also work before the UI is built, as from a fresh clone:
+`ui/dist` then holds only a placeholder, and `serve` shows a page that says
+to build the UI in place of the app. The API and the downloads run as usual.
+
 While working on the UI, run `./unified serve` and `pnpm -C ui dev`, and open
 the address Vite prints; API calls are forwarded to the running server.
 

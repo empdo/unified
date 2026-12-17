@@ -1,2 +1,4 @@
 node_modules/
-dist/
+# Built by pnpm build; .keep stays, so Go builds before the UI is.
+dist/*
+!dist/.keep
