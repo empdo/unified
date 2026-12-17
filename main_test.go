@@ -13,14 +13,19 @@ import (
 )
 
 // The built web UI is in the binary, where serve hands it to the server.
+// Without a built UI, as in a fresh clone, serve has a page that says so;
+// CI builds the UI first, so there it must be the app's.
 func TestEmbedsUI(t *testing.T) {
-	ui, err := fs.Sub(uiFiles, "ui/dist")
+	ui, err := webUI()
 	if err != nil {
 		t.Fatal(err)
 	}
 	index, err := fs.ReadFile(ui, "index.html")
 	if err != nil {
-		t.Fatalf("no index.html: %v (build the UI with pnpm build first)", err)
+		t.Fatalf("no index.html: %v", err)
+	}
+	if strings.Contains(string(index), "built without its web UI") && os.Getenv("CI") == "" {
+		t.Skip("the web UI is not built (pnpm -C ui build)")
 	}
 	if !strings.Contains(string(index), `<div id="root">`) {
 		t.Errorf("index.html is not the app's: %s", index)
