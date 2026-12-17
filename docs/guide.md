@@ -745,6 +745,13 @@ shows the latest lines, whatever the level. At `debug` the
 torrent library's own lines show too, marked `lib=torrent`: peers, trackers
 and the like, for when downloads misbehave.
 
+Keys that travel in addresses are kept out of the log: an indexer's
+`apikey`, a tracker's `passkey` and the like show as `REDACTED`, and of a
+webhook, whose address is its secret, only the host is shown. Before
+unified 2026-12-17 (the `dev` branch), errors fetching a `.torrent` could
+show Prowlarr's API key; if your log has such lines, give Prowlarr a new
+key (Settings → General) and put it in unified's indexers.
+
 `/api/debug/memory` (behind the login) tells where unified's memory goes: the
 Go heap, the process's own memory, and its container's file cache, which
 `docker stats` partly counts though the kernel frees it when memory runs
