@@ -275,8 +275,10 @@ keeps its indexers in step with Prowlarr's, when the settings are saved, with
 **By hand.** Any Torznab indexer can still be added under Settings → Sources,
 with a name, url and API key as in Sonarr and Radarr; for Prowlarr's the url is
 `http://prowlarr:9696/<id>/api`. This is also how Jackett and trackers are
-added. `timeout_seconds` is how long to wait for an answer (90 by default);
-sites behind FlareSolverr can take a minute the first time.
+added. `timeout_seconds` is how long to wait for an answer (20 by default);
+sites behind FlareSolverr can take a minute the first time, so give those 90
+or so. A search asks all the indexers at the same time and takes as long as the
+slowest of them; one indexer's own queries go one after another.
 
 **RSS.** Every 5 minutes unified reads each indexer's RSS feed, its newest
 releases (often only the last 20), and grabs from it what is wanted.
@@ -287,6 +289,15 @@ downloads and imports, one at a time. "Search now" on the Library and
 Activity pages searches for everything wanted, whenever it was last
 searched.
 
+Searches ask all the indexers at the same time, so a search takes as long as
+the slowest indexer and not the sum of them. The results are ranked the same
+whichever answers first. The releases page shows each indexer's progress, and
+its releases as soon as it answers. For that `GET /api/releases` answers a line
+of JSON at a time, flushed as it goes, with `Cache-Control: no-store` and
+`X-Accel-Buffering: no`, which nginx and Caddy pass on as it is written, also
+under a path prefix. A proxy set to buffer responses makes the page wait and
+show everything at the end.
+
 **Search backoff.** When a search finds nothing to grab, that item is searched
 again after 3 hours, then 6, then 12, then once a day, so a long list of
 missing titles doesn't wear out the indexers. The count starts again whenever
@@ -295,7 +306,10 @@ the item becomes wanted anew or a download of it fails.
 **Failing indexers.** An indexer that fails is left alone for a while: for as
 long as Prowlarr says when it pauses an indexer itself, otherwise 5 minutes,
 growing to at most 6 hours. This keeps a search round from asking a failing
-indexer again for every item.
+indexer again for every item. The releases page leaves those alone too, and
+says so per indexer, with the time it is asked again and an Ask anyway button
+for that one search. An indexer that fails on the releases page is left alone
+by the background search from then on, as if it had failed there.
 
 **Search by id.** An indexer that can be searched by id, as most behind
 Prowlarr or Jackett can, is searched for a show by its TheTVDB id (or IMDb id)
@@ -1255,7 +1269,7 @@ One per Torznab indexer, under Settings → Sources. One with an empty `url` is 
 | `name` | none | Shown in the UI and history, and what a download remembers its indexer by. |
 | `url` | none | The Torznab url, for Prowlarr `http://host:9696/<id>/api`. Kept in step by the sync for an indexer with a `prowlarr_id`. |
 | `api_key` | none | The indexer's API key. Not kept for an indexer with a `prowlarr_id`, which uses `prowlarr_api_key`. |
-| `timeout_seconds` | `0` (90 seconds) | How long to wait for an answer. |
+| `timeout_seconds` | `0` (20 seconds) | How long to wait for an answer. Raise it for sites behind FlareSolverr, whose first answer can take a minute. |
 | `prowlarr_id` | `0` (added by hand) | Prowlarr's id of an indexer that comes from Prowlarr. Set by the sync, which never touches an indexer without one. |
 | `seed_ratio` | not set | Replaces the global `seed_ratio` for what is grabbed here. 0 with `min_seed_hours` set stops when the hours are up. |
 | `min_seed_hours` | not set | Replaces the global `min_seed_hours` for what is grabbed here. |

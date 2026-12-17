@@ -202,8 +202,8 @@ function IndexerRow(props: { indexer: Keyed<Indexer>; onChange: (ix: Keyed<Index
           </Field>
         )}
       </div>
-      <Field label="Timeout (seconds)" help="How long to wait for an answer. 0 is the default, 90 seconds."
-        more="That is enough for sites behind FlareSolverr, whose first search can take a minute.">
+      <Field label="Timeout (seconds)" help="How long to wait for an answer. 0 is the default, 20 seconds."
+        more="Sites behind FlareSolverr can take a minute for their first search: give those 90 or so.">
         <NumberInput
           value={indexer.timeoutSeconds ?? 0}
           step={10}

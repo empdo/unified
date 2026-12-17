@@ -2,6 +2,8 @@ package library
 
 import (
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -34,5 +36,38 @@ func TestIndexerHealth(t *testing.T) {
 	none.Fail("a", errors.New("x"))
 	if _, down := none.Down("a"); down {
 		t.Error("nil health remembered a failure")
+	}
+}
+
+// The runner's search worker, its RSS fetch and the web handlers all use one
+// health; with -race this fails if it is not safe.
+func TestIndexerHealthFromSeveralGoroutines(t *testing.T) {
+	var h IndexerHealth
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			name := fmt.Sprint("ix", i%3)
+			for range 200 {
+				h.Fail(name, errors.New(name+": no answer"))
+				h.Down(name)
+				h.State(name)
+				h.AllDown([]string{"ix0", "ix1", "ix2"})
+				h.Recover(name)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestIndexerHealthKeepsWhy(t *testing.T) {
+	var h IndexerHealth
+	h.Fail("Lime", errors.New("Lime: no answer within 20s"))
+	until, why, down := h.State("Lime")
+	if !down || why != "no answer within 20s" || until.IsZero() {
+		t.Errorf("state = %v %q %v", until, why, down)
+	}
+	h.Recover("Lime")
+	if _, _, down := h.State("Lime"); down {
+		t.Error("still down after it recovered")
 	}
 }

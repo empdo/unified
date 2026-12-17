@@ -338,6 +338,11 @@ func (r *Runner) searchEpisodes(media int64, items []store.Item) {
 	r.plan = append(tasks, r.plan...)
 }
 
+// IndexerHealth is which indexers failed lately, as the searches here see
+// it. The web handlers read and record it too; it is safe to use from any
+// goroutine.
+func (r *Runner) IndexerHealth() *library.IndexerHealth { return &r.indexers }
+
 // beginSearch shows a search as under way.
 func (r *Runner) beginSearch(job *searchJob) {
 	r.setSearch(job.items, "searching", "")

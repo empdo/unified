@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -688,5 +689,17 @@ func TestUpdateFromTwoProcesses(t *testing.T) {
 	}
 	if err := cli.Reload(); err != nil || cli.Get().TraktClientID != "from server" {
 		t.Errorf("reloaded: %v %q", err, cli.Get().TraktClientID)
+	}
+}
+
+// Searches ask the indexers at the same time and wait for the slowest, so an
+// indexer that doesn't answer is given up on after 20 seconds, unless it has
+// a timeout of its own.
+func TestIndexerTimeout(t *testing.T) {
+	if got := (Indexer{}).Timeout(); got != 20*time.Second {
+		t.Errorf("default timeout = %v, want 20s", got)
+	}
+	if got := (Indexer{TimeoutSeconds: 90}).Timeout(); got != 90*time.Second {
+		t.Errorf("own timeout = %v, want 90s", got)
 	}
 }

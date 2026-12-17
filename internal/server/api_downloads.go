@@ -1,17 +1,20 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"unified/internal/config"
 	"unified/internal/library"
 	"unified/internal/release"
 	"unified/internal/runner"
 	"unified/internal/store"
+	"unified/internal/torznab"
 )
 
 // What is downloading, the blocklist, and picking releases by hand.
@@ -146,14 +149,48 @@ type candidateView struct {
 	Link   string   `json:"link"`
 }
 
-// releasesResponse is the answer of GET /api/releases.
-type releasesResponse struct {
-	Query string `json:"query"`
-	// What went wrong asking the indexers.
-	Errors     []string        `json:"errors"`
+// What GET /api/releases says, one JSON object a line (NDJSON), each flushed
+// as it is written: first a "start" with every indexer, then an "indexer" as
+// each one answers or fails, then an "end". Each carries the ranked
+// candidates of everything found so far, so the page shows releases as the
+// indexers answer. NDJSON and not server-sent events, as the page reads it
+// with fetch like its other calls, an EventSource would ask again by itself
+// when the connection drops, which would search anew, and the lines are
+// plain JSON for the same types and tests as the rest of the API.
+
+// releaseIndexer is how one indexer's part of a search stands.
+type releaseIndexer struct {
+	Name string `json:"name"`
+	// "searching"; "answered", with Count and Millis; "failed", with Error
+	// and the Until it is left alone; or "skipped" for one that failed
+	// lately, with Error and Until from then.
+	State string `json:"state" ts:"ReleaseIndexerState"`
+	Error string `json:"error,omitempty"`
+	// When it is asked again by itself; for a failed or skipped indexer.
+	Until time.Time `json:"until,omitzero"`
+	// How long it took, and how many releases it found, for one that
+	// answered or failed.
+	Millis int64 `json:"millis"`
+	Count  int   `json:"count"`
+}
+
+// releasesEvent is one line of the answer of GET /api/releases.
+type releasesEvent struct {
+	Event string `json:"event" ts:"ReleasesEventKind"`
+	// What is searched for; in the start.
+	Query string `json:"query,omitempty"`
+	// Every indexer, in the order they are set up; in the start.
+	Indexers []releaseIndexer `json:"indexers,omitempty"`
+	// The indexer that has just answered; in an indexer event.
+	Indexer *releaseIndexer `json:"indexer,omitempty"`
+	// Everything found so far, ranked.
 	Candidates []candidateView `json:"candidates"`
 }
 
+// releases searches the indexers for a movie, episode or season, and
+// answers as they do (see releasesEvent). Indexers that failed lately are
+// skipped, unless named in anyway (?anyway=Name, once for each), and those
+// that fail now are left alone from then on by the background search too.
 func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.FormValue("media"), 10, 64)
 	m, err := s.st.Media(id)
@@ -169,14 +206,76 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := s.conf.Get()
-	errs := []string{}
-	collect := func(format string, a ...any) { errs = append(errs, fmt.Sprintf(format, a...)) }
-	if len(cfg.Indexers) == 0 {
-		collect("No indexers are configured.")
+	health := s.run.IndexerHealth()
+
+	n := len(cfg.Indexers)
+	states := make([]releaseIndexer, n)
+	found := make([][]torznab.Release, n)
+	var asking []config.Indexer
+	var at []int // where in cfg.Indexers each one asked is
+	for i, ix := range cfg.Indexers {
+		states[i] = releaseIndexer{Name: ix.Name, State: "searching"}
+		if until, why, down := health.State(ix.Name); down && !slices.Contains(r.Form["anyway"], ix.Name) {
+			states[i] = releaseIndexer{Name: ix.Name, State: "skipped", Error: errorOf(ix.Name, why), Until: until}
+			continue
+		}
+		asking = append(asking, ix)
+		at = append(at, i)
 	}
+
+	// Through a reverse proxy: no caching, and nginx's own switch for not
+	// buffering; Caddy flushes a response of unknown length at once.
+	h := w.Header()
+	h.Set("Content-Type", "application/x-ndjson")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	enc := json.NewEncoder(w)
+	flush := http.NewResponseController(w).Flush
+	// Only the handler and, one at a time, the callback of SearchEach write.
+	rank := func() []candidateView {
+		var all []torznab.Release
+		for _, rels := range found {
+			all = append(all, rels...)
+		}
+		return candidateViews(release.Rank(cfg.QualityFor(m.Profile), want, all, s.st.Blocked))
+	}
+	send := func(ev releasesEvent) {
+		ev.Candidates = rank()
+		if enc.Encode(ev) == nil {
+			flush()
+		}
+	}
+	send(releasesEvent{Event: "start", Query: want.Query(), Indexers: slices.Clone(states)})
+
+	library.SearchEach(r.Context(), asking, want, health, func(j int, f library.Found) {
+		i := at[j]
+		found[i] = f.Releases
+		st := releaseIndexer{Name: f.Indexer.Name, State: "answered", Millis: f.Took.Milliseconds(), Count: len(f.Releases)}
+		if f.Err != nil {
+			st.State, st.Error, st.Until = "failed", errorOf(st.Name, f.Err.Error()), f.Until
+			if r.Context().Err() == nil {
+				s.run.Warnf("  indexer error: %v (not asking it again until %s)", f.Err, f.Until.Format("15:04"))
+			}
+		} else if _, down := health.Down(st.Name); down {
+			// Asked anyway, and it answered: it is well again.
+			health.Recover(st.Name)
+		}
+		states[i] = st
+		send(releasesEvent{Event: "indexer", Indexer: &st})
+	})
+	if r.Context().Err() == nil {
+		send(releasesEvent{Event: "end"})
+	}
+}
+
+// errorOf is an error as the page words it, without the indexer's name that
+// starts it.
+func errorOf(name, msg string) string { return strings.TrimPrefix(msg, name+": ") }
+
+// candidateViews is what the page shows of ranked releases.
+func candidateViews(ranked []release.Candidate) []candidateView {
 	out := []candidateView{}
-	rels, _ := library.Search(r.Context(), cfg, want, collect, nil)
-	for _, c := range release.Rank(cfg.QualityFor(m.Profile), want, rels, s.st.Blocked) {
+	for _, c := range ranked {
 		hdr := strings.TrimSpace(map[bool]string{true: "DV"}[c.Info.DV] + " " + map[bool]string{true: "HDR"}[c.Info.HDR])
 		tags := []string{}
 		for _, l := range c.Info.Languages {
@@ -193,7 +292,7 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 			c.Info.Resolution, c.Info.Source, c.Info.Codec, c.Info.Group, hdr, tags, c.Reject, c.Link,
 		})
 	}
-	writeJSON(w, releasesResponse{Query: want.Query(), Errors: errs, Candidates: out})
+	return out
 }
 
 // grabRequest is the release to download, and what for.

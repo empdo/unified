@@ -171,7 +171,6 @@ func TestAnswersHaveTheShapeOfTheirTypes(t *testing.T) {
 		shapeOf[[]userView]("GET", "/api/users", ""),
 		shapeOf[storageReport]("GET", "/api/storage?fresh=1", ""),
 		shapeOf[listsResponse]("GET", "/api/lists", ""),
-		shapeOf[releasesResponse]("GET", "/api/releases?media=1&season=1&episode=1", ""),
 		shapeOf[upgradedResponse]("POST", "/api/media/2/upgrade", ""),
 		shapeOf[[]library.ScanResult]("POST", "/api/scan/import", `{"choices":[],"wantMissing":false}`),
 		shapeOf[testResult]("POST", "/api/indexers/test", `{"name":"x","url":"http://127.0.0.1:1/","apiKey":"k"}`),
