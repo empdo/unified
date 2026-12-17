@@ -107,6 +107,17 @@ var migrations = []migration{
 	// 22: how much space, in GB, the files of what a person asked for may
 	// take; NULL for no limit.
 	statements(`ALTER TABLE users ADD COLUMN space_limit_gb INTEGER`),
+	// 23: the settings the web UI changes, which earlier versions kept in
+	// the config file: one TOML document (see config.Settings), and a
+	// version that each save counts up, so that two processes saving at
+	// once don't undo each other's change. No row: none saved yet, and the
+	// config package moves them over from the config file.
+	statements(`CREATE TABLE settings (
+		id         INTEGER PRIMARY KEY CHECK (id = 1),
+		doc        TEXT NOT NULL,
+		version    INTEGER NOT NULL,
+		changed_at TEXT NOT NULL
+	)`),
 }
 
 // statements is a migration of plain SQL, one or more statements.

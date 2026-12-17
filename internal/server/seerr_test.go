@@ -287,7 +287,7 @@ func newSeerrServerJF(t *testing.T, apiKey string) (*server, http.Handler, *fake
 	s, h := newTestServer(t, "hunter2")
 	jf := fakeJellyfin(t)
 	fakeTMDB(t)
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.JellyfinURL, c.JellyfinAPIKey, c.TMDBKey = jf.URL, apiKey, "key"
 		return nil
 	}); err != nil {
@@ -339,7 +339,7 @@ func TestSeerrOffWithoutJellyfin(t *testing.T) {
 		t.Errorf("status with the default jellyfin_url: %d, want 200", got)
 	}
 	// Emptied, the API is off.
-	s.conf.Update(func(c *config.Config) error { c.JellyfinURL = ""; return nil })
+	s.conf.Update(func(c *config.Settings) error { c.JellyfinURL = ""; return nil })
 	if got := do(h, "GET", "/api/v1/status", "", "").Code; got != 404 {
 		t.Errorf("status without jellyfin_url: %d, want 404", got)
 	}
@@ -348,7 +348,7 @@ func TestSeerrOffWithoutJellyfin(t *testing.T) {
 func TestSeerrCORS(t *testing.T) {
 	s, h := newSeerrServer(t)
 	// Written as a person might; browsers send it without the slash.
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.SeerrOrigins = []string{"https://Mako.example/"}
 		return nil
 	}); err != nil {
@@ -893,7 +893,7 @@ func TestSeerrProfiles(t *testing.T) {
 		t.Errorf("profileId 1: %q %d", m.Profile, req.ProfileID)
 	}
 	// Without either, the default.
-	s.conf.Update(func(c *config.Config) error {
+	s.conf.Update(func(c *config.Settings) error {
 		c.Profiles = c.Profiles[:1]
 		return nil
 	})
@@ -1020,7 +1020,7 @@ func TestSeerrUpstreamFailures(t *testing.T) {
 	defer html.Close()
 
 	for name, url := range map[string]string{"500": broken.URL, "not JSON": html.URL} {
-		s.conf.Update(func(c *config.Config) error { c.JellyfinURL = url; return nil })
+		s.conf.Update(func(c *config.Settings) error { c.JellyfinURL = url; return nil })
 		c := &client{t: t, h: h}
 		c.json("POST", "/api/v1/auth/jellyfin", `{"username":"alice","password":"pw"}`, 502, nil)
 		c.json("POST", "/api/v1/auth/jellyfin/quickconnect/initiate", "", 502, nil)

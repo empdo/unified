@@ -136,9 +136,18 @@ function PasswordSection(props: Props & { jellyfin: boolean }) {
           </p>
           {s.oidcIssuer && signOut}
         </>
-      ) : s.passwordFromEnv ? (
+      ) : s.passwordFrom ? (
         <>
-          <p className="muted">The password is set by the UNIFIED_PASSWORD environment variable.</p>
+          <p className="muted">
+            {s.passwordFrom === 'UNIFIED_PASSWORD' ? (
+              'The password is set by the UNIFIED_PASSWORD environment variable.'
+            ) : (
+              <>
+                The password is set by <code>password</code> in the config file, at each start. Delete it from the file
+                to change the password here; unified keeps it until then.
+              </>
+            )}
+          </p>
           {jellyfin && signOut}
         </>
       ) : (

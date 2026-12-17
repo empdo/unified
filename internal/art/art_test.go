@@ -33,7 +33,7 @@ func TestFillAddsMissingPosters(t *testing.T) {
 	defer func() { tmdb.BaseURL = old }()
 
 	warned := false
-	Fill(context.Background(), func() *config.Config { return &config.Config{TMDBKey: "key"} }, st,
+	Fill(context.Background(), func() *config.Config { return &config.Config{Settings: config.Settings{TMDBKey: "key"}} }, st,
 		func(string, ...any) { warned = true })
 	if warned {
 		t.Error("warned")

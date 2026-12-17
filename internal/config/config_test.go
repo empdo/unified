@@ -1,72 +1,123 @@
 package config
 
 import (
-	"fmt"
-	"math/rand/v2"
+	"bytes"
+	"database/sql"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
+
+	"unified/internal/store"
 )
 
-func TestLiveUpdateKeepsEnvOutOfFile(t *testing.T) {
+const dirs = "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
+
+// openStore opens a database in dir, as unified does after reading the
+// config file.
+func openStore(t *testing.T, dir string) *store.Store {
+	t.Helper()
+	st, err := store.Open(dir, store.WithoutBackups())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// load reads a config file of body, as an earlier version wrote it, with a
+// new database, which takes the settings in it over.
+func load(t *testing.T, body string) (*Config, error) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
-	os.WriteFile(path, []byte(`data_dir = "/d"
-download_dir = "/m/downloads"
-movies_dir = "/m/movies"
-tv_dir = "/m/tv"
-vpn_interface = "from-file"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Load(path, openStore(t, filepath.Join(dir, "data")))
+	if err != nil {
+		return nil, err
+	}
+	return l.Get(), nil
+}
+
+// logs collects what is logged until the test ends.
+func logs(t *testing.T) *bytes.Buffer {
+	var b bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&b, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &b
+}
+
+func TestEnvOverridesAndFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	body := dirs + `vpn_interface = "from-file"
+log_level = "info"
 
 [[indexer]]
 name = "a"
 url = "http://a/api"
-`), 0o600)
+`
+	os.WriteFile(path, []byte(body), 0o600)
 	t.Setenv("UNIFIED_VPN_INTERFACE", "wg0")
+	t.Setenv("UNIFIED_LOG_LEVEL", "debug")
+	t.Setenv("UNIFIED_ALLOW_NO_PASSWORD", "true")
+	t.Setenv("UNIFIED_PASSWORD", "from env")
+	st := openStore(t, filepath.Join(dir, "data"))
 
-	l, err := NewLive(path)
+	l, err := Load(path, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Get().VPNInterface != "wg0" || l.File().VPNInterface != "from-file" {
-		t.Fatalf("env override: live %q, file %q", l.Get().VPNInterface, l.File().VPNInterface)
+	check := func(c *Config) {
+		t.Helper()
+		if c.VPNInterface != "wg0" || c.LogLevel != "debug" || !c.AllowNoPassword || c.Password != "from env" || c.PasswordFrom() != "UNIFIED_PASSWORD" {
+			t.Errorf("environment overrides: %+v", c.Startup)
+		}
 	}
-	if err := l.Update(func(c *Config) error { c.TMDBKey = "key"; return nil }); err != nil {
+	check(l.Get())
+	if err := l.Update(func(c *Settings) error { c.TMDBKey = "key"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	written, _ := os.ReadFile(path)
-	if !strings.Contains(string(written), `vpn_interface = "from-file"`) || strings.Contains(string(written), "wg0") {
-		t.Errorf("saved file has the env value instead of the file value:\n%s", written)
+	check(l.Get())
+	if written, _ := os.ReadFile(path); string(written) != body {
+		t.Errorf("saving changed the config file:\n%s", written)
 	}
-	reread, err := Load(path)
+	doc, _, _ := st.Settings()
+	if strings.Contains(doc, "wg0") || strings.Contains(doc, "from env") || strings.Contains(doc, "vpn_interface") {
+		t.Errorf("the database holds settings of the file or the environment:\n%s", doc)
+	}
+	// After a restart, the settings of the database, and the environment's
+	// overrides still on top.
+	reread, err := Load(path, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reread.TMDBKey != "key" || len(reread.Indexers) != 1 || reread.Indexers[0].URL != "http://a/api" {
-		t.Errorf("saved config reads back as %+v", reread)
+	if c := reread.Get(); c.TMDBKey != "key" || len(c.Indexers) != 1 || c.Indexers[0].URL != "http://a/api" {
+		t.Errorf("saved config reads back as %+v", c)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
-		t.Errorf("saved file mode %v, want 0600", info.Mode().Perm())
-	}
+	check(reread.Get())
 }
 
 func TestDefaultsForOldFiles(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte(`data_dir = "/d"
-download_dir = "/m/downloads"
-movies_dir = "/m/movies"
-tv_dir = "/m/tv"
-max_active_seeds = 0
-`), 0o600)
-	c, err := Load(path)
+	c, err := load(t, dirs+"max_active_seeds = 0\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Left out: the defaults. Written as 0: no limit, as written.
 	if c.MaxActiveDownloads != 3 || c.MaxConnections != 200 || c.MinFreeGB != DefaultMinFreeGB || c.MaxActiveSeeds != 0 || c.BackupKeep != DefaultBackupKeep || c.HistoryDays != DefaultHistoryDays {
 		t.Errorf("got %+v", c)
+	}
+	// As an earlier version read it: what it leaves out has no value.
+	if c.SeedRatio != 0 || len(c.Quality.PreferCodecs) != 0 {
+		t.Errorf("an old file got the settings of a new install: %+v", c.Settings)
 	}
 }
 
@@ -78,16 +129,32 @@ func TestTemplateAndRoundTrip(t *testing.T) {
 	if err := WriteTemplate(path); err != nil {
 		t.Fatal(err)
 	}
-	l, err := NewLive(path)
+	template, _ := os.ReadFile(path)
+	if err := WriteTemplate(path); err == nil {
+		t.Error("init replaced a config file")
+	}
+	if again, _ := os.ReadFile(path); string(again) != string(template) {
+		t.Error("init changed a config file")
+	}
+	f, err := ReadFile(path)
 	if err != nil {
 		t.Fatalf("the template does not load: %v", err)
 	}
+	// Only what is needed to start: the rest is in the web UI.
+	if len(f.Leftover) != 0 || f.DataDir != filepath.Join(dir, "data") || f.ListenPort != 42069 || f.BackupKeep != 7 {
+		t.Errorf("template: %+v", f)
+	}
+	st := openStore(t, f.DataDir)
+	l, err := Open(f, st)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := l.Get()
 	if c.MaxActiveDownloads != 3 || c.MaxActiveSeeds != 3 || c.MaxConnections != 200 || c.MaxUploadKBps != 0 || c.AltSchedule != "" {
-		t.Errorf("template values: %+v", c)
+		t.Errorf("new install: %+v", c)
 	}
 
-	err = l.Update(func(c *Config) error {
+	err = l.Update(func(c *Settings) error {
 		c.MaxDownloadKBps, c.MaxUploadKBps = 5000, 800
 		c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule = 2000, 200, "08:00-23:00"
 		c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections = 2, 0, 150
@@ -96,33 +163,68 @@ func TestTemplateAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Load(path)
+	l, err = Load(path, st)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r := l.Get()
 	if r.MaxDownloadKBps != 5000 || r.MaxUploadKBps != 800 || r.AltDownloadKBps != 2000 || r.AltUploadKBps != 200 ||
 		r.AltSchedule != "08:00-23:00" || r.MaxActiveDownloads != 2 || r.MaxActiveSeeds != 0 || r.MaxConnections != 150 {
 		t.Errorf("read back %+v", r)
 	}
 
-	for _, bad := range []func(*Config){
-		func(c *Config) { c.AltSchedule = "evenings" },
-		func(c *Config) { c.MaxUploadKBps = -1 },
-		func(c *Config) { c.HistoryDays = 3 },
-		func(c *Config) { c.BackupKeep = -1 },
+	for _, bad := range []func(*Settings){
+		func(c *Settings) { c.AltSchedule = "evenings" },
+		func(c *Settings) { c.MaxUploadKBps = -1 },
+		func(c *Settings) { c.SeedRatio = -1 },
 	} {
-		if err := l.Update(func(c *Config) error { bad(c); return nil }); err == nil {
+		if err := l.Update(func(c *Settings) error { bad(c); return nil }); err == nil {
 			t.Error("an invalid setting was saved")
+		}
+	}
+	if l.Get().MaxDownloadKBps != 5000 {
+		t.Error("a refused save changed the settings")
+	}
+	for _, bad := range []string{"history_days = 3\n", "backup_keep = -1\n", "data_dir = \"\"\n"} {
+		os.WriteFile(path, []byte(strings.Replace(string(template), "history_days = 365\n", bad, 1)), 0o600)
+		if _, err := ReadFile(path); err == nil {
+			t.Errorf("accepted %q", bad)
 		}
 	}
 }
 
-func TestSubtitleAndJellyfinDefaults(t *testing.T) {
+// A new install gets the settings the starter file of earlier versions
+// wrote; a file without them that was there before, with a database, gets
+// what earlier versions read from it.
+func TestNewInstall(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
+	os.WriteFile(path, []byte(dirs), 0o600)
+	l, err := Load(path, openStore(t, filepath.Join(dir, "new")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := l.Get()
+	if c.SeedRatio != 1 || c.Quality.MinSeeders != 2 || strings.Join(c.Quality.PreferCodecs, ",") != "x265,HEVC,H.265" ||
+		len(c.Profiles) != 2 || c.Profiles[1].MaxMovieGB != 60 || c.Naming != DefaultNaming || c.MinFreeGB != 20 {
+		t.Errorf("new install: %+v", c.Settings)
+	}
+
+	// A database from before, without settings.
+	old := filepath.Join(dir, "old")
+	openStore(t, old).Close()
+	l, err = Load(path, openStore(t, old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := l.Get(); c.SeedRatio != 0 || c.Quality.MinSeeders != 0 || c.MinFreeGB != DefaultMinFreeGB {
+		t.Errorf("existing install: %+v", c.Settings)
+	}
+}
+
+func TestSubtitleAndJellyfinDefaults(t *testing.T) {
 	// A file written before these settings existed gets their defaults.
-	os.WriteFile(path, []byte("data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"), 0o600)
-	c, err := Load(path)
+	c, err := load(t, dirs+"tmdb_api_key = \"k\"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,36 +232,33 @@ func TestSubtitleAndJellyfinDefaults(t *testing.T) {
 		t.Errorf("defaults: %q %v", c.JellyfinURL, c.Subtitles.Languages)
 	}
 	// Emptied on purpose, they stay empty, also once saved.
-	os.WriteFile(path, []byte("data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\njellyfin_url = \"\"\n[subtitles]\nlanguages = []\n"), 0o600)
-	l, err := NewLive(path)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	os.WriteFile(path, []byte(dirs+"jellyfin_url = \"\"\n[subtitles]\nlanguages = []\n"), 0o600)
+	st := openStore(t, filepath.Join(dir, "data"))
+	l, err := Load(path, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Update(func(c *Config) error { c.TMDBKey = "k"; return nil })
-	c, err = Load(path)
-	if err != nil {
+	if err := l.Update(func(c *Settings) error { c.TMDBKey = "k"; c.Subtitles.Languages = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if c.JellyfinURL != "" || len(c.Subtitles.Languages) != 0 {
-		t.Errorf("emptied: %q %v", c.JellyfinURL, c.Subtitles.Languages)
+	if l, err = Load(path, st); err != nil || l.Get().JellyfinURL != "" || len(l.Get().Subtitles.Languages) != 0 {
+		t.Errorf("emptied: %v %q %v", err, l.Get().JellyfinURL, l.Get().Subtitles.Languages)
 	}
-	// A new config has them written out.
-	fresh := filepath.Join(dir, "new", "config.toml")
-	if err := WriteTemplate(fresh); err != nil {
-		t.Fatal(err)
+	// Saved by a version before they existed, they get their defaults.
+	_, version, _ := st.Settings()
+	if ok, err := st.SaveSettings("tmdb_api_key = \"k\"\n", version); !ok || err != nil {
+		t.Fatal(ok, err)
 	}
-	if c, err = Load(fresh); err != nil || c.JellyfinURL != DefaultJellyfinURL || len(c.Subtitles.Languages) != 2 {
-		t.Errorf("new config: %v %q %v", err, c.JellyfinURL, c.Subtitles.Languages)
+	if l, err = Load(path, st); err != nil || l.Get().JellyfinURL != DefaultJellyfinURL || len(l.Get().Subtitles.Languages) != 2 {
+		t.Errorf("an older document: %v %+v", err, l.Get().Settings)
 	}
 }
 
 func TestProfiles(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.toml")
-	base := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
 	// Without profiles: 1080p from the quality settings, and 4K HDR.
-	os.WriteFile(path, []byte(base+"[quality]\nresolutions = [\"1080p\"]\nprefer_codecs = [\"x265\"]\nmax_movie_gb = 15.0\nmax_episode_gb = 4.0\nmin_seeders = 3\n"), 0o600)
-	c, err := Load(path)
+	c, err := load(t, dirs+"[quality]\nresolutions = [\"1080p\"]\nprefer_codecs = [\"x265\"]\nmax_movie_gb = 15.0\nmax_episode_gb = 4.0\nmin_seeders = 3\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,36 +278,22 @@ func TestProfiles(t *testing.T) {
 	}
 
 	// Ids from names; names unique; a resolution each.
-	os.WriteFile(path, []byte(base+"[[profile]]\nname = \"Small Screens!\"\nresolutions = [\"720p\"]\n"), 0o600)
-	if c, err = Load(path); err != nil || c.Profiles[0].ID != "small-screens" || c.Profile4K() != nil {
+	if c, err = load(t, dirs+"[[profile]]\nname = \"Small Screens!\"\nresolutions = [\"720p\"]\n"); err != nil || c.Profiles[0].ID != "small-screens" || c.Profile4K() != nil {
 		t.Errorf("named profile: %v %+v", err, c)
 	}
 	for _, bad := range []string{
 		"[[profile]]\nname = \"A\"\nresolutions = [\"720p\"]\n[[profile]]\nname = \"a\"\nresolutions = [\"1080p\"]\n",
 		"[[profile]]\nname = \"A\"\nresolutions = []\n",
 	} {
-		os.WriteFile(path, []byte(base+bad), 0o600)
-		if _, err := Load(path); err == nil {
+		if _, err := load(t, dirs+bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
-	}
-
-	// A new config has both.
-	fresh := filepath.Join(dir, "fresh", "config.toml")
-	if err := WriteTemplate(fresh); err != nil {
-		t.Fatal(err)
-	}
-	if c, err = Load(fresh); err != nil || len(c.Profiles) != 2 || c.Profile4K() == nil {
-		t.Errorf("template: %v %+v", err, c.Profiles)
 	}
 }
 
 func TestSeerrOrigins(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	base := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
 	// Written any way a person might, they read back as browsers send them.
-	os.WriteFile(path, []byte(base+`seerr_origins = ["HTTPS://Mako.Example.com/", "http://192.168.1.5:3000", "https://x.example:443", "http://[::1]:5173"]`+"\n"), 0o600)
-	c, err := Load(path)
+	c, err := load(t, dirs+`seerr_origins = ["HTTPS://Mako.Example.com/", "http://192.168.1.5:3000", "https://x.example:443", "http://[::1]:5173"]`+"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,8 +301,7 @@ func TestSeerrOrigins(t *testing.T) {
 		t.Errorf("origins %q", got)
 	}
 	for _, bad := range []string{"mako.example.com", "https://mako.example.com/app", "ftp://x", "*", "null", "https://"} {
-		os.WriteFile(path, []byte(base+`seerr_origins = ["`+bad+`"]`+"\n"), 0o600)
-		if _, err := Load(path); err == nil {
+		if _, err := load(t, dirs+`seerr_origins = ["`+bad+`"]`+"\n"); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
@@ -225,18 +309,17 @@ func TestSeerrOrigins(t *testing.T) {
 
 func TestAllowNoPasswordFromEnv(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte("data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"), 0o600)
+	os.WriteFile(path, []byte(dirs), 0o600)
 	for env, want := range map[string]bool{"": false, "true": true, "1": true, "no": false, "yes please": false} {
 		t.Setenv("UNIFIED_ALLOW_NO_PASSWORD", env)
-		if c, err := Load(path); err != nil || c.AllowNoPassword != want {
-			t.Errorf("UNIFIED_ALLOW_NO_PASSWORD=%q: got %v, want %v (%v)", env, c != nil && c.AllowNoPassword, want, err)
+		if f, err := ReadFile(path); err != nil || f.AllowNoPassword != want {
+			t.Errorf("UNIFIED_ALLOW_NO_PASSWORD=%q: got %v, want %v (%v)", env, f != nil && f.AllowNoPassword, want, err)
 		}
 	}
 }
 
 func TestLogSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	dirs := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
 	for body, ok := range map[string]bool{
 		``: true,
 		`log_level = "WARN"` + "\nlog_format = \"json\"": true,
@@ -244,25 +327,25 @@ func TestLogSettings(t *testing.T) {
 		`log_format = "xml"`:                             false,
 	} {
 		os.WriteFile(path, []byte(dirs+body), 0o600)
-		if _, err := Load(path); (err == nil) != ok {
+		if _, err := ReadFile(path); (err == nil) != ok {
 			t.Errorf("%q: error %v", body, err)
 		}
 	}
 	os.WriteFile(path, []byte(dirs+`log_level = "info"`), 0o600)
 	t.Setenv("UNIFIED_LOG_LEVEL", "debug")
-	if c, err := Load(path); err != nil || c.LogLevel != "debug" {
-		t.Errorf("from the environment: %q, %v", c.LogLevel, err)
+	if f, err := ReadFile(path); err != nil || f.LogLevel != "debug" {
+		t.Errorf("from the environment: %v, %v", f, err)
 	}
 }
 
 func TestSeedRulesFor(t *testing.T) {
 	ratio, hours, zero := 2.0, 72.0, 0.0
-	c := &Config{SeedRatio: 1, MinSeedHours: 1, Indexers: []Indexer{
+	c := &Config{Settings: Settings{SeedRatio: 1, MinSeedHours: 1, Indexers: []Indexer{
 		{Name: "both", SeedRatio: &ratio, MinSeedHours: &hours},
 		{Name: "hours", MinSeedHours: &hours},
 		{Name: "time", SeedRatio: &zero, MinSeedHours: &hours},
 		{Name: "plain"},
-	}}
+	}}}
 	for _, tc := range []struct {
 		indexer string
 		want    SeedRules
@@ -280,125 +363,9 @@ func TestSeedRulesFor(t *testing.T) {
 	}
 }
 
-// commented is a config with comments everywhere, in styles a person writes.
-const commented = `# My unified config.
-# Do not share it.
-
-data_dir     = "/d"   # where the database is
-download_dir = "/m/downloads"
-movies_dir   = '/m/movies'
-tv_dir = "/m/tv"
-seed_ratio = 2   # a whole number for a float
-
-# The VPN.
-vpn_interface = "wg0"
-
-[quality]
-# Best first.
-resolutions = [
-  "1080p",   # the usual
-  "720p",
-]
-max_movie_gb = 15.0
-
-[naming]
-show_folder = """
-{title}"""
-
-# Profiles come first.
-[[profile]]
-id = "1080p"
-name = "1080p"   # the default
-resolutions = ["1080p", "720p"]
-max_movie_gb = 15.0
-
-[[profile]]
-id = "4k"
-name = "4K"
-resolutions = ["2160p"]
-
-# Indexers, one block each.
-[[indexer]]
-name = "a"   # first
-url = "http://a/api"
-api_key = "ka"
-
-# The second one.
-[[indexer]]
-name = "b"
-url = "http://b/api"
-api_key = "kb"
-
-[[indexer]]
-name = "c"
-url = "http://c/api"
-api_key = "kc"
-# trailing comment
-`
-
-func saveAndCheck(t *testing.T, start string, change func(*Config)) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte(start), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	l, err := NewLive(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Update(func(c *Config) error { change(c); return nil }); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	re, err := loadFile(path)
-	if err != nil {
-		t.Fatalf("saved file does not load: %v\n%s", err, got)
-	}
-	if !reflect.DeepEqual(re, l.File()) {
-		t.Errorf("saved file reads back as\n%+v\nwant\n%+v\nfile:\n%s", re, l.File(), got)
-	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
-		t.Errorf("saved file mode %v, want 0600", info.Mode().Perm())
-	}
-	return string(got)
-}
-
-func TestSaveKeepsComments(t *testing.T) {
-	got := saveAndCheck(t, commented, func(c *Config) { c.TMDBKey = "k"; c.MaxDownloadGB = 5 })
-	for _, keep := range []string{
-		"# My unified config.\n# Do not share it.\n\ndata_dir     = \"/d\"   # where the database is\n",
-		"movies_dir   = '/m/movies'\n",
-		"seed_ratio = 2   # a whole number for a float\n",
-		"# The VPN.\nvpn_interface = \"wg0\"\n",
-		"# Best first.\nresolutions = [\n  \"1080p\",   # the usual\n  \"720p\",\n]\n",
-		"show_folder = \"\"\"\n{title}\"\"\"\n",
-		"# Profiles come first.\n[[profile]]\n",
-		"name = \"1080p\"   # the default\n",
-		"# The second one.\n[[indexer]]\n",
-		"\n# trailing comment\n",
-		`tmdb_api_key = "k"`,
-	} {
-		if !strings.Contains(got, keep) {
-			t.Errorf("saved file lost %q:\n%s", keep, got)
-		}
-	}
-}
-
 func TestIndexerSeedRulesFromFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	base := `data_dir = "/d"
-download_dir = "/m/downloads"
-movies_dir = "/m/movies"
-tv_dir = "/m/tv"
-[[indexer]]
-name = "a"
-url = "http://a/api"
-`
-	os.WriteFile(path, []byte(base+"seed_ratio = 1.5\nmin_seed_hours = 72\n"), 0o600)
-	c, err := Load(path)
+	base := dirs + "[[indexer]]\nname = \"a\"\nurl = \"http://a/api\"\n"
+	c, err := load(t, base+"seed_ratio = 1.5\nmin_seed_hours = 72\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,238 +373,18 @@ url = "http://a/api"
 	if ix.SeedRatio == nil || *ix.SeedRatio != 1.5 || ix.MinSeedHours == nil || *ix.MinSeedHours != 72 {
 		t.Errorf("rules read as %+v", ix)
 	}
-	os.WriteFile(path, []byte(base), 0o600)
-	if c, err = Load(path); err != nil || c.Indexers[0].SeedRatio != nil {
+	if c, err = load(t, base); err != nil || c.Indexers[0].SeedRatio != nil {
 		t.Errorf("unset rules: %v, %+v", err, c.Indexers)
 	}
-	os.WriteFile(path, []byte(base+"min_seed_hours = -1\n"), 0o600)
-	if _, err := Load(path); err == nil {
+	if _, err := load(t, base+"min_seed_hours = -1\n"); err == nil {
 		t.Error("a negative minimum was accepted")
 	}
 }
 
-func TestSaveChangesValuesInPlace(t *testing.T) {
-	got := saveAndCheck(t, commented, func(c *Config) {
-		c.DataDir = "/other"
-		c.VPNInterface = ""
-		c.Quality.MinSeeders = 7
-		c.Naming.ShowFolder = "{title} ({year})"
-		c.Profiles[0].Name = "HD"
-	})
-	for _, want := range []string{
-		"data_dir     = \"/other\"   # where the database is\n",
-		"# The VPN.\nvpn_interface = \"\"\n",
-		"# Best first.\nresolutions = [\n  \"1080p\",   # the usual\n  \"720p\",\n]\n",
-		"min_seeders = 7\n",
-		"name = \"HD\"   # the default\n",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q:\n%s", want, got)
-		}
-	}
-	if strings.Count(got, "[[indexer]]") != 3 || strings.Count(got, "# Indexers, one block each.") != 1 {
-		t.Errorf("indexers disturbed:\n%s", got)
-	}
-}
-
-func TestSaveArraysOfTables(t *testing.T) {
-	ix := func(name string) Indexer {
-		return Indexer{Name: name, URL: "http://" + name + "/api", APIKey: "k" + name}
-	}
-	for name, change := range map[string]func(*Config){
-		"remove first":  func(c *Config) { c.Indexers = c.Indexers[1:] },
-		"remove middle": func(c *Config) { c.Indexers = []Indexer{c.Indexers[0], c.Indexers[2]} },
-		"remove last":   func(c *Config) { c.Indexers = c.Indexers[:2] },
-		"remove all":    func(c *Config) { c.Indexers = nil },
-		"add":           func(c *Config) { c.Indexers = append(c.Indexers, ix("d")) },
-		"add first":     func(c *Config) { c.Indexers = append([]Indexer{ix("z")}, c.Indexers...) },
-		"add middle":    func(c *Config) { c.Indexers = []Indexer{c.Indexers[0], ix("m"), c.Indexers[1], c.Indexers[2]} },
-		"reverse":       func(c *Config) { slices.Reverse(c.Indexers) },
-		"swap two":      func(c *Config) { c.Indexers[0], c.Indexers[1] = c.Indexers[1], c.Indexers[0] },
-		"replace one":   func(c *Config) { c.Indexers[1] = ix("q") },
-		"replace all":   func(c *Config) { c.Indexers = []Indexer{ix("x"), ix("y")} },
-		"remove and add": func(c *Config) {
-			c.Indexers = []Indexer{c.Indexers[0], c.Indexers[2], ix("e"), ix("f")}
-		},
-		"profiles": func(c *Config) {
-			c.Profiles = []Profile{{ID: "new", Name: "New", Resolutions: []string{"720p"}}, c.Profiles[1]}
-		},
-		"no profiles": func(c *Config) { c.Profiles = nil },
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := saveAndCheck(t, commented, change)
-			if !strings.HasPrefix(got, "# My unified config.\n# Do not share it.\n") || !strings.Contains(got, "show_folder = \"\"\"\n{title}\"\"\"\n") {
-				t.Errorf("the rest of the file changed:\n%s", got)
-			}
-		})
-	}
-	// An indexer that stays keeps the comment above it.
-	got := saveAndCheck(t, commented, func(c *Config) { c.Indexers = c.Indexers[1:] })
-	if strings.Contains(got, `name = "a"`) || strings.Contains(got, "# first") || !strings.Contains(got, "# The second one.\n[[indexer]]\nname = \"b\"") {
-		t.Errorf("removing the first indexer:\n%s", got)
-	}
-}
-
-func TestSaveStrings(t *testing.T) {
-	for _, s := range []string{
-		`say "hi"`, "two\nlines", `back\slash`, "tab\there", "åäö ✓ 日本語", "emoji 🎬", `'single'`, `"""`, "'''", "# not a comment", "a = b", "[x]", "",
-		"ends with quote\"", "\x01control",
-	} {
-		t.Run(s, func(t *testing.T) {
-			got := saveAndCheck(t, commented, func(c *Config) {
-				c.TMDBKey = s
-				c.NotifyURL = s
-				c.Indexers[1].APIKey = s
-				c.Quality.BlockedGroups = []string{s, "x"}
-				c.Profiles[0].Name = "n" + s
-			})
-			if !strings.Contains(got, "# The second one.") || !strings.Contains(got, "# Best first.") {
-				t.Errorf("comments lost:\n%s", got)
-			}
-		})
-	}
-}
-
-func TestSaveTemplate(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("UNIFIED_DATA_DIR", filepath.Join(dir, "data"))
-	t.Setenv("UNIFIED_MEDIA_DIR", filepath.Join(dir, "media"))
-	path := filepath.Join(dir, "config.toml")
-	if err := WriteTemplate(path); err != nil {
-		t.Fatal(err)
-	}
-	orig, _ := os.ReadFile(path)
-	got := saveAndCheck(t, string(orig), func(c *Config) {
-		c.TMDBKey = "key"
-		c.Indexers = append(c.Indexers, Indexer{Name: "n", URL: "http://n/api"})
-		c.Password = ""
-	})
-	// Every comment of the template is still there.
-	for _, line := range strings.Split(string(orig), "\n") {
-		if strings.HasPrefix(line, "#") && !strings.Contains(got, line) {
-			t.Errorf("template comment lost: %q", line)
-		}
-	}
-	if !strings.Contains(got, `tmdb_api_key = "key"`) {
-		t.Errorf("key not saved:\n%s", got)
-	}
-}
-
-func TestSaveSecondSaveIsStable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte(commented), 0o600)
-	l, err := NewLive(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	noop := func(c *Config) error { return nil }
-	l.Update(noop)
-	first, _ := os.ReadFile(path)
-	l.Update(noop)
-	second, _ := os.ReadFile(path)
-	if string(first) != string(second) {
-		t.Errorf("a second save changed the file:\n%s\n---\n%s", first, second)
-	}
-}
-
-func TestSaveFallsBackWhenFileIsOdd(t *testing.T) {
-	// A file the merge does not understand is written afresh.
-	got := saveAndCheck(t, "data_dir = \"/d\"\r\ndownload_dir = \"/m/downloads\"\r\nmovies_dir = \"/m/movies\"\r\ntv_dir = \"/m/tv\"\r\n", func(c *Config) { c.TMDBKey = "k" })
-	if !strings.Contains(got, `tmdb_api_key = "k"`) {
-		t.Errorf("not saved:\n%s", got)
-	}
-	// So is one with settings the program does not know.
-	got = saveAndCheck(t, "data_dir = \"/d\"\ndownload_dir = \"/m/downloads\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\nmystery = 1\n[unknown]\nx = 2\n", func(c *Config) { c.TMDBKey = "k" })
-	if strings.Contains(got, "mystery") || strings.Contains(got, "unknown") {
-		t.Errorf("unknown settings kept:\n%s", got)
-	}
-}
-
-func TestSaveDottedAndQuotedKeys(t *testing.T) {
-	start := "data_dir = \"/d\"\ndownload_dir = \"/m/downloads\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n" +
-		"naming.show_folder = \"{title}\"   # dotted\n\"seed_days\" = 3\n[ quality ]\nmin_seeders = 9 # tight\n"
-	got := saveAndCheck(t, start, func(c *Config) { c.Naming.ShowFolder = "x"; c.SeedDays = 4; c.Quality.MinSeeders = 1 })
-	for _, want := range []string{`naming.show_folder = "x"   # dotted`, `"seed_days" = 4.0`, `min_seeders = 1 # tight`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q:\n%s", want, got)
-		}
-	}
-}
-
-// TestSaveRandomEdits saves many random changes in a row, each on the file
-// the last one left, and checks every one reads back as saved.
-func TestSaveRandomEdits(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
-	words := []string{"a", "b", "c d", `q"uote`, "line\nbreak", "åäö", "#hash", `\`, "x = y", ""}
-	word := func() string { return words[rng.IntN(len(words))] }
-	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte(commented), 0o600)
-	l, err := NewLive(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 300; i++ {
-		err := l.Update(func(c *Config) error {
-			for n := rng.IntN(3) + 1; n > 0; n-- {
-				switch rng.IntN(8) {
-				case 0:
-					c.Indexers = append(c.Indexers, Indexer{Name: "n" + word(), URL: "http://x/api", APIKey: word()})
-				case 1:
-					if len(c.Indexers) > 0 {
-						j := rng.IntN(len(c.Indexers))
-						c.Indexers = slices.Delete(c.Indexers, j, j+1)
-					}
-				case 2:
-					rng.Shuffle(len(c.Indexers), func(a, b int) { c.Indexers[a], c.Indexers[b] = c.Indexers[b], c.Indexers[a] })
-				case 3:
-					if len(c.Indexers) > 0 {
-						c.Indexers[rng.IntN(len(c.Indexers))].APIKey = word()
-					}
-				case 4:
-					c.Profiles = append(c.Profiles, Profile{ID: fmt.Sprint(i, n), Name: "p" + word(), Resolutions: []string{"720p"}})
-				case 5:
-					if len(c.Profiles) > 1 {
-						j := rng.IntN(len(c.Profiles))
-						c.Profiles = slices.Delete(c.Profiles, j, j+1)
-					}
-				case 6:
-					c.TMDBKey = word()
-					c.Quality.BlockedGroups = []string{word(), word()}
-				case 7:
-					c.NotifyURL = word()
-					c.Subtitles.Languages = []string{word()}
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		re, err := loadFile(path)
-		if err != nil {
-			got, _ := os.ReadFile(path)
-			t.Fatalf("step %d: %v\n%s", i, err, got)
-		}
-		if !reflect.DeepEqual(re, l.File()) {
-			got, _ := os.ReadFile(path)
-			t.Fatalf("step %d: read back differs:\n%s", i, got)
-		}
-	}
-	got, _ := os.ReadFile(path)
-	if !strings.HasPrefix(string(got), "# My unified config.\n# Do not share it.\n") || !strings.Contains(string(got), "# The VPN.") {
-		t.Errorf("comments lost after many saves:\n%s", got)
-	}
-}
-
 // Earlier versions had request quotas in [requests]. A file that still has
-// them loads, and loses them at the next save.
+// them loads, and they are not kept.
 func TestRequestQuotasDropped(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	os.WriteFile(path, []byte(`data_dir = "/d"
-download_dir = "/m/downloads"
-movies_dir = "/m/movies"
-tv_dir = "/m/tv"
-
+	c, err := load(t, dirs+`
 # How much each person may request.
 [requests]
 movie_limit = 5
@@ -647,38 +394,299 @@ season_days = 7
 
 [subtitles]
 languages = ["sv"]
-`), 0o600)
-	l, err := NewLive(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Update(func(c *Config) error { c.TMDBKey = "key"; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	written, _ := os.ReadFile(path)
-	if strings.Contains(string(written), "[requests]") || strings.Contains(string(written), "movie_limit") {
-		t.Errorf("the quotas are still in the file:\n%s", written)
-	}
-	if c, err := Load(path); err != nil || c.TMDBKey != "key" || len(c.Subtitles.Languages) != 1 {
-		t.Errorf("reads back as %+v, %v", c, err)
+`)
+	if err != nil || len(c.Subtitles.Languages) != 1 {
+		t.Errorf("loads as %+v, %v", c, err)
 	}
 }
 
 // Provider names matched to Jellyfin accounts: each once, regardless of case.
 func TestOIDCJellyfinNames(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	base := "data_dir = \"/d\"\ndownload_dir = \"/m/dl\"\nmovies_dir = \"/m/movies\"\ntv_dir = \"/m/tv\"\n"
-	os.WriteFile(path, []byte(base+"[oidc.jellyfin_names]\n\"emil.e\" = \"Emil\"\n"), 0o600)
-	if c, err := Load(path); err != nil || c.OIDC.JellyfinNames["emil.e"] != "Emil" {
-		t.Errorf("loaded %v %+v", err, c.OIDC.JellyfinNames)
+	if c, err := load(t, dirs+"[oidc.jellyfin_names]\n\"emil.e\" = \"Emil\"\n"); err != nil || c.OIDC.JellyfinNames["emil.e"] != "Emil" {
+		t.Errorf("loaded %v %+v", err, c)
 	}
 	for _, bad := range []string{
 		"[oidc.jellyfin_names]\n\"emil\" = \"Emil\"\n\"EMIL\" = \"other\"\n",
 		"[oidc.jellyfin_names]\n\"emil\" = \"\"\n",
 	} {
-		os.WriteFile(path, []byte(base+bad), 0o600)
-		if _, err := Load(path); err == nil {
+		if _, err := load(t, dirs+bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+// oldConfig is a config file as an earlier version kept it, with every
+// setting, comments and all.
+const oldConfig = `# My unified config.
+# Do not share it.
+
+data_dir     = "%DIR%/data"   # where the database is
+download_dir = "%DIR%/downloads"
+movies_dir   = '%DIR%/movies'
+tv_dir = "%DIR%/tv"
+tmdb_api_key = "tmdb-0123456789abcdef"
+trakt_client_id = "trakt-client"
+listen_port = 51413
+seed_ratio = 2   # a whole number for a float
+seed_while_in_library = true
+seed_days = 14
+min_seed_hours = 12
+min_free_gb = 50.0
+max_download_gb = 500.0
+wait_when_downloads_full = true
+backup_keep = 3
+history_days = 90
+max_download_kbps = 10000
+max_upload_kbps = 2000
+alt_download_kbps = 5000
+alt_upload_kbps = 500
+alt_schedule = "08:00-23:00"
+max_active_downloads = 4
+max_active_seeds = 6
+max_connections = 300
+notify_url = "https://ntfy.sh/unified-test"
+on_import_command = "echo imported"
+on_import_url = "http://hooks.example/import"
+
+# The VPN.
+vpn_interface = "wg0-mullvad"
+password = ""
+allow_no_password = false
+log_level = "warn"
+log_format = "json"
+jellyfin_url = "http://jellyfin.lan:8096"
+seerr_origins = ["https://mako.example.com"]
+jellyfin_api_key = "jf-key-0123"
+episode_numbering = "tvdb"
+strm_url = "http://192.168.1.10:8080/"
+
+[naming]
+show_folder   = "{Title} [{Year}]"
+season_folder = "S{Season:00}"
+episode_file  = "{Title} S{Season:00}E{Episode:00}"
+movie_folder  = "{Title} ({Year})"
+movie_file    = "{Title} ({Year}) {Quality}"
+
+[oidc]
+issuer        = "https://id.example.com"
+client_id     = "unified"
+client_secret = "oidc-secret"
+users         = ["emil", "anna@example.com"]
+redirect_url  = "https://unified.example.com/auth/callback"
+name          = "Pocket ID"
+[oidc.jellyfin_names]
+"emil.e" = "Emil"
+
+[subtitles]
+languages              = ["sv", "en", "fi"]
+opensubtitles_api_key  = "os-key"
+opensubtitles_username = "os-user"
+opensubtitles_password = "os-pass"
+subdl_api_key          = "subdl-key"
+
+[quality]
+# Best first.
+resolutions = [
+  "1080p",   # the usual
+  "720p",
+]
+prefer_codecs  = ["x265", "HEVC"]
+prefer_languages = ["sv"]
+avoid_dubbed   = false
+max_movie_gb   = 12.0
+max_episode_gb = 3.0
+min_seeders    = 4
+blocked_groups = ["YIFY"]
+allow_unverified_4k = true
+
+# Profiles come first.
+[[profile]]
+id             = "1080p"
+name           = "1080p"   # the default
+resolutions    = ["1080p", "720p"]
+max_movie_gb   = 12.0
+max_episode_gb = 3.0
+max_movie_mb_per_minute = 90.0
+
+[[profile]]
+id             = "4k"
+name           = "4K HDR"
+resolutions    = ["2160p", "1080p"]
+max_movie_gb   = 60.0
+max_episode_gb = 15.0
+max_episode_mb_per_minute = 250.0
+upgrade_until  = "2160p"
+upgrade_to_hdr = true
+upgrade_to_bluray = true
+
+# Indexers, one block each.
+[[indexer]]
+name    = "prowlarr-1"
+url     = "http://prowlarr:9696/1/api"
+api_key = "ix-key-one"
+
+# A private tracker.
+[[indexer]]
+name    = "private"
+url     = "http://prowlarr:9696/2/api"
+api_key = "ix-key-two"
+timeout_seconds = 120
+seed_ratio     = 1.0
+min_seed_hours = 72
+`
+
+// previousVersion makes a database as the version before settings moved
+// into it left it: at its schema version, without the settings table.
+func previousVersion(t *testing.T, dir string) {
+	t.Helper()
+	st := openStore(t, dir)
+	if _, err := st.AddMedia(store.Media{Kind: "movie", TMDBID: 603, Title: "The Matrix", Year: 1999}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "unified.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	db.QueryRow(`PRAGMA user_version`).Scan(&version)
+	if _, err := db.Exec(`DROP TABLE settings; PRAGMA user_version = ` + strconv.Itoa(version-1)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The first start after upgrading moves the settings of the config file
+// into the database, as the earlier version read them; the file is left as
+// it is, and what it still holds of them is ignored, with a warning.
+func TestMoveFromOldConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	text := strings.ReplaceAll(oldConfig, "%DIR%", dir)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range envOverrides {
+		t.Setenv(v, "")
+	}
+	previousVersion(t, filepath.Join(dir, "data"))
+
+	// What the earlier version read: the whole file, as one Config.
+	var want Config
+	md, err := toml.Decode(text, &want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if undecoded := md.Undecoded(); len(undecoded) != 0 {
+		t.Fatalf("the test's file has keys Config lacks: %v", undecoded)
+	}
+	if err := want.Startup.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if err := want.Settings.normalize(); err != nil {
+		t.Fatal(err)
+	}
+
+	log := logs(t)
+	f, err := ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := openStore(t, f.DataDir)
+	if st.Created() {
+		t.Fatal("the earlier database was made anew")
+	}
+	l, err := Open(f, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := l.Get()
+	if !reflect.DeepEqual(*got, want) {
+		t.Errorf("after the move:\n%+v\nwant, as the earlier version read it:\n%+v", *got, want)
+	}
+	// Spot checks, in case both sides missed something.
+	if got.TMDBKey != "tmdb-0123456789abcdef" || len(got.Indexers) != 2 || got.Indexers[1].APIKey != "ix-key-two" ||
+		*got.Indexers[1].MinSeedHours != 72 || got.OIDC.ClientSecret != "oidc-secret" || got.OIDC.JellyfinNames["emil.e"] != "Emil" ||
+		len(got.Profiles) != 2 || got.Profiles[1].MaxEpisodeMBPerMinute != 250 || got.Subtitles.SubdlKey != "subdl-key" ||
+		got.StrmURL != "http://192.168.1.10:8080" || got.OnImportCommand != "echo imported" || got.ListenPort != 51413 {
+		t.Errorf("after the move: %+v", got)
+	}
+	// All of it in the database, none of the file's own.
+	doc, version, err := st.Settings()
+	if err != nil || version != 1 {
+		t.Fatalf("version %d, %v", version, err)
+	}
+	saved, err := decodeSettings(doc)
+	if err != nil || !reflect.DeepEqual(*saved, want.Settings) {
+		t.Errorf("in the database (%v):\n%s", err, doc)
+	}
+	for _, own := range []string{"data_dir", "listen_port", "vpn_interface", "on_import_command", "log_level", "backup_keep"} {
+		if strings.Contains(doc, own) {
+			t.Errorf("the database holds the file's %s", own)
+		}
+	}
+	if !strings.Contains(log.String(), "moved into unified's database") || !strings.Contains(log.String(), "[[indexer]]") {
+		t.Errorf("the move was not logged:\n%s", log)
+	}
+
+	// The second start changes nothing, and warns about the leftovers,
+	// which no longer count.
+	log.Reset()
+	os.WriteFile(path, []byte(strings.Replace(text, `tmdb_api_key = "tmdb-0123456789abcdef"`, `tmdb_api_key = "edited"`, 1)), 0o600)
+	again, err := Load(path, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(*again.Get(), want) {
+		t.Errorf("after the second start:\n%+v", *again.Get())
+	}
+	if doc2, version2, _ := st.Settings(); doc2 != doc || version2 != 1 {
+		t.Errorf("the second start changed the database: version %d\n%s", version2, doc2)
+	}
+	warning := log.String()
+	for _, key := range []string{"tmdb_api_key", "[quality]", "[[profile]]", "[[indexer]]", "[oidc]", "delete them from the file"} {
+		if !strings.Contains(warning, key) {
+			t.Errorf("the warning lacks %q:\n%s", key, warning)
+		}
+	}
+	for _, own := range []string{"data_dir", "listen_port", "on_import_command"} {
+		if strings.Contains(warning, own) {
+			t.Errorf("the warning names the file's own %s:\n%s", own, warning)
+		}
+	}
+	if strings.Count(warning, "level=WARN") != 1 {
+		t.Errorf("want one warning:\n%s", warning)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "tmdb-0123456789abcdef") {
+		t.Error("the test's edit of the file did not happen")
+	}
+}
+
+// Two processes saving at once, as `unified password` beside a running
+// server: neither change is lost, and the server takes the other's.
+func TestUpdateFromTwoProcesses(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	os.WriteFile(path, []byte(dirs), 0o600)
+	st := openStore(t, filepath.Join(dir, "data"))
+	server, err := Load(path, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, err := Load(path, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.Update(func(c *Settings) error { c.OIDC = OIDC{}; c.TMDBKey = "from cli"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Update(func(c *Settings) error { c.TraktClientID = "from server"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if c := server.Get(); c.TMDBKey != "from cli" || c.TraktClientID != "from server" {
+		t.Errorf("server: %q %q", c.TMDBKey, c.TraktClientID)
+	}
+	if err := cli.Reload(); err != nil || cli.Get().TraktClientID != "from server" {
+		t.Errorf("reloaded: %v %q", err, cli.Get().TraktClientID)
 	}
 }

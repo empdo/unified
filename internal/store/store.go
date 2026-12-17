@@ -205,6 +205,8 @@ type Store struct {
 	db *sql.DB
 	// The data directory, where backups go.
 	dir string
+	// Whether Open created the database, as on a new install.
+	created bool
 }
 
 // An Option changes how Open opens the database.
@@ -224,11 +226,14 @@ func Open(dataDir string, opts ...Option) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "unified.db")+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	path := filepath.Join(dataDir, "unified.db")
+	_, err := os.Stat(path)
+	created := errors.Is(err, os.ErrNotExist)
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, err
 	}
-	st := &Store{db: db, dir: dataDir}
+	st := &Store{db: db, dir: dataDir, created: created}
 	if !o.noBackup {
 		if err := st.backupBeforeMigrating(migrations); err != nil {
 			db.Close()

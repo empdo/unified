@@ -23,7 +23,7 @@ import (
 // in Swedish and English wanted.
 func newSubtitleServer(t *testing.T) (*server, http.Handler, store.Item) {
 	s, h := newTestServer(t, "")
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.TMDBKey = "key"
 		c.Subtitles = config.Subtitles{
 			Languages: []string{"sv", "en"}, OpenSubtitlesKey: "k", OpenSubtitlesUser: "u", OpenSubtitlesPassword: "p", SubdlKey: "d",

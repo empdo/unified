@@ -757,7 +757,7 @@ export interface Settings {
   notifyURL: string
   /**
    * Shell command run after each import; set in the config file only, so
-   * read-only here.
+   * read-only here, and changed with a restart.
    */
   onImportCommand: string
   /** Receives a JSON POST about each imported file; empty: none. */
@@ -793,7 +793,11 @@ export interface Settings {
   oidcIssuer: string
   oidc: OIDCSettings
   subtitles: SubtitleSettings
-  passwordFromEnv: boolean
+  /**
+   * What sets the password at each start, which the web UI then cannot
+   * change: "UNIFIED_PASSWORD" or "the config file"; empty for neither.
+   */
+  passwordFrom: string
   /**
    * Shown for reference; these change in the config file and need a
    * restart.

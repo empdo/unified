@@ -21,7 +21,7 @@ import (
 
 // setupLogging makes slog's default logger write as the config says, to
 // standard error.
-func setupLogging(c *config.Config) {
+func setupLogging(c config.Startup) {
 	slog.SetDefault(slog.New(logHandler(os.Stderr, c.LogLevel, c.LogFormat)))
 }
 

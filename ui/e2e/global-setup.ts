@@ -57,10 +57,6 @@ export default async function globalSetup() {
       `listen_port = ${torrentPort}`,
       `vpn_interface = "lo"`,
       `backup_keep = 0`,
-      // Free space on the machine running the tests must not decide what the pages say.
-      `min_free_gb = 0`,
-      `jellyfin_url = ${toml(jellyfin.url)}`,
-      `jellyfin_api_key = ${toml(API_KEY)}`,
       '',
     ].join('\n'),
   )
@@ -69,7 +65,8 @@ export default async function globalSetup() {
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UNIFIED_')))
   Object.assign(env, { UNIFIED_CONFIG: config, HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'home', '.config') })
 
-  run(seed, ['-password', OWNER_PASSWORD, '-jellyfin'], root, env)
+  // The seed also saves the settings the database keeps: Jellyfin, and no free space minimum.
+  run(seed, ['-password', OWNER_PASSWORD, '-jellyfin', '-jellyfin-url', jellyfin.url, '-jellyfin-api-key', API_KEY], root, env)
 
   const log = createWriteStream(join(dir, 'unified.log'))
   const server: ChildProcess = spawn(bin, ['serve', '--addr', `127.0.0.1:${webPort}`], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })

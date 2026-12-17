@@ -17,8 +17,9 @@ import (
 	"unified/internal/store"
 )
 
-// newTestServer returns a server with a fresh config file and database. The
-// runner has no torrent engine; the handlers under test don't need one.
+// newTestServer returns a server with a fresh config file and database, and
+// the web UI's password, if any, set as the setup page sets it. The runner
+// has no torrent engine; the handlers under test don't need one.
 func newTestServer(t *testing.T, password string) (*server, http.Handler) {
 	t.Helper()
 	dir := t.TempDir()
@@ -27,14 +28,9 @@ func newTestServer(t *testing.T, password string) (*server, http.Handler) {
 download_dir = "` + dir + `/downloads"
 movies_dir = "` + dir + `/movies"
 tv_dir = "` + dir + `/tv"
-password = "` + password + `"
 listen_port = 0
 `
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	conf, err := config.NewLive(path)
-	if err != nil {
 		t.Fatal(err)
 	}
 	st, err := store.Open(filepath.Join(dir, "data"))
@@ -42,6 +38,10 @@ listen_port = 0
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	conf, err := config.Load(path, st)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A real runner, whose loop runs only where a test starts it (see
 	// newSeerrServer); its context ends before the cleanups close it.
 	r, err := runner.New(t.Context(), conf.Get, st)
@@ -53,11 +53,36 @@ listen_port = 0
 	s.wireServices()
 	s.wireServices()
 	r.SetHold(s.space.Hold)
-	// As serve does: a password in the config becomes the hashed one.
+	if password != "" {
+		// Without the length rule, as for a password someone already had.
+		if err := s.storePassword(password); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s, s.routes()
+}
+
+// restart reads the test server's config file again, after edit changed
+// it, as serve reads it when it starts, with the settings in the database.
+// The services wired to the old config keep it; the handlers get the new.
+func restart(t *testing.T, s *server, edit func(file string) string) {
+	t.Helper()
+	path := s.conf.Path()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(edit(string(data))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := config.Load(path, s.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.conf = conf
 	if err := s.adoptConfigPassword(); err != nil {
 		t.Fatal(err)
 	}
-	return s, s.routes()
 }
 
 // testUI stands in for the built web UI, which main embeds.
@@ -155,6 +180,10 @@ func TestLibraryAndWanting(t *testing.T) {
 
 func TestSettingsRoundTrip(t *testing.T) {
 	s, h := newTestServer(t, "")
+	file, err := os.ReadFile(s.conf.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
 	body := `{"tmdbKey":"k","indexers":[{"name":"p","url":"http://x/1/api","apiKey":"a"}],
 		"quality":{"resolutions":["2160p","1080p"],"preferCodecs":["x265"],"maxMovieGB":20,"maxEpisodeGB":5,"minSeeders":3},
 		"password":"secret-pw"}`
@@ -167,8 +196,12 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if login, _ := s.st.WebLogin(); login.Mode != store.LoginPassword || !strings.HasPrefix(login.Hash, "$argon2id$") {
 		t.Fatalf("password not kept as a hash: %+v", login)
 	}
-	if data, _ := os.ReadFile(s.conf.Path()); strings.Contains(string(data), "secret-pw") {
-		t.Errorf("the config file holds the password:\n%s", data)
+	// Saved in the database: the config file is never written.
+	if data, _ := os.ReadFile(s.conf.Path()); string(data) != string(file) {
+		t.Errorf("saving the settings changed the config file:\n%s", data)
+	}
+	if again, err := config.Load(s.conf.Path(), s.st); err != nil || again.Get().TMDBKey != "k" || len(again.Get().Indexers) != 1 {
+		t.Errorf("after a restart: %v %+v", err, again)
 	}
 	// The password applies at once.
 	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 401 {
@@ -203,11 +236,42 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if s.conf.Get().TMDBKey != "k" {
 		t.Error("a refused save changed the config")
 	}
+	if data, _ := os.ReadFile(s.conf.Path()); string(data) != string(file) {
+		t.Errorf("the settings page changed the config file:\n%s", data)
+	}
+}
+
+// A password in the config file, as earlier versions kept it, is the web
+// UI's at each start, kept as a hash; since unified never changes the file,
+// the web UI doesn't change the password while it is there.
+func TestPasswordInConfigFile(t *testing.T) {
+	s, h := newTestServer(t, "")
+	restart(t, s, func(f string) string { return f + "password = \"from the file\"\n" })
+	if w := do(h, "GET", "/api/settings", "", ""); w.Code != 401 {
+		t.Errorf("without the file's password: %d, want 401", w.Code)
+	}
+	// The handler reads the config anew: routes made before see it too.
+	var got settingsResponse
+	if err := json.Unmarshal(do(h, "GET", "/api/settings", "", "from the file").Body.Bytes(), &got); err != nil || got.PasswordFrom != "the config file" {
+		t.Errorf("settings: %v %+v", err, got.PasswordFrom)
+	}
+	body := `{"quality":{"resolutions":["1080p"]},"password":"another password"}`
+	if w := do(h, "PUT", "/api/settings", body, "from the file"); w.Code != 400 || !strings.Contains(w.Body.String(), "config file") {
+		t.Errorf("changing it: %d %s", w.Code, w.Body)
+	}
+	if login, _ := s.st.WebLogin(); !s.checkPassword(login.Hash, "from the file") {
+		t.Error("the file's password is not the web UI's")
+	}
+	// Deleted from the file, the hash stays, and the web UI changes it.
+	restart(t, s, func(f string) string { return strings.Replace(f, "password = \"from the file\"\n", "", 1) })
+	if w := do(h, "PUT", "/api/settings", body, "from the file"); w.Code != 204 {
+		t.Errorf("changing it once out of the file: %d %s", w.Code, w.Body)
+	}
 }
 
 func TestSeerrOriginsSetting(t *testing.T) {
 	s, h := newTestServer(t, "")
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.SeerrOrigins = []string{"https://mako.example.com"}
 		return nil
 	}); err != nil {

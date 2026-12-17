@@ -51,7 +51,7 @@ func TestSignInPageOpen(t *testing.T) {
 		}
 	}
 	// The password page points there only while requests are on.
-	s.conf.Update(func(c *config.Config) error { c.JellyfinURL = ""; return nil })
+	s.conf.Update(func(c *config.Settings) error { c.JellyfinURL = ""; return nil })
 	if body := do(h, "GET", "/auth/password", "", "").Body.String(); strings.Contains(body, "signin/") {
 		t.Errorf("password page links to the sign-in page without Jellyfin: %s", body)
 	}
@@ -103,7 +103,7 @@ func TestMembersBesidePassword(t *testing.T) {
 		t.Errorf("API before signing in: %d %q", w.Code, w.Header().Get("X-Unified-Login"))
 	}
 	// Without Jellyfin there are no members.
-	s.conf.Update(func(c *config.Config) error { c.JellyfinURL = ""; return nil })
+	s.conf.Update(func(c *config.Settings) error { c.JellyfinURL = ""; return nil })
 	if w := web(bob, "GET", "/api/library", ""); w.Code != 401 {
 		t.Errorf("without Jellyfin: %d", w.Code)
 	}

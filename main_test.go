@@ -32,28 +32,48 @@ func TestEmbedsUI(t *testing.T) {
 	}
 }
 
-// A password set from the terminal keeps signing in with Jellyfin accounts;
-// --none, for whoever is locked out, stops that too.
-func TestPasswordCommandKeepsJellyfin(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("UNIFIED_CONFIG", filepath.Join(dir, "missing.toml"))
+// openConfig writes a config file of body, after the folders, opens a
+// database in dir and the config with its settings, as dispatch does.
+func openConfig(t *testing.T, dir, body string) (string, *config.Live, *store.Store) {
+	t.Helper()
+	path := filepath.Join(dir, "config.toml")
+	body = `data_dir = "` + dir + `/data"
+download_dir = "` + dir + `/downloads"
+movies_dir = "` + dir + `/movies"
+tv_dir = "` + dir + `/tv"
+` + body
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("UNIFIED_CONFIG", path)
 	t.Setenv("UNIFIED_PASSWORD", "")
-	st, err := store.Open(dir)
+	st, err := store.Open(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { st.Close() })
+	conf, err := config.Load(path, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, conf, st
+}
+
+// A password set from the terminal keeps signing in with Jellyfin accounts;
+// --none, for whoever is locked out, stops that too.
+func TestPasswordCommandKeepsJellyfin(t *testing.T) {
+	_, conf, st := openConfig(t, t.TempDir(), "")
 	if err := st.SetWebLogin(store.WebLogin{Mode: store.LoginJellyfin}); err != nil {
 		t.Fatal(err)
 	}
 	stdin = bufio.NewReader(strings.NewReader("a long password\na long password\n"))
-	if err := cmdPassword(st, nil); err != nil {
+	if err := cmdPassword(conf, st, nil); err != nil {
 		t.Fatal(err)
 	}
 	if l, _ := st.WebLogin(); l.Mode != store.LoginJellyfin || l.Hash == "" {
 		t.Errorf("after setting a password: %+v", l)
 	}
-	if err := cmdPassword(st, []string{"--none"}); err != nil {
+	if err := cmdPassword(conf, st, []string{"--none"}); err != nil {
 		t.Fatal(err)
 	}
 	if l, _ := st.WebLogin(); l.Mode != store.LoginNone || l.Hash != "" {
@@ -62,37 +82,37 @@ func TestPasswordCommandKeepsJellyfin(t *testing.T) {
 }
 
 // OIDC signs in before the password, so whoever is locked out by it gets
-// in again only with it turned off; beside Jellyfin accounts it stays.
+// in again only with it turned off; beside Jellyfin accounts it stays. It
+// is turned off in the database, where a running unified sees it at once,
+// and the config file is left as it is.
 func TestPasswordCommandTurnsOIDCOff(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "config.toml")
-	body := `data_dir = "` + dir + `/data"
-download_dir = "` + dir + `/downloads"
-movies_dir = "` + dir + `/movies"
-tv_dir = "` + dir + `/tv"
-
+	// As an earlier version kept it, in the file: the first start moves it.
+	path, conf, st := openConfig(t, dir, `
 # Sign in with Pocket ID.
 [oidc]
 issuer    = "https://id.example.com"
 client_id = "unified"
 users     = ["emil"]
-`
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("UNIFIED_CONFIG", path)
-	t.Setenv("UNIFIED_PASSWORD", "")
-	st, err := store.Open(dir)
+`)
+	file, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	// A running server, with its own view of the settings.
+	running, err := config.Load(path, st)
+	if err != nil {
+		t.Fatal(err)
+	}
 	oidcOn := func() bool {
-		c, err := config.Load(path)
+		c, err := config.Load(path, st)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return c.OIDC.Enabled()
+		return c.Get().OIDC.Enabled()
+	}
+	if !oidcOn() || !running.Get().OIDC.Enabled() {
+		t.Fatal("OIDC from the config file did not move into the database")
 	}
 
 	// Beside Jellyfin accounts, a new password is a way in of its own.
@@ -100,20 +120,23 @@ users     = ["emil"]
 		t.Fatal(err)
 	}
 	stdin = bufio.NewReader(strings.NewReader("a long password\na long password\n"))
-	if err := cmdPassword(st, nil); err != nil {
+	if err := cmdPassword(conf, st, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !oidcOn() {
 		t.Error("a new password beside Jellyfin accounts turned OIDC off")
 	}
 	// --none stops Jellyfin accounts, and so OIDC too.
-	if err := cmdPassword(st, []string{"--none"}); err != nil {
+	if err := cmdPassword(conf, st, []string{"--none"}); err != nil {
 		t.Fatal(err)
 	}
 	if oidcOn() {
 		t.Error("OIDC still on after --none")
 	}
-	if data, _ := os.ReadFile(path); !strings.Contains(string(data), "# Sign in with Pocket ID.") {
-		t.Errorf("the config file lost its comments:\n%s", data)
+	if err := running.Reload(); err != nil || running.Get().OIDC.Enabled() {
+		t.Errorf("the running server still signs in with OIDC: %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != string(file) {
+		t.Errorf("the config file was changed:\n%s", data)
 	}
 }

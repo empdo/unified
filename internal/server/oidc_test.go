@@ -105,7 +105,7 @@ func (p *fakeProvider) sign(claims map[string]any) string {
 func newOIDCServer(t *testing.T, users []string) (*server, http.Handler, *fakeProvider) {
 	s, h := newTestServer(t, "hunter2")
 	p := newFakeProvider(t)
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.OIDC = config.OIDC{Issuer: p.URL, ClientID: "unified", ClientSecret: "secret", Users: users}
 		return nil
 	}); err != nil {
@@ -396,7 +396,7 @@ func TestOIDCSettings(t *testing.T) {
 // Members never see the OIDC client secret, nor change the sign-in.
 func TestOIDCSettingsAdminsOnly(t *testing.T) {
 	s, _, _, bob, alice := membersServer(t)
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.OIDC = config.OIDC{Issuer: "https://id.example.com", ClientID: "unified", ClientSecret: "very-secret"}
 		return nil
 	}); err != nil {

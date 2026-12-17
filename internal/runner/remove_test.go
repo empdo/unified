@@ -12,7 +12,7 @@ import (
 
 func TestRemove(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	st, err := store.Open(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestRemove(t *testing.T) {
 
 func TestRemoveSeason(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	st, err := store.Open(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestRemoveSeason(t *testing.T) {
 
 func TestSearchStateWithoutIndexers(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	st, err := store.Open(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestSearchStateWithoutIndexers(t *testing.T) {
 
 func TestCancelItems(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	st, err := store.Open(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)

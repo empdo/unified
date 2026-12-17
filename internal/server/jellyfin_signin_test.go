@@ -29,14 +29,14 @@ func TestJellyfinSignInNeedsAPIKey(t *testing.T) {
 	if w := do(h, "PUT", "/api/login/jellyfin", `{"on":true}`, "hunter2"); w.Code != 400 {
 		t.Errorf("without an API key: %d %s", w.Code, w.Body)
 	}
-	s.conf.Update(func(c *config.Config) error { c.JellyfinAPIKey = "wrong"; return nil })
+	s.conf.Update(func(c *config.Settings) error { c.JellyfinAPIKey = "wrong"; return nil })
 	if w := do(h, "PUT", "/api/login/jellyfin", `{"on":true}`, "hunter2"); w.Code != 400 {
 		t.Errorf("with a key Jellyfin refuses: %d %s", w.Code, w.Body)
 	}
 	if s.jellyfinSignIn() {
 		t.Error("turned on anyway")
 	}
-	s.conf.Update(func(c *config.Config) error { c.JellyfinAPIKey = "jfkey"; return nil })
+	s.conf.Update(func(c *config.Settings) error { c.JellyfinAPIKey = "jfkey"; return nil })
 	if w := do(h, "PUT", "/api/login/jellyfin", `{"on":true}`, "hunter2"); w.Code != 204 || !s.jellyfinSignIn() {
 		t.Errorf("with the key: %d %s", w.Code, w.Body)
 	}
@@ -150,10 +150,8 @@ func TestJellyfinSignInKeepsPassword(t *testing.T) {
 	}
 	// unified adopts UNIFIED_PASSWORD at every start, which must not turn
 	// it off, nor sign anyone out.
-	s.conf.Update(func(c *config.Config) error { c.Password = "hunter2"; return nil })
-	if err := s.adoptConfigPassword(); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("UNIFIED_PASSWORD", "hunter2")
+	restart(t, s, func(f string) string { return f })
 	if !s.jellyfinSignIn() {
 		t.Error("adopting the config's password turned it off")
 	}
@@ -174,7 +172,7 @@ func TestJellyfinSignInKeepsPassword(t *testing.T) {
 func TestJellyfinSignInWithOIDC(t *testing.T) {
 	s, h, p := newOIDCServer(t, nil)
 	jf := fakeJellyfin(t)
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.JellyfinURL, c.JellyfinAPIKey = jf.URL, "jfkey"
 		return nil
 	}); err != nil {
@@ -235,7 +233,7 @@ func TestJellyfinSignInWithOIDC(t *testing.T) {
 func TestJellyfinSignInWithMatchedNames(t *testing.T) {
 	s, h, p := newOIDCServer(t, nil)
 	jf := fakeJellyfin(t)
-	if err := s.conf.Update(func(c *config.Config) error {
+	if err := s.conf.Update(func(c *config.Settings) error {
 		c.JellyfinURL, c.JellyfinAPIKey = jf.URL, "jfkey"
 		c.OIDC.JellyfinNames = map[string]string{"carol.p": "carol", "stranger": "nobody"}
 		return nil
