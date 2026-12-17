@@ -166,15 +166,16 @@ func TestChosenWithoutPassword(t *testing.T) {
 		}
 	}
 	// Told that something in front decides who gets in, at any name.
-	if err := s.conf.Update(func(c *config.Config) error { c.AllowNoPassword = true; return nil }); err != nil {
-		t.Fatal(err)
-	}
+	restart(t, s, func(f string) string { return f + "allow_no_password = true\n" })
 	if w := get(h, "unified.example.com", "/api/settings", nil); w.Code != 200 {
 		t.Errorf("with allow_no_password: %d", w.Code)
 	}
 	// With OIDC, sign-in is asked for instead.
-	if err := s.conf.Update(func(c *config.Config) error {
-		c.AllowNoPassword, c.OIDC = false, config.OIDC{Issuer: "https://id.example", ClientID: "unified"}
+	restart(t, s, func(f string) string {
+		return strings.Replace(f, "allow_no_password = true", "allow_no_password = false", 1)
+	})
+	if err := s.conf.Update(func(c *config.Settings) error {
+		c.OIDC = config.OIDC{Issuer: "https://id.example", ClientID: "unified"}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

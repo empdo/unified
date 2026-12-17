@@ -53,7 +53,7 @@ func TestAddMovie(t *testing.T) {
 		"/movie/603/external_ids": `{"imdb_id":"tt0133093","tvdb_id":5}`,
 	})
 	st := openStore(t)
-	cfg := &config.Config{TMDBKey: "key"}
+	cfg := &config.Config{Settings: config.Settings{TMDBKey: "key"}}
 	pick := tmdb.Result{ID: 603, Title: "The Matrix", Year: 1999, Poster: "/m.jpg", Overview: "o"}
 	var asked [][2]int
 	id, total, wanted, err := Add(cfg, st, "movie", pick, "", func(s, e int) bool {
@@ -87,7 +87,7 @@ func TestAddMovie(t *testing.T) {
 func TestAddMovieWithoutDetails(t *testing.T) {
 	asked := fakeTMDB(t, nil)
 	st := openStore(t)
-	cfg := &config.Config{TMDBKey: "key"}
+	cfg := &config.Config{Settings: config.Settings{TMDBKey: "key"}}
 	id, total, wanted, err := Add(cfg, st, "movie", tmdb.Result{ID: 7, Title: "Obscure", Year: 2001}, "", func(int, int) bool { return false })
 	if err != nil || total != 1 || wanted != 0 {
 		t.Fatalf("Add = %d, %d, %d, %v", id, total, wanted, err)
@@ -115,7 +115,7 @@ func TestAddShow(t *testing.T) {
 		"/tv/100/external_ids": `{"tvdb_id":null,"imdb_id":"tt99"}`,
 	})
 	st := openStore(t)
-	cfg := &config.Config{TMDBKey: "key"}
+	cfg := &config.Config{Settings: config.Settings{TMDBKey: "key"}}
 	pick := tmdb.Result{ID: 100, Title: "Show", Year: 2020}
 	id, total, wanted, err := Add(cfg, st, "show", pick, "", func(s, e int) bool { return s == 1 })
 	if err != nil || total != 3 || wanted != 2 {
@@ -152,7 +152,7 @@ func TestAddShow(t *testing.T) {
 func TestAddShowFailsWhenEpisodesDo(t *testing.T) {
 	fakeTMDB(t, nil)
 	st := openStore(t)
-	cfg := &config.Config{TMDBKey: "key"}
+	cfg := &config.Config{Settings: config.Settings{TMDBKey: "key"}}
 	_, _, _, err := Add(cfg, st, "show", tmdb.Result{ID: 5, Title: "Gone"}, "", func(int, int) bool { return true })
 	if err == nil {
 		t.Error("Add did not fail when TMDB has no such show")
@@ -171,7 +171,7 @@ func TestRefreshIDsAndRuntimes(t *testing.T) {
 		"/tv/100/external_ids": `{"tvdb_id":424536,"imdb_id":"tt1"}`,
 	})
 	st := openStore(t)
-	cfg := &config.Config{TMDBKey: "key"}
+	cfg := &config.Config{Settings: config.Settings{TMDBKey: "key"}}
 	id, _ := st.AddMedia(store.Media{Kind: "show", TMDBID: 100, Title: "Show", Year: 2020})
 	st.UpsertItem(id, 1, 1, "One", "", true)
 	m, _ := st.Media(id)

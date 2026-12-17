@@ -23,7 +23,9 @@ services:
       # UNIFIED_ALLOW_NO_PASSWORD: "true"
       TZ: Europe/Stockholm
     volumes:
-      # config.toml, the database, and wg0.conf (your Mullvad WireGuard file).
+      # config.toml (folders and ports, written on the first start), the
+      # database with the settings made in the web UI, and wg0.conf (your
+      # Mullvad WireGuard file).
       - ./config:/config
       # Downloads, movies and tv in one mount, so hardlinks work. Point this at
       # your media share, e.g. /mnt/nas/media:/media.

@@ -14,7 +14,7 @@ import (
 
 func TestImportSeasonPack(t *testing.T) {
 	root := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}}
 	files := []File{
 		{Path: "Show.S02.1080p.WEB-DL-GRP/Show.S02E01.1080p.WEB-DL-GRP.mkv", Size: 10},
 		{Path: "Show.S02.1080p.WEB-DL-GRP/Show.S02E02.1080p.WEB-DL-GRP.mkv", Size: 10},
@@ -54,7 +54,7 @@ func TestImportSeasonPack(t *testing.T) {
 
 func TestImportSingleEpisodeNamedByTorrent(t *testing.T) {
 	root := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}}
 	f := File{Path: "Show.S01E04.720p.HDTV-GRP/video.mkv", Size: 5}
 	p := filepath.Join(cfg.DownloadDir, f.Path)
 	os.MkdirAll(filepath.Dir(p), 0o755)
@@ -70,7 +70,7 @@ func TestImportSingleEpisodeNamedByTorrent(t *testing.T) {
 // Releases of a show with a scene mapping are named by the scene numbering.
 func TestImportSceneNumbering(t *testing.T) {
 	root := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}}
 	f := File{Path: "Frieren.Beyond.Journeys.End.S02E05.1080p.WEB.H264-GRP.mkv", Size: 5}
 	os.MkdirAll(cfg.DownloadDir, 0o755)
 	os.WriteFile(filepath.Join(cfg.DownloadDir, f.Path), []byte("x"), 0o644)
@@ -89,7 +89,7 @@ func TestImportSceneNumbering(t *testing.T) {
 
 func TestDelete(t *testing.T) {
 	root := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv"), MoviesDir: filepath.Join(root, "movies")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv"), MoviesDir: filepath.Join(root, "movies")}}
 	write := func(p string) string {
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		if err := os.WriteFile(p, []byte("video"), 0o644); err != nil {
@@ -124,7 +124,7 @@ func TestDelete(t *testing.T) {
 
 func TestImportSubtitles(t *testing.T) {
 	root := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(root, "dl"), TVDir: filepath.Join(root, "tv")}}
 	files := []File{
 		{Path: "Show.S01.Pack/Show.S01E01.mkv", Size: 10},
 		{Path: "Show.S01.Pack/Show.S01E01.en.srt", Size: 1},
@@ -200,7 +200,7 @@ func TestSubtitleName(t *testing.T) {
 
 func TestRemoveReplaced(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	old := filepath.Join(cfg.MoviesDir, "Film (2020)", "Film (2020).mp4")
 	seed := filepath.Join(cfg.DownloadDir, "Film.2020.720p", "film.mp4")
 	for _, p := range []string{old, seed} {
@@ -359,7 +359,7 @@ func TestLinkCopies(t *testing.T) {
 // was to replace, which stays when named otherwise.
 func TestImportFailureKeepsSubtitles(t *testing.T) {
 	root := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(root, "dl"), MoviesDir: filepath.Join(root, "movies")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(root, "dl"), MoviesDir: filepath.Join(root, "movies")}}
 	folder := filepath.Join(cfg.MoviesDir, "Film (2020)")
 	os.MkdirAll(folder, 0o755)
 	old := filepath.Join(folder, "Film (2020).mp4")
@@ -413,7 +413,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestDestinationNumbering(t *testing.T) {
-	cfg := &config.Config{TVDir: "/tv"}
+	cfg := &config.Config{Startup: config.Startup{TVDir: "/tv"}}
 	m := store.Media{Kind: "show", Title: "Frieren", Year: 2023}
 	it := store.Item{Season: 1, Episode: 29, TVDBSeason: 2, TVDBEpisode: 1, Title: "Journey"}
 	for numbering, want := range map[string]string{
@@ -434,7 +434,7 @@ func TestDestinationNumbering(t *testing.T) {
 
 func TestNaming(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{TVDir: filepath.Join(dir, "tv"), MoviesDir: filepath.Join(dir, "movies")}
+	cfg := &config.Config{Startup: config.Startup{TVDir: filepath.Join(dir, "tv"), MoviesDir: filepath.Join(dir, "movies")}}
 	show := store.Media{Kind: "show", Title: "Dexter", Year: 2006}
 	ep := store.Item{Season: 9, Episode: 1, Title: "Cold Snap"}
 

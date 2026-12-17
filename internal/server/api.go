@@ -75,13 +75,13 @@ func (s *server) wireServices() {
 	s.subs.Changed = s.jelly.Changed
 }
 
+// settingsReload is how often Serve looks for settings another process
+// saved in the database.
+const settingsReload = 2 * time.Second
+
 // Serve runs unified as a service until ctx ends: the download loop, the
 // web UI (its files in ui) and API at addr, and what runs beside them.
-func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
-	conf, err := config.NewLive(config.DefaultPath())
-	if err != nil {
-		return err
-	}
+func Serve(ctx context.Context, conf *config.Live, st *store.Store, addr string, ui fs.FS) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -104,6 +104,9 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go srv.Serve(ln)
 	go art.Fill(ctx, conf.Get, st, r.Warnf)
+	// Settings saved by another process, as `unified password` turning OIDC
+	// off, apply within seconds.
+	go conf.Watch(ctx, settingsReload)
 	go s.listSync.Every(ctx, lists.Interval)
 	go s.subs.SweepEvery(ctx, subfinder.SweepInterval)
 	r.Logf("web UI at http://%s", ln.Addr())

@@ -20,7 +20,7 @@ func TestJellyfinToldOfSubtitles(t *testing.T) {
 	subtitlestest.NewSites(t)
 	s, h, it := newSubtitleServer(t)
 	jf, url := jellysynctest.New(t)
-	s.conf.Update(func(c *config.Config) error {
+	s.conf.Update(func(c *config.Settings) error {
 		c.JellyfinURL, c.JellyfinAPIKey = url, "jfkey"
 		return nil
 	})

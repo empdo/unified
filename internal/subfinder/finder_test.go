@@ -29,11 +29,16 @@ tv_dir = "` + dir + `/tv"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	conf, err := config.NewLive(path)
+	st, err := store.Open(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := conf.Update(func(c *config.Config) error {
+	t.Cleanup(func() { st.Close() })
+	conf, err := config.Load(path, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conf.Update(func(c *config.Settings) error {
 		c.TMDBKey = "key"
 		c.Subtitles = config.Subtitles{
 			Languages: []string{"sv", "en"}, OpenSubtitlesKey: "k", OpenSubtitlesUser: "u", OpenSubtitlesPassword: "p", SubdlKey: "d",
@@ -42,11 +47,6 @@ tv_dir = "` + dir + `/tv"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(dir, "data"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
 	quiet := func(string, ...any) {}
 	f := New(conf.Get, st, quiet, quiet)
 	return f, st, subtitlestest.AddMatrix(t, st, conf.Get().MoviesDir)

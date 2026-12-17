@@ -83,7 +83,7 @@ type settingsResponse struct {
 	Transfer       transferView       `json:"transfer"`
 	NotifyURL      string             `json:"notifyURL"`
 	// Shell command run after each import; set in the config file only, so
-	// read-only here.
+	// read-only here, and changed with a restart.
 	OnImportCommand string `json:"onImportCommand"`
 	// Receives a JSON POST about each imported file; empty: none.
 	OnImportURL string `json:"onImportUrl"`
@@ -101,14 +101,16 @@ type settingsResponse struct {
 	EpisodeNumbering string `json:"episodeNumbering" ts:"EpisodeNumbering"`
 	// unified's address as Jellyfin and its apps reach it, for .strm files
 	// of what is downloading; empty: none.
-	StrmURL         string           `json:"strmUrl"`
-	Naming          namingView       `json:"naming"`
-	PasswordSet     bool             `json:"passwordSet"`
-	JellyfinSignIn  bool             `json:"jellyfinSignIn"`
-	OIDCIssuer      string           `json:"oidcIssuer"`
-	OIDC            oidcView         `json:"oidc"`
-	Subtitles       subtitleSettings `json:"subtitles"`
-	PasswordFromEnv bool             `json:"passwordFromEnv"`
+	StrmURL        string           `json:"strmUrl"`
+	Naming         namingView       `json:"naming"`
+	PasswordSet    bool             `json:"passwordSet"`
+	JellyfinSignIn bool             `json:"jellyfinSignIn"`
+	OIDCIssuer     string           `json:"oidcIssuer"`
+	OIDC           oidcView         `json:"oidc"`
+	Subtitles      subtitleSettings `json:"subtitles"`
+	// What sets the password at each start, which the web UI then cannot
+	// change: "UNIFIED_PASSWORD" or "the config file"; empty for neither.
+	PasswordFrom string `json:"passwordFrom"`
 	// Shown for reference; these change in the config file and need a
 	// restart.
 	Fixed fixedView `json:"fixed"`
@@ -135,8 +137,7 @@ type fixedView struct {
 }
 
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
-	c := s.conf.File()
-	live := s.conf.Get()
+	c := s.conf.Get()
 	indexers := []indexerView{}
 	for _, ix := range c.Indexers {
 		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds, ix.SeedRatio, ix.MinSeedHours})
@@ -177,7 +178,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 		Naming:           namingView(c.Naming.Or(config.DefaultNaming)),
 		PasswordSet:      s.passwordSet(),
 		JellyfinSignIn:   s.jellyfinSignIn(),
-		OIDCIssuer:       oidcIssuer(live),
+		OIDCIssuer:       oidcIssuer(c),
 		OIDC: oidcView{
 			Issuer: c.OIDC.Issuer, ClientID: c.OIDC.ClientID, ClientSecret: c.OIDC.ClientSecret,
 			Users: nonNil(c.OIDC.Users), RedirectURL: c.OIDC.RedirectURL, Name: c.OIDC.Name,
@@ -188,7 +189,7 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
 			SubdlKey: c.Subtitles.SubdlKey,
 		},
-		PasswordFromEnv: config.FromEnv("password"),
+		PasswordFrom: c.PasswordFrom(),
 		Fixed: fixedView{
 			BackupKeep:      c.BackupKeep,
 			HistoryDays:     c.HistoryDays,
@@ -198,9 +199,9 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 			MoviesDir:       c.MoviesDir,
 			TVDir:           c.TVDir,
 			ListenPort:      c.ListenPort,
-			VPNInterface:    live.VPNInterface,
+			VPNInterface:    c.VPNInterface,
 			VPNFromEnv:      config.FromEnv("vpn_interface"),
-			ConfigPath:      config.DefaultPath(),
+			ConfigPath:      s.conf.Path(),
 			RestartRequired: "Changes to these need an edit of the config file and a restart.",
 		},
 	})
@@ -264,8 +265,8 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	// The password is checked first, so a save it fails changes nothing.
 	if req.Password != nil {
 		switch {
-		case config.FromEnv("password"):
-			writeError(w, http.StatusBadRequest, errors.New("UNIFIED_PASSWORD sets the password; change it there"))
+		case s.conf.Get().PasswordFrom() != "":
+			writeError(w, http.StatusBadRequest, fmt.Errorf("%s sets the password; change it there", s.conf.Get().PasswordFrom()))
 			return
 		case *req.Password != "" && len([]rune(*req.Password)) < password.MinLength:
 			writeError(w, http.StatusBadRequest, fmt.Errorf("the password needs at least %d characters", password.MinLength))
@@ -277,12 +278,12 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	var provider *oidc.Provider
 	if req.OIDC != nil {
 		var err error
-		if oidcNew, provider, err = checkOIDC(*req.OIDC, s.conf.File().OIDC); err != nil {
+		if oidcNew, provider, err = checkOIDC(*req.OIDC, s.conf.Get().OIDC); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
 	}
-	err := s.conf.Update(func(c *config.Config) error {
+	err := s.conf.Update(func(c *config.Settings) error {
 		c.TMDBKey = req.TMDBKey
 		c.Indexers = nil
 		for _, ix := range req.Indexers {
@@ -429,7 +430,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		s.oidcSaved(w, r, oidcOld, oidcNew, provider)
 	}
 	if req.Password != nil {
-		// Kept as a hash in the database, never in the config file.
+		// Kept as a hash in the database, apart from the settings.
 		if err := s.setPassword(*req.Password); err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return

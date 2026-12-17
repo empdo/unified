@@ -86,11 +86,14 @@ build it first:
 Then:
 
     ./unified init                          # writes ~/.config/unified/config.toml
-    $EDITOR ~/.config/unified/config.toml   # TMDB key, an indexer, vpn_interface
+    $EDITOR ~/.config/unified/config.toml   # folders, and vpn_interface
     ./unified serve                         # http://127.0.0.1:8080
 
-`serve` keeps running: it downloads, imports and seeds. To reach it from other
-devices use `--addr 0.0.0.0:8080`, and set a password on the first visit.
+The config file holds only what unified needs to start: its folders, ports and
+VPN interface. Then open the web UI and, under Settings, add your TMDB key and
+an indexer; settings made there are kept in unified's database. `serve` keeps
+running: it downloads, imports and seeds. To reach it from other devices use
+`--addr 0.0.0.0:8080`, and set a password on the first visit.
 `./unified add movie blade runner 2049` adds a movie from the terminal.
 
 ## Documentation

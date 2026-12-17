@@ -64,12 +64,11 @@ and since unified started, and what is moving right now; while anything
 downloads or uploads, its speed is also shown next to the tabs (on a
 computer).
 
-Indexers, the TMDB key, quality rules and the password can be changed in
-Settings and apply at once. Saving edits the config file in place: your
-comments, blank lines and the order of the settings stay, and only the
-settings that changed are touched. If the file is in a form that cannot be
-edited that way, it is written afresh instead and loses its comments; the log
-says so.
+Indexers, the TMDB key, quality rules, sign-in and the rest of Settings are
+kept in unified's database and apply at once when saved. The config file holds
+only what unified needs to start, such as its folders and ports (see
+[Configuration reference](#configuration-reference)); unified never writes it.
+The System tab shows those, for reference.
 
 ### Password
 
@@ -96,9 +95,11 @@ proxy that signs people in, or Home Assistant, set `allow_no_password = true`
 (or `UNIFIED_ALLOW_NO_PASSWORD=true`) to serve it without a password at any
 name.
 
-A `password` still in the config, as earlier versions kept it, is taken over
-at the next start, hashed, and removed from the file. `UNIFIED_PASSWORD` is
-taken over too, and sets the password each start while it is set.
+A `password` still in the config file, as earlier versions kept it, and
+`UNIFIED_PASSWORD` are taken over, hashed, at each start while they are set;
+meanwhile Settings shows the password as set there and doesn't change it.
+Delete it from the file (or the environment) once unified has started with it:
+the hash stays, and Settings changes it from then on.
 
 After 10 wrong passwords in a row from one address, unified checks only one
 every 5 seconds from it, answering the rest with 429 Too Many Requests; right
@@ -118,8 +119,7 @@ provider such as Pocket ID, Authelia, Authentik or Keycloak. Register unified
 there as a confidential client (one with a secret; in Pocket ID, under OIDC
 Clients) with the callback URL `https://<unified's address>/auth/callback`,
 then fill in its issuer URL, client ID and secret under Settings → Login →
-Single sign-on, which shows the callback URL to copy. The config file's
-`[oidc]` holds the same (`issuer`, `client_id`, `client_secret`). Opening
+Single sign-on, which shows the callback URL to copy. Opening
 unified then goes to the provider, and back once signed in; a sign-in lasts
 30 days. Allowed users (`users`) limits who may sign in, by email or user
 name. Leave it empty only when the provider itself decides who may use
@@ -128,7 +128,7 @@ unified, never with one anyone can sign up at, such as Google.
 With OIDC set up the password no longer works, also not for scripts. The
 Seerr API keeps signing in with Jellyfin, and `/health` stays open. If
 unified can't tell the address it is opened at, behind some proxies or
-under a path, set the redirect URL (`redirect_url`). Signing in with
+under a path, set the redirect URL. Signing in with
 Jellyfin accounts (below) changes what OIDC does.
 
 Saving a new issuer under Settings first checks that the provider answers
@@ -140,8 +140,8 @@ users, signs out every other browser. Emptying the issuer and client ID
 turns OIDC off: the password signs in again, or, without one, anyone on
 your network gets in, which the page asks about first. Locked out?
 `unified password --none` (or `unified password` for a new password) from
-a terminal also empties `[oidc]` in the config file; restart unified after
-it. Editing the config file and restarting works too.
+a terminal also turns OIDC off, in the database, which a running unified
+takes within seconds; no restart is needed.
 
 ### Signing in with Jellyfin accounts
 
@@ -203,7 +203,7 @@ removing it keeps signing in with Jellyfin; without one, only Jellyfin
 accounts get in, so keep one unless you never need a way in without
 Jellyfin. Locked out? `unified password` from a terminal sets one and keeps
 Jellyfin accounts on; `unified password --none` turns both off, and OIDC
-too, then restart unified. While it is
+too, at once. While it is
 on, Settings won't clear the Jellyfin address or key. Turning it off goes
 back to the password, or to none if there is none.
 
@@ -211,19 +211,18 @@ back to the password, or to none if there is none.
 provider, with Jellyfin's SSO plugin, have no Jellyfin password, so they
 can't sign in here with one. Quick Connect works for them, if it is on in
 Jellyfin's dashboard. Or register unified at the same provider as a client
-of its own, and set it up under Settings → Login → Single sign-on (or
-`[oidc]`) as [above](#signing-in-with-oidc): the
+of its own, and set it up under Settings → Login → Single sign-on as
+[above](#signing-in-with-oidc): the
 sign-in page then offers **Use single sign-on** (or **Sign in with Pocket
 ID**, if you fill in the optional provider name), which goes to the provider
 and back, and signs in as the Jellyfin account whose name is the provider's
 `preferred_username` (as the SSO plugin names accounts), regardless of case.
 Nobody without a Jellyfin account of that name, or one matched to it
 (below), gets in, and the allowed
-users (`users` under `[oidc]`) still limit who may try.
+users still limit who may try.
 
 Where someone's user name at the provider isn't their Jellyfin name, match
-the two under **Matched names** (Settings → Login, or
-`[oidc.jellyfin_names]` in the config file, as `"emil.e" = "Emil"`);
+the two under **Matched names** (Settings → Login);
 everyone else needs no line there. Names match regardless of case. A
 Jellyfin account matched there is reached only from the names matched to
 it, not by its own name, so nobody can take it by renaming themselves at
@@ -238,11 +237,10 @@ admins get it, and everyone else what members may do.
 ## Indexers and searching
 
 unified searches Torznab indexers: Prowlarr, Jackett, or trackers directly.
-Add one under Settings → Sources, or as an `[[indexer]]` block (name, `url`,
-`api_key`) as in Sonarr and Radarr. For Prowlarr the url looks like
+Add one under Settings → Sources, with a name, url and API key as in Sonarr
+and Radarr. For Prowlarr the url looks like
 `http://localhost:9696/1/api`, in the container
-`http://prowlarr:9696/<id>/api`. An indexer block with no `url`, such as the
-example the template writes, is ignored. `timeout_seconds` is how long to wait
+`http://prowlarr:9696/<id>/api`. `timeout_seconds` is how long to wait
 for an answer (90 by default); sites behind FlareSolverr can take a minute the
 first time.
 
@@ -322,10 +320,10 @@ ranks above the preferred codec. "Take any 2160p release"
 
 Each movie and show has a quality profile: its resolutions, most preferred
 first, and the largest releases it takes. There are two to begin with,
-**1080p** (the resolutions and sizes under `[quality]`) and **4K HDR** (2160p,
+**1080p** (1080p, else 720p) and **4K HDR** (2160p,
 else 1080p). The first is the default. Pick one when adding a title or change
 it on its page; a change applies to what it downloads from then on. Profiles
-are edited under Settings → Quality, or as `[[profile]]` blocks in the config.
+are edited under Settings → Quality.
 Preferred codecs and the minimum seeders apply to every profile.
 
 **Sizes.** Sizes can be limited per movie or episode in GB (`max_movie_gb`,
@@ -469,8 +467,7 @@ from the download folder stops seeding. Only `max_active_seeds` seed at once;
 the rest wait their turn.
 
 **Per indexer.** Private trackers' rules can be set per indexer, with
-`seed_ratio` and `min_seed_hours` in its `[[indexer]]` block or in Settings →
-Sources: they replace the global ones for what was grabbed from that indexer,
+`seed_ratio` and `min_seed_hours` in Settings → Sources: they replace the global ones for what was grabbed from that indexer,
 which each download remembers, also after a restart. Such a download is never
 stopped before its minimum hours, then stops once it reaches the ratio
 (`seed_days` still applies). With `seed_ratio = 0` and `min_seed_hours = 72`
@@ -726,7 +723,7 @@ command or call a URL for each file it imports. `on_import_command` runs with
 `/bin/sh -c` and gets the details in environment variables, listed under
 [environment variables](#environment-variables). Because it runs with unified's
 rights, only the config file sets it; the web UI shows it read-only.
-`on_import_url` (also in Settings → Notifications) gets the same data as JSON
+`on_import_url`, set in Settings → Notifications, gets the same data as JSON
 in a POST, with camelCase keys. Both run in the background, the command for at
 most 10 minutes and the call for 30 seconds; a failure is logged and nothing
 more.
@@ -773,8 +770,8 @@ database they were made with, then start unified:
     rm -f data/unified.db-wal data/unified.db-shm
 
 A restored backup from an older version is brought up to date when unified
-starts. Backups hold the library and history, not the downloads, the library's
-files or `config.toml`.
+starts. Backups hold the library, the history and the settings made in the web
+UI, not the downloads, the library's files or `config.toml`.
 
 ### When the database can't be written
 
@@ -806,7 +803,7 @@ Nothing else of what is added is wanted, unless you ask for what has no file
 
 ## The command line
 
-    ./unified init                       # writes ~/.config/unified/config.toml, then edit it
+    ./unified init                       # writes ~/.config/unified/config.toml
     ./unified add movie blade runner 2049
     ./unified add show severance -s 2    # -s season, -e episode; without them, everything
     ./unified list                       # library; `unified list <id>` for a show's episodes
@@ -834,13 +831,16 @@ The others, from `unified help`:
 | `run [--seed]` | grab, download and import everything wanted |
 | `downloads` | list downloads |
 | `fail <download-id>` | blocklist a download and look for another release |
-| `password [--none]` | set the web UI's password, or let it go without one; also turns OIDC off, unless Jellyfin accounts sign in (restart unified after) |
+| `password [--none]` | set the web UI's password, or let it go without one; also turns OIDC off at once, unless Jellyfin accounts sign in |
 | `parse <release name>` | show how a release name is parsed |
 | `get <magnet or .torrent url>` | download a single torrent, nothing else |
 
 The config file is read from `$UNIFIED_CONFIG`, else
 `unified/config.toml` in the user's config directory
-(`~/.config/unified/config.toml` on Linux).
+(`~/.config/unified/config.toml` on Linux). It holds only the folders, ports
+and other settings needed to start; the TMDB key, indexers and the rest are
+set in the web UI (`unified serve`), which the commands then use too.
+`unified password` is the way in when the web UI shuts you out.
 
 ## Running in a container
 
@@ -854,7 +854,8 @@ See `compose.yaml`. Before starting:
 - Point the `/media` volume at a folder that holds downloads, movies and tv,
   writable by `PUID`/`PGID`.
 
-On first start a `config/config.toml` is created. Open the UI on port 8080
+On first start a `config/config.toml` is created, with the container's folders;
+it rarely needs editing. Open the UI on port 8080
 right away: it asks you to set a password, or to go without one (see
 [Password](#password)). Then add your TMDB key and indexers in the settings.
 
@@ -1023,13 +1024,24 @@ Layout:
 
 ## Configuration reference
 
-The config file is TOML. `unified init` writes a starter file with every
-setting below and comments. "Default" is the value the starter file writes;
-where a key left out of an existing file gets another value, that is said.
-Most settings are also under Settings in the web UI and apply at once; the
-exceptions are noted. Negative numbers are refused for the limits.
+unified's settings are in two places:
 
-### Top-level keys
+- **The config file**, TOML, holds what unified needs before its database is
+  open, or what belongs to the machine it runs on: folders, ports, the VPN
+  interface, backups, logging. unified reads it when it starts and never
+  writes it; edit it, then restart unified. `unified init` writes a starter
+  file with these keys and comments, and refuses to replace one that is there.
+- **Set in the web UI**: everything under Settings, from the TMDB key and
+  indexers to quality, seeding, sign-in and Jellyfin. These are kept in
+  unified's database, in the `backups` with it, and apply at once when saved.
+
+Some file settings can also come from [environment variables](#environment-variables),
+which take precedence.
+
+### The config file
+
+"Default" is the value the starter file writes; where a key left out gets
+another value, that is said.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -1037,9 +1049,38 @@ exceptions are noted. Negative numbers are refused for the limits.
 | `download_dir` | `<media>/downloads` | Where downloads go. Required. Same filesystem as the library for hardlinks, else files are copied. |
 | `movies_dir` | `<media>/movies` | The movie library. Required. |
 | `tv_dir` | `<media>/tv` | The TV library. Required. |
+| `listen_port` | `42069` | The BitTorrent port. |
+| `vpn_interface` | `""` | Network interface all torrent traffic is bound to, such as `wg0-mullvad`. Empty does not bind. `UNIFIED_VPN_INTERFACE` replaces it. |
+| `backup_keep` | `7` (also when left out) | Daily database backups kept; 0 turns backups off, also the one before a migration. |
+| `history_days` | `365` (also when left out) | Delete history events older than this, once a day; 0 keeps all, else at least 30. |
+| `on_import_command` | `""` | Shell command run after each import, with `UNIFIED_*` variables. Only the config file sets it, since it runs with unified's rights; the web UI shows it read-only. |
+| `password` | not written | A plain text password, as earlier versions kept it. Taken over as a hash at each start while it is there, and Settings doesn't change the password meanwhile; delete it once unified has started with it. |
+| `allow_no_password` | `false` | Serve the web UI without a password or OIDC even on the network, when something in front decides who gets in. No effect while people sign in with Jellyfin accounts. |
+| `log_level` | `"info"` | `debug`, `info`, `warn` or `error`. |
+| `log_format` | `"plain"` | `plain` lines, or `json` objects for log collectors. |
+
+`backup_keep` refuses negative values, `history_days` must be 0 or at least
+30, and `log_level` and `log_format` must be one of their values.
+
+### Set in the web UI
+
+These are changed under Settings. They are listed by the names they have in
+the database, which keeps them as one TOML document in its `settings` table,
+and had in the config file of earlier versions. "Default" is a new install's
+value.
+
+**Upgrading from a version that kept them in the config file.** The first
+start of this version copies those that the file holds into the database, as
+they were read before, so nothing is lost; the log says which. From then on
+the file's values for them are ignored, and each start warns, naming them,
+until they are deleted from the file. unified doesn't change the file itself.
+
+#### General
+
+| Key | Default | What it does |
+|---|---|---|
 | `tmdb_api_key` | `""` | Free TMDB key; the "API Key" or the "API Read Access Token" works. |
 | `trakt_client_id` | `""` | Client ID of a Trakt API app; only needed for Trakt lists. |
-| `listen_port` | `42069` | The BitTorrent port. |
 | `seed_ratio` | `1.0` | Stop seeding once this many times the size is uploaded; 0 seeds as long as unified runs. |
 | `seed_while_in_library` | `false` | Seed without limit while the files are hardlinked into the library. |
 | `seed_days` | `0` | Also stop seeding after this many days; 0 is no limit. |
@@ -1047,8 +1088,6 @@ exceptions are noted. Negative numbers are refused for the limits.
 | `min_free_gb` | `20.0` (also when left out) | Don't start downloads that would leave less free space (GB) where downloads go; 0 turns it off. |
 | `max_download_gb` | `0.0` | Most the download folder may hold, in GB; 0 is no limit. |
 | `wait_when_downloads_full` | `false` | New downloads wait for room instead of stopping seeds early. |
-| `backup_keep` | `7` (also when left out) | Daily database backups kept; 0 turns backups off, also the one before a migration. |
-| `history_days` | `365` (also when left out) | Delete history events older than this, once a day; 0 keeps all, else at least 30. |
 | `max_download_kbps` | `0` | Download speed limit for all torrents, KiB/s; 0 is none. |
 | `max_upload_kbps` | `0` | Upload speed limit for all torrents, KiB/s; 0 is none. |
 | `alt_download_kbps` | `0` | Download limit during `alt_schedule`. |
@@ -1058,29 +1097,21 @@ exceptions are noted. Negative numbers are refused for the limits.
 | `max_active_seeds` | `3` (also when left out) | Torrents seeding at once; the rest wait. 0 is no limit. |
 | `max_connections` | `200` (also when left out) | Peer connections across all torrents; 0 leaves only the limit of 30 per torrent. |
 | `notify_url` | `""` | ntfy topic URL, Discord webhook, or any URL taking a plain text POST. Empty sends none. |
-| `on_import_command` | `""` | Shell command run after each import, with `UNIFIED_*` variables. Only the config file sets it. |
 | `on_import_url` | `""` | URL that gets the same data as JSON in a POST after each import. |
-| `vpn_interface` | `""` | Network interface all torrent traffic is bound to, such as `wg0-mullvad`. Empty does not bind. |
-| `password` | `""` | A plain text password as earlier versions kept it; taken over as a hash at the next start and removed from the file. |
-| `allow_no_password` | `false` | Serve the web UI without a password or OIDC even on the network, when something in front decides who gets in. No effect while people sign in with Jellyfin accounts. |
-| `log_level` | `"info"` | `debug`, `info`, `warn` or `error`. |
-| `log_format` | `"plain"` | `plain` lines, or `json` objects for log collectors. |
 | `jellyfin_url` | `"http://jellyfin:8096"` | Your Jellyfin server; turns on the Seerr-compatible API and its sign-in. Empty turns it off. |
 | `seerr_origins` | `[]` | Web apps on other sites allowed to call the Seerr API from a browser. |
 | `jellyfin_api_key` | `""` | Jellyfin API key, so unified can tell it about new and deleted files. Empty leaves it to Jellyfin's scans. |
 | `episode_numbering` | `"tmdb"` | `tmdb` or `tvdb`: how episode files are numbered. |
 | `strm_url` | `""` | unified's address as Jellyfin and its apps reach it; when set, what is downloading shows in Jellyfin as a `.strm` file to play while it downloads. Empty: off. |
 
-Notes. `jellyfin_url` is `http://jellyfin:8096` also when the key is left out
-of the file (the address of a container named `jellyfin`); only an empty value
-turns the Seerr API off. `seed_ratio`, `seed_days`, `min_seed_hours`,
-`min_free_gb`, `backup_keep`, `max_download_gb` and the other limits refuse
-negative values; `history_days` must be 0 or at least 30; `alt_schedule` must
-parse; `episode_numbering` must be `tmdb` or `tvdb`; `strm_url` must start
-with `http://` or `https://`; `log_level` and
-`log_format` must be one of their values.
+Notes. `jellyfin_url` is `http://jellyfin:8096` also when a document from
+before the setting existed lacks it (the address of a container named
+`jellyfin`); only an empty value turns the Seerr API off. `seed_ratio`,
+`seed_days`, `min_seed_hours`, `min_free_gb`, `max_download_gb` and the other
+limits refuse negative values; `alt_schedule` must parse; `episode_numbering`
+must be `tmdb` or `tvdb`; `strm_url` must start with `http://` or `https://`.
 
-### [naming]
+#### [naming]
 
 How library folders and files are named, as patterns of `{Title}`, `{Year}`,
 `{Season}`, `{Episode}` (or `{Season:00}`, `{Episode:00}` for two digits),
@@ -1098,12 +1129,12 @@ without `/`, `\` or `..`.
 | `movie_folder` | `{Title} ({Year})` | A movie's folder. |
 | `movie_file` | `{Title} ({Year})` | A movie's file. |
 
-### [oidc]
+#### [oidc]
 
 Sign in to the web UI with an OpenID Connect provider instead of the password,
 which then no longer works. See [Signing in with OIDC](#signing-in-with-oidc).
-It is on when `issuer` and `client_id` are set. All of it can also be set
-under Settings → Login → Single sign-on, which keeps the file's comments. While people sign in with
+It is on when `issuer` and `client_id` are set, under Settings → Login →
+Single sign-on; `unified password` turns it off. While people sign in with
 Jellyfin accounts, it signs in as the Jellyfin account named by
 `preferred_username` instead; see
 [single sign-on](#signing-in-with-jellyfin-accounts).
@@ -1118,7 +1149,7 @@ Jellyfin accounts, it signs in as the Jellyfin account named by
 | `name` | `""` | Optional. The provider's name on the sign-in page, as in "Sign in with Pocket ID", at most 40 characters. Empty: "single sign-on". |
 | `[oidc.jellyfin_names]` | none | Optional, with Jellyfin accounts. Provider user names and the Jellyfin account each signs in as, where the two differ, one `"provider name" = "Jellyfin name"` per line; each provider name once, regardless of case. A Jellyfin account listed is reached only from the names matched to it. |
 
-### [subtitles]
+#### [subtitles]
 
 See [Subtitles](#subtitles).
 
@@ -1130,7 +1161,7 @@ See [Subtitles](#subtitles).
 | `opensubtitles_password` | `""` | Its password. |
 | `subdl_api_key` | `""` | Free API key from subdl.com. |
 
-### [quality]
+#### [quality]
 
 What is accepted and preferred. The resolutions and sizes here are those of the
 first profile, the default; codecs, languages, seeders, blocked groups and the
@@ -1140,7 +1171,7 @@ first profile, the default; codecs, languages, seeders, blocked groups and the
 | Key | Default | What it does |
 |---|---|---|
 | `resolutions` | `["1080p", "720p"]` | Accepted resolutions, most preferred first. |
-| `prefer_codecs` | `["x265", "HEVC", "H.265"]` (empty when left out) | Preferred codecs. |
+| `prefer_codecs` | `["x265", "HEVC", "H.265"]` (empty when an earlier config file left it out) | Preferred codecs. |
 | `prefer_languages` | `[]` | ISO 639-1 codes; releases naming them (NORDiC, SWEDiSH, Swesub ...) rank higher. |
 | `avoid_dubbed` | `true` (also when left out) | Rank dubbed releases below all others. |
 | `max_movie_gb` | `15.0` | Largest movie release, GB; 0 is no limit. |
@@ -1149,10 +1180,10 @@ first profile, the default; codecs, languages, seeders, blocked groups and the
 | `blocked_groups` | `[]` | Release groups whose releases are never taken. |
 | `allow_unverified_4k` | `false` | Take any 2160p release, without a sign it was made in 4K. |
 
-### [[profile]]
+#### [[profile]]
 
 Quality profiles; each movie or show has one, the first is the default.
-Without any `[[profile]]` block unified makes two from `[quality]`: `1080p`,
+Without any profile unified makes two from `[quality]`: `1080p`,
 and `4k` named "4K HDR" (2160p then 1080p, sizes three times those of
 `[quality]` but at least 60 GB per movie and 15 GB per episode, upgrades until
 2160p, `upgrade_to_hdr`). A profile needs a name and at least one resolution,
@@ -1164,17 +1195,17 @@ resolutions. See [Quality profiles](#quality-profiles-sizes-and-upgrades).
 | `id` | made from the name | A short id, kept by titles that have the profile. |
 | `name` | required | Shown in the UI. |
 | `resolutions` | required | Accepted resolutions, most preferred first. |
-| `max_movie_gb` | `0` | Largest movie, GB; 0 is no limit. (The starter file: 15 for `1080p`, 60 for `4k`.) |
-| `max_episode_gb` | `0` | Largest episode, GB; 0 is no limit. (The starter file: 4 and 15.) |
+| `max_movie_gb` | `0` | Largest movie, GB; 0 is no limit. (A new install: 15 for `1080p`, 60 for `4k`.) |
+| `max_episode_gb` | `0` | Largest episode, GB; 0 is no limit. (A new install: 4 and 15.) |
 | `max_movie_mb_per_minute` | `0` | Largest movie in MB per minute of runtime; used instead of GB where the runtime is known. |
 | `max_episode_mb_per_minute` | `0` | The same for an episode; a pack is as long as its episodes together. |
 | `upgrade_until` | `""` | A resolution to keep looking for after downloading a less preferred one. Empty looks no more. |
 | `upgrade_to_bluray` | `false` | Replace a WEB file with a BluRay release of the same resolution. |
 | `upgrade_to_hdr` | `false` | Replace a file without HDR with an HDR release of the same resolution. |
 
-### [[indexer]]
+#### [[indexer]]
 
-One block per Torznab indexer. A block with an empty `url` is dropped.
+One per Torznab indexer, under Settings → Sources. One with an empty `url` is dropped.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -1194,14 +1225,16 @@ Read by unified itself:
 | `UNIFIED_CONFIG` | Path of the config file. Default: `unified/config.toml` in the user's config directory. |
 | `UNIFIED_DATA_DIR` | Only for `unified init`: the `data_dir` the starter file gets. Default `~/unified/data`. |
 | `UNIFIED_MEDIA_DIR` | Only for `unified init`: the folder the starter file puts `downloads`, `movies` and `tv` in. Default `~/unified`. |
-| `UNIFIED_PASSWORD` | A password for the web UI; taken over (hashed) at each start while set. Take it from a `.env` file, not `compose.yaml`. |
+| `UNIFIED_PASSWORD` | A password for the web UI; taken over (hashed) at each start while set, and the web UI doesn't change it meanwhile. Take it from a `.env` file, not `compose.yaml`. |
 | `UNIFIED_VPN_INTERFACE` | Replaces `vpn_interface`. The container's entrypoint sets it to `wg0` when it brings up the tunnel. |
 | `UNIFIED_ALLOW_NO_PASSWORD` | `true` sets `allow_no_password`. Only a clear yes counts; anything else leaves it as the file says. |
 | `UNIFIED_LOG_LEVEL` | Replaces `log_level`. |
 
-A setting an environment variable sets takes precedence over the file. The web
-UI shows the password and the VPN interface as set that way; `unified password`
-says so too when `UNIFIED_PASSWORD` is set.
+These replace settings of the config file; none of the settings made in the
+web UI comes from the environment. A setting an environment variable sets
+takes precedence over the file. The web UI shows the password and the VPN
+interface as set that way; `unified password` says so too when
+`UNIFIED_PASSWORD` (or a `password` in the file) is set.
 
 Set in the container (the image sets `UNIFIED_CONFIG=/config/config.toml`,
 `UNIFIED_DATA_DIR=/config/data` and `UNIFIED_MEDIA_DIR=/media`, with volumes

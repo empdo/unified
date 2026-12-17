@@ -135,7 +135,7 @@ func shapeOf[T any](method, path, body string) shape {
 func TestAnswersHaveTheShapeOfTheirTypes(t *testing.T) {
 	s, h, _, bob, alice := membersServer(t)
 	dir := t.TempDir()
-	s.conf.Update(func(c *config.Config) error { c.Subtitles.Languages = []string{"sv", "en"}; return nil })
+	s.conf.Update(func(c *config.Settings) error { c.Subtitles.Languages = []string{"sv", "en"}; return nil })
 	show, _ := s.st.AddMedia(store.Media{Kind: "show", TMDBID: 95396, Title: "Severance", Year: 2022, Poster: "/p.jpg", Overview: "o"})
 	for ep := 1; ep <= 3; ep++ {
 		s.st.UpsertItem(show, 1, ep, "Episode", time.Now().Format("2006-01-02"), ep == 2)

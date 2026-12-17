@@ -136,9 +136,18 @@ function PasswordSection(props: Props & { jellyfin: boolean }) {
           </p>
           {s.oidcIssuer && signOut}
         </>
-      ) : s.passwordFromEnv ? (
+      ) : s.passwordFrom ? (
         <>
-          <p className="muted">The password is set by the UNIFIED_PASSWORD environment variable.</p>
+          <p className="muted">
+            {s.passwordFrom === 'UNIFIED_PASSWORD' ? (
+              'The password is set by the UNIFIED_PASSWORD environment variable.'
+            ) : (
+              <>
+                The password is set by <code>password</code> in the config file, at each start. Delete it from the file
+                to change the password here; unified keeps it until then.
+              </>
+            )}
+          </p>
           {jellyfin && signOut}
         </>
       ) : (
@@ -207,8 +216,8 @@ function OIDCSection(props: Props & { jellyfin: boolean }) {
           Register unified at your provider as a client with a secret (in Pocket ID, under OIDC Clients) and the
           callback URL below, then fill in its issuer URL, client ID and secret here. Saving checks that the provider
           answers at the issuer URL. Empty the issuer and client ID to turn it off. Locked out? On the machine unified
-          runs on, run <code>unified password --none</code> (or <code>unified password</code> for a new password) and
-          restart unified, or empty <code>[oidc]</code> in the config file and restart it.
+          runs on, run <code>unified password --none</code> (or <code>unified password</code> for a new password): it
+          turns OIDC off, and a running unified takes that within seconds.
         </>
       }
     >

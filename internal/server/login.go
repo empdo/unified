@@ -513,10 +513,11 @@ func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// adoptConfigPassword takes a password still written in the config, as
-// unified kept it before, or given by UNIFIED_PASSWORD, as the web UI's,
-// kept as a hash. One from the file is then taken out of it; the variable
-// stays the password while it is set, as the container sets it each start.
+// adoptConfigPassword takes a password written in the config file, as
+// earlier versions kept it, or given by UNIFIED_PASSWORD, as the web UI's,
+// kept as a hash. Either stays the password while it is set, since unified
+// never changes the file, and the container sets the variable at each
+// start; the web UI does not change it meanwhile.
 func (s *server) adoptConfigPassword() error {
 	c := s.conf.Get()
 	if c.Password == "" {
@@ -533,12 +534,9 @@ func (s *server) adoptConfigPassword() error {
 	}
 	if config.FromEnv("password") {
 		s.run.Logf("UNIFIED_PASSWORD sets the web UI's password, which unified keeps as a hash; the variable can go once unified has started with it")
-		return nil
+	} else {
+		s.run.Warnf("the config file's password sets the web UI's at each start, which unified keeps as a hash; delete it from %s once unified has started with it, so the web UI can change it", s.conf.Path())
 	}
-	if err := s.conf.Update(func(c *config.Config) error { c.Password = ""; return nil }); err != nil {
-		return fmt.Errorf("taking the password out of the config file: %w", err)
-	}
-	s.run.Logf("the web UI's password is now kept as a hash in unified's database, and no longer in the config file")
 	return nil
 }
 

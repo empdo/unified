@@ -32,7 +32,7 @@ import (
 
 const usage = `usage: unified <command>
 
-  init                              write a starter config file
+  init                              write a starter config file (never replaces one)
   serve [--addr host:port]          run continuously with a web UI (default 127.0.0.1:8080)
 
   add movie <title>                 add a movie to the library
@@ -45,7 +45,7 @@ const usage = `usage: unified <command>
   downloads                         list downloads
   fail <download-id>                blocklist a download and look for another release
   password [--none]                 set the web UI's password, or let it go without one;
-                                    also turns OIDC off, unless Jellyfin accounts sign in
+                                    also turns OIDC off at once, unless Jellyfin accounts sign in
 
   parse <release name>              show how a release name is parsed
   get <magnet or .torrent url>      download a single torrent, nothing else
@@ -71,7 +71,7 @@ func dispatch(cmd string, args []string) error {
 		if err := config.WriteTemplate(path); err != nil {
 			return err
 		}
-		fmt.Println("wrote", path, "- add your TMDB key and an indexer, then try `unified add movie <title>`")
+		fmt.Println("wrote", path, "- check its folders, then run `unified serve` and open the web UI to add your TMDB key and an indexer under Settings")
 		return nil
 	case "parse":
 		if len(args) == 0 {
@@ -84,38 +84,45 @@ func dispatch(cmd string, args []string) error {
 		return nil
 	}
 
-	cfg, err := config.Load(config.DefaultPath())
+	// The config file first, for the data folder; then the settings in
+	// the database, and the environment's overrides.
+	file, err := config.ReadFile(config.DefaultPath())
 	if err != nil {
 		return err
 	}
-	setupLogging(cfg)
+	setupLogging(file.Startup)
 	// The torrent client shares the download folder, its piece records and
 	// the port, so only one process may run it. The other commands only use
 	// the database, which is fine beside a running server. The lock comes
 	// before the database is opened, so that a second one, perhaps a newer
 	// version, doesn't upgrade the database under the running one first.
 	if cmd == "serve" || cmd == "run" || cmd == "get" {
-		release, err := lock.Take(cfg.DataDir)
+		release, err := lock.Take(file.DataDir)
 		if err != nil {
 			return err
 		}
 		defer release()
 	}
 	var storeOpts []store.Option
-	if cfg.BackupKeep == 0 {
+	if file.BackupKeep == 0 {
 		storeOpts = append(storeOpts, store.WithoutBackups())
 	}
-	st, err := store.Open(cfg.DataDir, storeOpts...)
+	st, err := store.Open(file.DataDir, storeOpts...)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	conf, err := config.Open(file, st)
+	if err != nil {
+		return err
+	}
+	cfg := conf.Get()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	switch cmd {
 	case "serve":
-		return cmdServe(ctx, st, args)
+		return cmdServe(ctx, conf, st, args)
 	case "add":
 		return cmdAdd(cfg, st, args)
 	case "list":
@@ -129,11 +136,11 @@ func dispatch(cmd string, args []string) error {
 	case "search":
 		return cmdSearch(ctx, cfg, st, args)
 	case "password":
-		return cmdPassword(st, args)
+		return cmdPassword(conf, st, args)
 	case "scan":
 		return cmdScan(cfg, st, args)
 	case "run":
-		return cmdRun(ctx, cfg, st, len(args) > 0 && args[0] == "--seed")
+		return cmdRun(ctx, conf, st, len(args) > 0 && args[0] == "--seed")
 	case "downloads":
 		dls, err := st.Downloads(false)
 		for _, d := range dls {
@@ -358,8 +365,8 @@ func cmdGet(ctx context.Context, cfg *config.Config, link string) error {
 		}
 	}
 }
-func cmdRun(ctx context.Context, cfg *config.Config, st *store.Store, seed bool) error {
-	r, err := runner.New(ctx, func() *config.Config { return cfg }, st)
+func cmdRun(ctx context.Context, conf *config.Live, st *store.Store, seed bool) error {
+	r, err := runner.New(ctx, conf.Get, st)
 	if err != nil {
 		return err
 	}
@@ -378,7 +385,7 @@ func cmdRun(ctx context.Context, cfg *config.Config, st *store.Store, seed bool)
 //go:embed all:ui/dist
 var uiFiles embed.FS
 
-func cmdServe(ctx context.Context, st *store.Store, args []string) error {
+func cmdServe(ctx context.Context, conf *config.Live, st *store.Store, args []string) error {
 	addr := "127.0.0.1:8080"
 	switch {
 	case len(args) == 2 && args[0] == "--addr":
@@ -390,7 +397,7 @@ func cmdServe(ctx context.Context, st *store.Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	return server.Serve(ctx, st, addr, ui)
+	return server.Serve(ctx, conf, st, addr, ui)
 }
 
 // webUI is the web UI's files in the binary. A binary built before the UI
@@ -425,9 +432,9 @@ The API and the downloads run as usual.</p>
 // A new password keeps signing in with Jellyfin accounts, beside which it is
 // the way in when Jellyfin is down; --none also stops that, so that whoever
 // is locked out gets in. Without Jellyfin accounts, OIDC would sign in in
-// place of either, so it is turned off in the config file, which a running
-// unified takes when restarted.
-func cmdPassword(st *store.Store, args []string) error {
+// place of either, so it is turned off in the settings, which a running
+// unified takes within seconds.
+func cmdPassword(conf *config.Live, st *store.Store, args []string) error {
 	old, err := st.WebLogin()
 	if err != nil {
 		return err
@@ -465,21 +472,10 @@ func cmdPassword(st *store.Store, args []string) error {
 	if err := st.SetWebLogin(login); err != nil {
 		return err
 	}
-	// One still written in the config would replace this at the next start.
-	oidcOff := false
-	if conf, err := config.NewLive(config.DefaultPath()); err == nil {
-		file := conf.File()
-		oidcOff = file.OIDC.Enabled() && login.Mode != store.LoginJellyfin
-		if file.Password != "" || oidcOff {
-			if err := conf.Update(func(c *config.Config) error {
-				c.Password = ""
-				if oidcOff {
-					c.OIDC = config.OIDC{}
-				}
-				return nil
-			}); err != nil {
-				return fmt.Errorf("changing the config file: %w", err)
-			}
+	oidcOff := conf.Get().OIDC.Enabled() && login.Mode != store.LoginJellyfin
+	if oidcOff {
+		if err := conf.Update(func(s *config.Settings) error { s.OIDC = config.OIDC{}; return nil }); err != nil {
+			return fmt.Errorf("turning OIDC off: %w", err)
 		}
 	}
 	switch {
@@ -491,10 +487,10 @@ func cmdPassword(st *store.Store, args []string) error {
 		fmt.Println("the web UI's password is set")
 	}
 	if oidcOff {
-		fmt.Println("OIDC sign-in is turned off ([oidc] in the config file is emptied); restart unified now for that to take effect")
+		fmt.Println("OIDC sign-in is turned off; set it up again under Settings → Login")
 	}
-	if config.FromEnv("password") {
-		fmt.Println("note: UNIFIED_PASSWORD is set, and replaces this the next time unified starts; take it out of the environment")
+	if from := conf.Get().PasswordFrom(); from != "" {
+		fmt.Printf("note: %s sets a password, which replaces this the next time unified starts; take it out of there\n", from)
 	}
 	return nil
 }

@@ -37,7 +37,7 @@ func TestConnsPerTorrent(t *testing.T) {
 }
 
 func TestRateLimits(t *testing.T) {
-	c := &config.Config{MaxDownloadKBps: 4000, MaxUploadKBps: 500, AltDownloadKBps: 1000, AltUploadKBps: 100, AltSchedule: "08:00-23:00"}
+	c := &config.Config{Settings: config.Settings{MaxDownloadKBps: 4000, MaxUploadKBps: 500, AltDownloadKBps: 1000, AltUploadKBps: 100, AltSchedule: "08:00-23:00"}}
 	day := time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local)
 	night := time.Date(2026, 11, 18, 2, 0, 0, 0, time.Local)
 	if down, up, alt := rateLimits(c, day); !alt || down != 1000<<10 || up != 100<<10 {
@@ -56,7 +56,7 @@ func TestRateLimits(t *testing.T) {
 // line, as when the download slots are full.
 func queueRunner(t *testing.T) (*Runner, *store.Store, int64, []store.Item) {
 	dir := t.TempDir()
-	cfg := &config.Config{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{DownloadDir: filepath.Join(dir, "dl"), MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	st, err := store.Open(filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)

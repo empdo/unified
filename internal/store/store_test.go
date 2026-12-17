@@ -397,3 +397,41 @@ func TestTrimHistory(t *testing.T) {
 		t.Errorf("left: %+v", left)
 	}
 }
+
+// The settings document is saved only over the version it was read at, so
+// that two processes saving at once don't undo each other's change.
+func TestSaveSettings(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Created() {
+		t.Error("a new database is not created")
+	}
+	if doc, v, err := st.Settings(); doc != "" || v != 0 || err != nil {
+		t.Errorf("before any: %q %d %v", doc, v, err)
+	}
+	for _, c := range []struct {
+		doc  string
+		prev int64
+		ok   bool
+	}{
+		{"a = 1", 0, true},
+		{"a = 2", 0, false}, // someone else saved first
+		{"a = 2", 1, true},
+		{"a = 3", 1, false}, // read before the last save
+	} {
+		if ok, err := st.SaveSettings(c.doc, c.prev); ok != c.ok || err != nil {
+			t.Errorf("saving %q over %d: %v %v, want %v", c.doc, c.prev, ok, err, c.ok)
+		}
+	}
+	if doc, v, _ := st.Settings(); doc != "a = 2" || v != 2 {
+		t.Errorf("saved %q at %d", doc, v)
+	}
+	st.Close()
+	if st, err = Open(dir); err != nil || st.Created() {
+		t.Errorf("an existing database is created: %v", err)
+	}
+	st.Close()
+}

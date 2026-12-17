@@ -52,7 +52,10 @@ func TestMatchFolder(t *testing.T) {
 func newSync(t *testing.T, url string) (*Sync, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
-	c := &config.Config{JellyfinURL: url, JellyfinAPIKey: "jfkey", MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	c := &config.Config{
+		Startup:  config.Startup{MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")},
+		Settings: config.Settings{JellyfinURL: url, JellyfinAPIKey: "jfkey"},
+	}
 	return New(func() *config.Config { return c }, func(string, ...any) {}), c
 }
 
@@ -94,7 +97,7 @@ func TestChanged(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	_, url := jellysynctest.New(t)
-	c := &config.Config{MoviesDir: "/media/movies", TVDir: "/media/tv"}
+	c := &config.Config{Startup: config.Startup{MoviesDir: "/media/movies", TVDir: "/media/tv"}}
 	if got := Check(c, url, "jfkey"); !got.OK || got.Server != "home" || got.Movies != "/data/movies" || got.TV != "" {
 		t.Errorf("check %+v", got)
 	}

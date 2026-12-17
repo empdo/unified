@@ -26,7 +26,7 @@ func TestEpisodeOf(t *testing.T) {
 
 func TestScanFolders(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	write := func(path string, size int) {
 		path = filepath.Join(dir, path)
 		os.MkdirAll(filepath.Dir(path), 0o755)
@@ -74,7 +74,7 @@ func TestScanFolders(t *testing.T) {
 
 func TestImportScannedRejectsOtherPaths(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}
+	cfg := &config.Config{Startup: config.Startup{MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv")}}
 	for _, path := range []string{"/etc", filepath.Join(dir, "movies"), filepath.Join(dir, "movies", "a", "b"), filepath.Join(dir, "tv", "Show")} {
 		res := ImportScanned(cfg, nil, []ScanChoice{{Kind: "movie", Path: path, TMDBID: 1}}, false)
 		if len(res) != 1 || res[0].Error == "" {

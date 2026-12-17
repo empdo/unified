@@ -36,10 +36,10 @@ func TestSearchByIDThenTitle(t *testing.T) {
 		w.Write([]byte(`<rss><channel>` + body + `</channel></rss>`))
 	}))
 	defer srv.Close()
-	cfg := &config.Config{Indexers: []config.Indexer{
+	cfg := &config.Config{Settings: config.Settings{Indexers: []config.Indexer{
 		{Name: "ids", URL: srv.URL + "/ids"},
 		{Name: "text", URL: srv.URL + "/text"},
-	}}
+	}}}
 
 	w := releaseWant(100)
 	rels, answered := Search(context.Background(), cfg, w, t.Errorf, nil)
@@ -80,7 +80,7 @@ func TestSearchByAbsoluteNumber(t *testing.T) {
 		w.Write([]byte(`<rss><channel>` + body + `</channel></rss>`))
 	}))
 	defer srv.Close()
-	cfg := &config.Config{Indexers: []config.Indexer{{Name: "nyaa", URL: srv.URL}}}
+	cfg := &config.Config{Settings: config.Settings{Indexers: []config.Indexer{{Name: "nyaa", URL: srv.URL}}}}
 	w := releaseWant(0)
 	w.Absolute = 28
 	rels, _ := Search(context.Background(), cfg, w, t.Errorf, nil)

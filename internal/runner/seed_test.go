@@ -20,8 +20,11 @@ import (
 func seedRunner(t *testing.T) (*config.Config, *store.Store, store.Download, string) {
 	dir := t.TempDir()
 	cfg := &config.Config{
-		DataDir: filepath.Join(dir, "data"), DownloadDir: filepath.Join(dir, "dl"),
-		MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv"), SeedRatio: 1,
+		Startup: config.Startup{
+			DataDir: filepath.Join(dir, "data"), DownloadDir: filepath.Join(dir, "dl"),
+			MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv"),
+		},
+		Settings: config.Settings{SeedRatio: 1},
 	}
 	file := filepath.Join(cfg.DownloadDir, "Film.2020.1080p.mkv")
 	os.MkdirAll(cfg.DownloadDir, 0o755)

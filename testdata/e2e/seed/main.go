@@ -1,12 +1,14 @@
 // Command seed fills the scratch database of the UI's end-to-end tests
-// (ui/e2e) with a movie and a show, without TMDB, and sets how the web UI is
-// signed in to. It writes to the store package directly, so production code
-// needs no test hook.
+// (ui/e2e) with a movie and a show, without TMDB, sets how the web UI is
+// signed in to, and saves the settings the tests need, which the database
+// keeps rather than the config file. It writes to the store package
+// directly, so production code needs no test hook.
 //
 // It is for the scratch config only: it refuses a data_dir that is not under
 // the temp directory, so it can never touch someone's real library.
 //
-//	UNIFIED_CONFIG=scratch/config.toml go run ./testdata/e2e/seed -password 'e2e password' -jellyfin
+//	UNIFIED_CONFIG=scratch/config.toml go run ./testdata/e2e/seed -password 'e2e password' -jellyfin \
+//		-jellyfin-url http://127.0.0.1:8096 -jellyfin-api-key key
 package main
 
 import (
@@ -32,9 +34,11 @@ func main() {
 func run() error {
 	pw := flag.String("password", "", "the web UI's password")
 	jf := flag.Bool("jellyfin", false, "sign in with Jellyfin accounts, beside the password")
+	jfURL := flag.String("jellyfin-url", "", "the Jellyfin server's address")
+	jfKey := flag.String("jellyfin-api-key", "", "its API key")
 	flag.Parse()
 
-	cfg, err := config.Load(config.DefaultPath())
+	file, err := config.ReadFile(config.DefaultPath())
 	if err != nil {
 		return err
 	}
@@ -42,7 +46,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	data, err := filepath.EvalSymlinks(cfg.DataDir)
+	data, err := filepath.EvalSymlinks(file.DataDir)
 	if err != nil {
 		return err
 	}
@@ -50,11 +54,26 @@ func run() error {
 		return fmt.Errorf("data_dir %s is not under %s: this is for scratch configs only", data, tmp)
 	}
 
-	st, err := store.Open(cfg.DataDir, store.WithoutBackups())
+	st, err := store.Open(file.DataDir, store.WithoutBackups())
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	conf, err := config.Open(file, st)
+	if err != nil {
+		return err
+	}
+	err = conf.Update(func(s *config.Settings) error {
+		// Free space on the machine running the tests must not decide what
+		// the pages say.
+		s.MinFreeGB = 0
+		s.JellyfinURL, s.JellyfinAPIKey = *jfURL, *jfKey
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	cfg := conf.Get()
 
 	if err := seedMovie(st, cfg); err != nil {
 		return err

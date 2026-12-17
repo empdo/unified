@@ -46,10 +46,14 @@ func fakeIndexer(t *testing.T, names ...string) config.Indexer {
 func loopRunner(t *testing.T, indexers ...config.Indexer) *Runner {
 	dir := t.TempDir()
 	cfg := &config.Config{
-		DataDir: filepath.Join(dir, "data"), DownloadDir: filepath.Join(dir, "dl"),
-		MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv"),
-		Quality:  config.Quality{Resolutions: []string{"1080p", "720p"}, AvoidDubbed: true},
-		Indexers: indexers,
+		Startup: config.Startup{
+			DataDir: filepath.Join(dir, "data"), DownloadDir: filepath.Join(dir, "dl"),
+			MoviesDir: filepath.Join(dir, "movies"), TVDir: filepath.Join(dir, "tv"),
+		},
+		Settings: config.Settings{
+			Quality:  config.Quality{Resolutions: []string{"1080p", "720p"}, AvoidDubbed: true},
+			Indexers: indexers,
+		},
 	}
 	cfg.Profiles = config.DefaultProfiles(cfg.Quality)
 	os.MkdirAll(cfg.DataDir, 0o755)
