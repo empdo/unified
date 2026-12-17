@@ -22,7 +22,9 @@ import (
 	"strings"
 
 	"unified/internal/runner"
+	"unified/internal/space"
 	"unified/internal/store"
+	"unified/internal/subfinder"
 )
 
 // How someone signed in to the web UI.
@@ -140,7 +142,7 @@ type meView struct {
 	// For those signed in with Jellyfin, the space the files of what they
 	// asked for take, and their limit, in bytes (0 for none, as for
 	// admins); null for the owner.
-	Space *spaceUse `json:"space"`
+	Space *space.Use `json:"space"`
 }
 
 // me says who is signed in to the web UI.
@@ -148,7 +150,7 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	v := viewerOf(r)
 	out := meView{ID: v.ID, Name: v.Name, Admin: v.Admin, Via: v.Via}
 	if v.jellyfin() {
-		use, _, err := s.spaceOf()
+		use, _, err := s.space.Of()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
@@ -223,7 +225,7 @@ func redactItem(iv *itemView) {
 
 // redactJob is a search for subtitles as members see it, its errors
 // without addresses or paths.
-func redactJob(j *subtitleJob) *subtitleJob {
+func redactJob(j *subfinder.Job) *subfinder.Job {
 	if j == nil {
 		return nil
 	}

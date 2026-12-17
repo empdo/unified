@@ -50,10 +50,9 @@ listen_port = 0
 	}
 	t.Cleanup(r.Close)
 	s := &server{conf: conf, st: st, run: r, ui: testUI}
-	r.SetHold(s.holdBack)
-	s.subs = newSubtitler(conf.Get, st, s.run.Logf, s.run.Warnf)
-	s.jelly = newJellyfinSync(conf.Get, s.run.Warnf)
-	s.subs.changed = s.jelly.Changed
+	s.wireServices()
+	s.wireServices()
+	r.SetHold(s.space.Hold)
 	// As serve does: a password in the config becomes the hashed one.
 	if err := s.adoptConfigPassword(); err != nil {
 		t.Fatal(err)

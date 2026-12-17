@@ -964,9 +964,19 @@ Layout:
     internal/store         SQLite library and download state, and its backups
     internal/runner        the loop: wanted -> downloading -> imported; search,
                            RSS, downloads, seeding, queue, storage, hooks
-    internal/server        the web UI's JSON API, the Seerr-compatible API,
-                           OIDC and password sign-in, Jellyfin sync, subtitles,
-                           lists, members' rights and space limits
+    internal/server        the HTTP side: the web UI's JSON API (api_*.go, one
+                           file per area; the route table is in api.go), the
+                           Seerr-compatible API, OIDC and password sign-in,
+                           members' rights. Serve wires the services below
+                           to it and to the runner
+    internal/subfinder     finding and saving subtitles, after imports and in
+                           a sweep of the library
+    internal/jellysync     telling Jellyfin about files that changed, and
+                           checking its address and API key
+    internal/lists         syncing Trakt and TMDB lists into the library
+    internal/art           filling in posters of titles that have none
+    internal/space         how much space each member's requests take, and
+                           what waits until they make room
     internal/library       adding to the library, scanning, quality rules,
                            backing off indexers that fail
     internal/password      password hashing
@@ -974,6 +984,8 @@ Layout:
     internal/trakt         Trakt watchlists and lists
     internal/jellyfin      signing in with a Jellyfin account
     internal/subtitles     OpenSubtitles.com and Subdl, MKV subtitle tracks
+    internal/*/*test       fakes of the subtitle sites and of Jellyfin, shared
+                           by the tests of the packages above
     internal/xem           scene numbering and names from TheXEM
     internal/torznab       indexer search
     internal/release       release name parsing and ranking

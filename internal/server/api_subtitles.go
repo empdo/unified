@@ -12,6 +12,7 @@ import (
 
 	"unified/internal/library"
 	"unified/internal/store"
+	"unified/internal/subfinder"
 	"unified/internal/subtitles"
 )
 
@@ -65,7 +66,7 @@ func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	providers := []string{}
-	for _, p := range s.subs.providers() {
+	for _, p := range s.subs.Providers() {
 		providers = append(providers, p.Name())
 	}
 	v := s.subtitleView(it)
@@ -77,7 +78,7 @@ func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
 		"title": library.Describe(m, []store.Item{it}), "mediaId": m.ID, "file": filepath.Base(it.Path),
 		"fileGone": gone,
 		"tracks":   v.Tracks, "missing": v.Missing,
-		"languages": nonNil(s.subs.languages()), "providers": providers,
+		"languages": nonNil(s.subs.Languages()), "providers": providers,
 	})
 }
 
@@ -91,7 +92,7 @@ func (s *server) searchSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("which language?"))
 		return
 	}
-	if len(s.subs.providers()) == 0 {
+	if len(s.subs.Providers()) == 0 {
 		writeError(w, http.StatusBadRequest, errors.New("set up a subtitle site in Settings first"))
 		return
 	}
@@ -190,7 +191,7 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if len(s.subs.languages()) == 0 || len(s.subs.providers()) == 0 {
+	if len(s.subs.Languages()) == 0 || len(s.subs.Providers()) == 0 {
 		writeError(w, http.StatusBadRequest, errors.New("set up subtitle languages and a subtitle site in Settings first"))
 		return
 	}
@@ -211,7 +212,7 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 			what = "season " + season
 		}
 		if item != "" && m.IsShow() {
-			what = itemLabel(m, it)
+			what = subfinder.ItemLabel(m, it)
 		}
 		if len(s.subs.Missing(it)) > 0 {
 			lacking = append(lacking, it)

@@ -1,10 +1,10 @@
-package server
-
-// Subtitles for what is in the library, as Bazarr does: right after an
-// import, and again now and then while a wanted language is missing, unified
-// looks for subtitles on OpenSubtitles.com, then on Subdl when it has none,
-// and saves the best match next to the video. Languages a video already has,
-// in a file next to it or as a track inside an MKV, count as there.
+// Package subfinder looks for subtitles for what is in the library, as
+// Bazarr does: right after an import, and again now and then while a wanted
+// language is missing, unified looks for subtitles on OpenSubtitles.com, then
+// on Subdl when it has none, and saves the best match next to the video.
+// Languages a video already has, in a file next to it or as a track inside
+// an MKV, count as there.
+package subfinder
 
 import (
 	"context"
@@ -26,19 +26,23 @@ import (
 
 const (
 	// How long a language that was not found waits before being looked for
-	// again, and how often the library is gone through.
-	subtitleRetry = 24 * time.Hour
-	subtitleSweep = 6 * time.Hour
+	// again, and how often the library is gone through (SweepEvery).
+	retryAfter    = 24 * time.Hour
+	SweepInterval = 6 * time.Hour
 	// Items looked at per sweep, to stay well inside the sites' limits.
-	subtitleSweepMax = 60
+	sweepMax = 60
 )
 
-type subtitler struct {
+// Finder finds subtitles, and keeps what it learns on the way: the sites
+// that are out of downloads, the IMDb ids and embedded tracks looked up,
+// and the latest search per movie or show.
+type Finder struct {
 	cfg         func() *config.Config
 	st          *store.Store
 	logf, warnf func(format string, args ...any)
-	// Told the subtitle files saved, for Jellyfin; it must not block.
-	changed func(paths []string)
+	// Changed, when set, is told the subtitle files saved, for Jellyfin; it
+	// must not block, and is set before the finder is used.
+	Changed func(paths []string)
 
 	mu sync.Mutex
 	// Sites out of downloads, until when.
@@ -50,7 +54,7 @@ type subtitler struct {
 	imdb   map[string]string // by "movie:603"
 	tracks map[string]embeddedTracks
 	// The latest search for missing subtitles of each movie or show.
-	jobs map[int64]*subtitleJob
+	jobs map[int64]*Job
 
 	sweeping sync.Mutex
 }
@@ -62,16 +66,16 @@ type embeddedTracks struct {
 	tracks  []subtitles.Track
 }
 
-func newSubtitler(cfg func() *config.Config, st *store.Store, logf, warnf func(string, ...any)) *subtitler {
-	return &subtitler{
+func New(cfg func() *config.Config, st *store.Store, logf, warnf func(string, ...any)) *Finder {
+	return &Finder{
 		cfg: cfg, st: st, logf: logf, warnf: warnf,
 		blocked: map[string]time.Time{}, imdb: map[string]string{}, tracks: map[string]embeddedTracks{},
-		jobs: map[int64]*subtitleJob{},
+		jobs: map[int64]*Job{},
 	}
 }
 
-// languages are the wanted ones, cleaned up; none turns subtitles off.
-func (s *subtitler) languages() []string {
+// Languages are the wanted ones, cleaned up; none turns subtitles off.
+func (s *Finder) Languages() []string {
 	var out []string
 	for _, l := range s.cfg().Subtitles.Languages {
 		if l = strings.ToLower(strings.TrimSpace(l)); l != "" && !contains(out, l) {
@@ -90,8 +94,8 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-// providers are the sites that are set up, in the order they are tried.
-func (s *subtitler) providers() []subtitles.Provider {
+// Providers are the sites that are set up, in the order they are tried.
+func (s *Finder) Providers() []subtitles.Provider {
 	c := s.cfg().Subtitles
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -109,13 +113,13 @@ func (s *subtitler) providers() []subtitles.Provider {
 	return out
 }
 
-func (s *subtitler) isBlocked(p subtitles.Provider) bool {
+func (s *Finder) isBlocked(p subtitles.Provider) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return time.Now().Before(s.blocked[p.Name()])
 }
 
-func (s *subtitler) block(e *subtitles.QuotaError) {
+func (s *Finder) block(e *subtitles.QuotaError) {
 	s.mu.Lock()
 	s.blocked[e.Provider] = e.Until
 	s.mu.Unlock()
@@ -124,7 +128,7 @@ func (s *subtitler) block(e *subtitles.QuotaError) {
 
 // Have lists the subtitles a movie or episode has, in files next to it and
 // inside it.
-func (s *subtitler) Have(it store.Item) []subtitles.Track {
+func (s *Finder) Have(it store.Item) []subtitles.Track {
 	if it.Path == "" {
 		return nil
 	}
@@ -132,7 +136,7 @@ func (s *subtitler) Have(it store.Item) []subtitles.Track {
 }
 
 // embedded reads a file's subtitle tracks once per version of the file.
-func (s *subtitler) embedded(path string) []subtitles.Track {
+func (s *Finder) embedded(path string) []subtitles.Track {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil
@@ -165,18 +169,18 @@ func fileGone(m store.Media, it store.Item) string {
 
 // Missing lists the wanted languages a movie or episode has no subtitle in.
 // A file that is gone needs none.
-func (s *subtitler) Missing(it store.Item) []string {
+func (s *Finder) Missing(it store.Item) []string {
 	if it.Path == "" {
 		return nil
 	}
 	if _, err := os.Stat(it.Path); err != nil {
 		return nil
 	}
-	return subtitles.Missing(s.languages(), s.Have(it))
+	return subtitles.Missing(s.Languages(), s.Have(it))
 }
 
 // query describes a movie or episode to the sites.
-func (s *subtitler) query(m store.Media, it store.Item, langs []string) subtitles.Query {
+func (s *Finder) query(m store.Media, it store.Item, langs []string) subtitles.Query {
 	// Searched by IMDb's numbering, which splits anime into seasons as
 	// TVDB does where TMDB keeps one long season.
 	season, number := it.TVDB()
@@ -206,11 +210,11 @@ func (s *subtitler) query(m store.Media, it store.Item, langs []string) subtitle
 
 // Search asks every site for subtitles in a language, best first, and says
 // which sites could not be asked.
-func (s *subtitler) Search(ctx context.Context, m store.Media, it store.Item, lang string) ([]subtitles.Result, []string) {
+func (s *Finder) Search(ctx context.Context, m store.Media, it store.Item, lang string) ([]subtitles.Result, []string) {
 	q := s.query(m, it, []string{lang})
 	var out []subtitles.Result
 	var errs []string
-	for _, p := range s.providers() {
+	for _, p := range s.Providers() {
 		rs, err := p.Search(ctx, q)
 		if err != nil {
 			errs = append(errs, err.Error())
@@ -226,7 +230,7 @@ func (s *subtitler) Search(ctx context.Context, m store.Media, it store.Item, la
 }
 
 // Fetch downloads a subtitle and saves it next to the video.
-func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r subtitles.Result) (string, error) {
+func (s *Finder) Fetch(ctx context.Context, m store.Media, it store.Item, r subtitles.Result) (string, error) {
 	if it.Path == "" {
 		return "", errors.New("not in the library")
 	}
@@ -235,7 +239,7 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 		return "", errors.New(gone)
 	}
 	var p subtitles.Provider
-	for _, x := range s.providers() {
+	for _, x := range s.Providers() {
 		if x.Name() == r.Provider {
 			p = x
 		}
@@ -258,8 +262,8 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 	if err != nil {
 		return "", err
 	}
-	if s.changed != nil {
-		s.changed([]string{filepath.Join(filepath.Dir(it.Path), file)})
+	if s.Changed != nil {
+		s.Changed([]string{filepath.Join(filepath.Dir(it.Path), file)})
 	}
 	title := library.Describe(m, []store.Item{it})
 	s.logf("subtitles: saved %s for %s from %s", file, title, r.Provider)
@@ -274,7 +278,7 @@ func (s *subtitler) Fetch(ctx context.Context, m store.Media, it store.Item, r s
 // when it has none or no downloads left. It returns the languages found.
 //
 // stage, when given, is told what it is doing: "searching OpenSubtitles".
-func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Item, stage func(string)) ([]string, error) {
+func (s *Finder) FindMissing(ctx context.Context, m store.Media, it store.Item, stage func(string)) ([]string, error) {
 	if stage == nil {
 		stage = func(string) {}
 	}
@@ -285,7 +289,7 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 	if len(missing) == 0 {
 		return nil, nil
 	}
-	providers := s.providers()
+	providers := s.Providers()
 	if len(providers) == 0 {
 		return nil, errors.New("no subtitle site is set up")
 	}
@@ -354,9 +358,9 @@ func (s *subtitler) FindMissing(ctx context.Context, m store.Media, it store.Ite
 	return found, nil
 }
 
-// subtitleJob is a search for the missing subtitles of some of a movie's or
+// Job is a search for the missing subtitles of some of a movie's or
 // show's items, for its page to follow.
-type subtitleJob struct {
+type Job struct {
 	MediaID int64  `json:"mediaId"`
 	What    string `json:"what"` // "the movie", "the show", "season 2", "S01E02"
 	Total   int    `json:"total"`
@@ -373,24 +377,24 @@ type subtitleJob struct {
 }
 
 // How long a finished search stays on its page.
-const subtitleJobKept = 15 * time.Minute
+const jobKept = 15 * time.Minute
 
 // Job is the latest search for a movie's or show's subtitles, while running
 // and for a while after, or nil.
-func (s *subtitler) Job(mediaID int64) *subtitleJob {
+func (s *Finder) Job(mediaID int64) *Job {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j := s.jobs[mediaID]
-	if j == nil || (!j.Running && time.Since(j.Finished) > subtitleJobKept) {
+	if j == nil || (!j.Running && time.Since(j.Finished) > jobKept) {
 		return nil
 	}
 	c := *j
 	return &c
 }
 
-// itemLabel names an item within its movie or show: "S01E02", or "" for a
+// ItemLabel names an item within its movie or show: "S01E02", or "" for a
 // movie.
-func itemLabel(m store.Media, it store.Item) string {
+func ItemLabel(m store.Media, it store.Item) string {
 	if !m.IsShow() {
 		return ""
 	}
@@ -400,14 +404,14 @@ func itemLabel(m store.Media, it store.Item) string {
 // Start begins looking for the missing subtitles of some items of a movie
 // or show in the background, unless a search for it is running already;
 // either way it returns that search.
-func (s *subtitler) Start(m store.Media, items []store.Item, what string) (*subtitleJob, bool) {
+func (s *Finder) Start(m store.Media, items []store.Item, what string) (*Job, bool) {
 	s.mu.Lock()
 	if j := s.jobs[m.ID]; j != nil && j.Running {
 		c := *j
 		s.mu.Unlock()
 		return &c, false
 	}
-	j := &subtitleJob{MediaID: m.ID, What: what, Total: len(items), Running: true, Started: time.Now()}
+	j := &Job{MediaID: m.ID, What: what, Total: len(items), Running: true, Started: time.Now()}
 	s.jobs[m.ID] = j
 	c := *j
 	s.mu.Unlock()
@@ -415,17 +419,17 @@ func (s *subtitler) Start(m store.Media, items []store.Item, what string) (*subt
 	return &c, true
 }
 
-func (s *subtitler) update(j *subtitleJob, change func(*subtitleJob)) {
+func (s *Finder) update(j *Job, change func(*Job)) {
 	s.mu.Lock()
 	change(j)
 	s.mu.Unlock()
 }
 
-func (s *subtitler) run(ctx context.Context, m store.Media, items []store.Item, j *subtitleJob) {
+func (s *Finder) run(ctx context.Context, m store.Media, items []store.Item, j *Job) {
 	for _, it := range items {
-		label := itemLabel(m, it)
+		label := ItemLabel(m, it)
 		stage := func(what string) {
-			s.update(j, func(j *subtitleJob) {
+			s.update(j, func(j *Job) {
 				j.Now = strings.TrimPrefix(label+": "+what, ": ")
 			})
 		}
@@ -434,7 +438,7 @@ func (s *subtitler) run(ctx context.Context, m store.Media, items []store.Item, 
 		if err != nil {
 			s.warnf("subtitles for %s: %v", library.Describe(m, []store.Item{it}), err)
 		}
-		s.update(j, func(j *subtitleJob) {
+		s.update(j, func(j *Job) {
 			j.Done++
 			j.Found += len(found)
 			if err != nil {
@@ -443,15 +447,15 @@ func (s *subtitler) run(ctx context.Context, m store.Media, items []store.Item, 
 			}
 		})
 	}
-	s.update(j, func(j *subtitleJob) {
+	s.update(j, func(j *Job) {
 		j.Running, j.Now, j.Finished = false, "", time.Now()
 	})
 }
 
-// findForItems looks for missing subtitles of some movies or episodes, as
+// FindForItems looks for missing subtitles of some movies or episodes, as
 // after an import: a search per movie or show, which its page shows.
-func (s *subtitler) findForItems(ctx context.Context, ids []int64) {
-	if len(s.languages()) == 0 {
+func (s *Finder) FindForItems(ctx context.Context, ids []int64) {
+	if len(s.Languages()) == 0 {
 		return
 	}
 	byMedia := map[int64][]store.Item{}
@@ -474,21 +478,21 @@ func (s *subtitler) findForItems(ctx context.Context, ids []int64) {
 		items := byMedia[mid]
 		what := "the movie"
 		if m.IsShow() {
-			what = itemLabel(m, items[0])
+			what = ItemLabel(m, items[0])
 			if len(items) > 1 {
 				what = fmt.Sprintf("%d new episodes", len(items))
 			}
 		}
 		s.mu.Lock()
 		busy := s.jobs[mid] != nil && s.jobs[mid].Running
-		j := &subtitleJob{MediaID: mid, What: what, Total: len(items), Running: true, Started: time.Now()}
+		j := &Job{MediaID: mid, What: what, Total: len(items), Running: true, Started: time.Now()}
 		if !busy {
 			s.jobs[mid] = j
 		}
 		s.mu.Unlock()
 		if busy {
 			// A search of its own is running: look without showing it.
-			j = &subtitleJob{}
+			j = &Job{}
 		}
 		s.run(ctx, m, items, j)
 	}
@@ -496,13 +500,13 @@ func (s *subtitler) findForItems(ctx context.Context, ids []int64) {
 
 // sweep looks again for the subtitles still missing in the library, for
 // those not looked for in a day, newest first.
-func (s *subtitler) sweep(ctx context.Context) {
+func (s *Finder) sweep(ctx context.Context) {
 	if !s.sweeping.TryLock() {
 		return
 	}
 	defer s.sweeping.Unlock()
-	langs := s.languages()
-	if len(langs) == 0 || len(s.providers()) == 0 {
+	langs := s.Languages()
+	if len(langs) == 0 || len(s.Providers()) == 0 {
 		return
 	}
 	items, err := s.st.ImportedItems()
@@ -512,18 +516,18 @@ func (s *subtitler) sweep(ctx context.Context) {
 	}
 	done := 0
 	for _, it := range items {
-		if done >= subtitleSweepMax || ctx.Err() != nil {
+		if done >= sweepMax || ctx.Err() != nil {
 			return
 		}
 		due := false
 		for _, l := range s.Missing(it) {
-			due = due || time.Since(s.st.SubtitleSearched(it.ID, l)) > subtitleRetry
+			due = due || time.Since(s.st.SubtitleSearched(it.ID, l)) > retryAfter
 		}
 		if !due {
 			continue
 		}
 		done++
-		s.findForItems(ctx, []int64{it.ID})
+		s.FindForItems(ctx, []int64{it.ID})
 		// Gently: the sites limit requests per second.
 		select {
 		case <-time.After(time.Second):
@@ -533,9 +537,9 @@ func (s *subtitler) sweep(ctx context.Context) {
 	}
 }
 
-// sweepEvery goes through the library a few minutes after starting, then
+// SweepEvery goes through the library a few minutes after starting, then
 // every interval.
-func (s *subtitler) sweepEvery(ctx context.Context, interval time.Duration) {
+func (s *Finder) SweepEvery(ctx context.Context, interval time.Duration) {
 	timer := time.NewTimer(2 * time.Minute)
 	defer timer.Stop()
 	for {

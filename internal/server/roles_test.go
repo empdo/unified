@@ -521,7 +521,7 @@ func TestMemberWithdraws(t *testing.T) {
 	file := filepath.Join(s.conf.Get().TVDir, "Show", "S02E01.mkv")
 	sparseFile(t, file, 3000)
 	s.st.SetImported(s2.ID, file)
-	s.spaceChanged()
+	s.space.Changed()
 	var me meView
 	webJSON(t, bob, "GET", "/api/me", "", 200, &me)
 	if me.Space.Used != 3000 {
