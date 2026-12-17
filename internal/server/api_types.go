@@ -29,6 +29,8 @@ func APITypes() []tsgen.Def {
 		// Strings of a few, which the Go code keeps in constants.
 		tsgen.Union("Kind", "movie", "show"),
 		tsgen.Union("ItemState", store.Ignored, store.Wanted, store.Downloading, store.Imported),
+		tsgen.Union("ReleaseIndexerState", "searching", "answered", "failed", "skipped"),
+		tsgen.Union("ReleasesEventKind", "start", "indexer", "end"),
 		tsgen.Union("SearchState", "queued", "searching", "notFound"),
 		tsgen.Union("HistoryEventKind", store.EventAdded, store.EventScanned, store.EventGrabbed, store.EventImported,
 			store.EventFailed, store.EventCancelled, store.EventDeleted, store.EventRemoved, store.EventSeeded,
@@ -97,7 +99,8 @@ func APITypes() []tsgen.Def {
 		tsgen.Of[blockView]("BlockEntry"),
 		tsgen.RequestOf[unblockRequest]("UnblockRequest"),
 		tsgen.Of[candidateView]("Candidate"),
-		tsgen.Of[releasesResponse]("Releases"),
+		tsgen.Of[releaseIndexer]("ReleaseIndexer"),
+		tsgen.Of[releasesEvent]("ReleasesEvent"),
 		tsgen.RequestOf[grabRequest]("GrabRequest"),
 
 		// Scanning the folders, and lists.

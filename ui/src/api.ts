@@ -30,7 +30,7 @@ import type {
   NotifyTestRequest,
   Me,
   Profile,
-  Releases,
+  ReleasesEvent,
   RequestUser,
   SavedSubtitle,
   ScanImportRequest,
@@ -58,23 +58,20 @@ import type {
   Withdrawn,
 } from './api.gen'
 
+import { readNdjson } from './ndjson'
+
 export type * from './api.gen'
 
-// Paths are relative, so the app works under any path prefix.
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  // Signed out, or not set up yet: go to the page for it. The app is always
-  // at its root, so these relative paths work under any prefix.
+// Signed out, or not set up yet: go to the page for it. The app is always at
+// its root, so these relative paths work under any prefix. Anything else but
+// success throws with the server's message.
+async function check(res: Response): Promise<void> {
   const signIn = { oidc: 'auth/login', password: 'auth/password', setup: 'auth/setup', jellyfin: 'signin/' }[
     res.status === 401 ? (res.headers.get('X-Unified-Login') ?? '') : ''
   ]
   if (signIn) {
     window.location.href = signIn
-    return new Promise<T>(() => {})
+    return new Promise<void>(() => {})
   }
   if (!res.ok) {
     let message = res.statusText
@@ -87,6 +84,16 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
     throw new Error(message)
   }
+}
+
+// Paths are relative, so the app works under any path prefix.
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  await check(res)
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
@@ -150,8 +157,25 @@ export const api = {
   /** Deletes one episode's file, and stops wanting it. */
   deleteItemFiles: (id: number) => request<void>('DELETE', `api/items/${id}/files`),
   find: (kind: Kind, query: string) => request<FindResult[]>('GET', `api/find?${q({ kind, q: query })}`),
-  releases: (media: number, season?: number, episode?: number) =>
-    request<Releases>('GET', `api/releases?${q({ media, season, episode })}`),
+  /**
+   * Searches the indexers for a movie, episode or season, calling onEvent as
+   * each indexer answers, and resolves when the search is over. Indexers that
+   * failed lately are skipped, except those named in anyway.
+   */
+  releases: async (
+    media: number,
+    season: number | undefined,
+    episode: number | undefined,
+    anyway: string[],
+    onEvent: (event: ReleasesEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    const asked = anyway.map((n) => `&anyway=${encodeURIComponent(n)}`).join('')
+    const res = await fetch(`api/releases?${q({ media, season, episode })}${asked}`, { signal })
+    await check(res)
+    if (!res.body) throw new Error('This browser cannot read the releases as they arrive.')
+    await readNdjson<ReleasesEvent>(res.body, onEvent)
+  },
   /** Episode 0 grabs for a whole season; a movie needs neither. */
   grab: (media: number, season: number, episode: number, c: Candidate) =>
     request<void>('POST', 'api/releases/grab', {

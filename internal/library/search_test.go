@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"unified/internal/config"
@@ -14,7 +16,11 @@ import (
 // An indexer that can be searched by id is, and by title only when that
 // finds nothing; one that can't is searched by title.
 func TestSearchByIDThenTitle(t *testing.T) {
-	var asked []string
+	// The indexers are asked at the same time, so in no set order.
+	var (
+		mu    sync.Mutex
+		asked []string
+	)
 	item := func(title string) string {
 		return `<item><title>` + title + `</title><link>magnet:?xt=urn:btih:` + strings.Repeat("a", 40) + `</link></item>`
 	}
@@ -28,7 +34,9 @@ func TestSearchByIDThenTitle(t *testing.T) {
 			w.Write([]byte(`<caps><searching><search available="yes" supportedParams="q"/></searching></caps>`))
 			return
 		}
+		mu.Lock()
 		asked = append(asked, r.URL.Path+" "+q.Get("t")+" "+q.Get("q")+q.Get("tvdbid"))
+		mu.Unlock()
 		body := ""
 		if q.Get("tvdbid") == "100" || q.Get("q") != "" {
 			body = item("Show.S01E02.1080p.WEB-DL-GRP")
@@ -43,6 +51,7 @@ func TestSearchByIDThenTitle(t *testing.T) {
 
 	w := releaseWant(100)
 	rels, answered := Search(context.Background(), cfg, w, t.Errorf, nil)
+	slices.Sort(asked)
 	want := []string{"/ids tvsearch 100", "/text search Show S01E02"}
 	if !answered || len(rels) != 2 || strings.Join(asked, "|") != strings.Join(want, "|") {
 		t.Errorf("asked %q, found %d", asked, len(rels))

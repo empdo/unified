@@ -201,6 +201,37 @@
 
 /* Releases */
 
+/* One line per indexer while a search runs: what it is doing, and what came of it. */
+.indexer-lines { list-style: none; margin: 0 0 16px; padding: 0; max-width: 62rem; }
+.indexer-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  min-height: 36px;
+  padding: 3px 0;
+  font-size: 14px;
+}
+.indexer-line + .indexer-line { border-top: 1px solid var(--line); }
+.indexer-name { font-weight: 600; flex: 0 0 11rem; max-width: 100%; overflow-wrap: anywhere; }
+.indexer-note {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 1 1 18rem;
+  min-width: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  animation: indexer-note-in var(--dur-base) var(--ease-out) backwards;
+}
+.indexer-note > svg, .indexer-note > .spinner { align-self: center; flex: none; }
+.indexer-note.failed { color: var(--failed); }
+.indexer-line[data-state="answered"] .indexer-note > svg { color: var(--text); }
+.indexer-line .button.small { margin-left: auto; }
+.indexer-summary { margin: 0 0 16px; }
+@keyframes indexer-note-in { from { opacity: 0; translate: 0 3px; } }
+@media (prefers-reduced-motion: reduce) { .indexer-note { animation: fade-in 150ms ease-out backwards; } }
+
 .releases-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 12px; }
 .releases-tools .count { margin: 0; font-size: 14px; color: var(--muted); flex: 1 1 20rem; max-width: 70ch; }
 .releases-sort { display: none; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
@@ -226,7 +257,7 @@
 }
 .release-table th.sortable button:hover { color: var(--text); }
 .release-table th[aria-sort] button { color: var(--text); }
-.release-table tr.pick td { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+.release-table tr.top-pick td { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
 .pick-tag {
   display: inline-flex;
   align-items: center;
@@ -243,7 +274,7 @@
   white-space: nowrap;
 }
 .release-table .release-name { font-size: 14px; }
-.release-table tr.pick .release-name { font-weight: 600; }
+.release-table tr.top-pick .release-name { font-weight: 600; }
 .grabbed-label { display: inline-flex; align-items: center; gap: 4px; }
 .verdict-ok { font-size: 13px; font-weight: 600; }
 .verdict-no { font-size: 13px; }
@@ -369,8 +400,8 @@
   .release-table td.cell-seeds::after { content: " seeds"; color: var(--muted); }
   .release-table td.cell-downloads::after { content: " downloads"; color: var(--muted); }
   .release-table td.cell-downloads.none::after { content: none; }
-  .release-table tr.pick td, .release-table tr.grabbed td { background: none; }
-  .release-table tr.pick { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+  .release-table tr.top-pick td, .release-table tr.grabbed td { background: none; }
+  .release-table tr.top-pick { background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
   .release-table tr.grabbed { background: var(--imported-bg); }
   .subs-results tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "name name name" "downloads . grab"; }
   .subs-results td.cell-downloads { grid-area: downloads; }

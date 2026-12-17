@@ -7,6 +7,10 @@ export type Kind = 'movie' | 'show'
 
 export type ItemState = 'ignored' | 'wanted' | 'downloading' | 'imported'
 
+export type ReleaseIndexerState = 'searching' | 'answered' | 'failed' | 'skipped'
+
+export type ReleasesEventKind = 'start' | 'indexer' | 'end'
+
 export type SearchState = 'queued' | 'searching' | 'notFound'
 
 export type HistoryEventKind = 'added' | 'scanned' | 'grabbed' | 'imported' | 'failed' | 'cancelled' | 'deleted' | 'removed' | 'seeded' | 'subtitle' | 'withdrawn' | 'indexer'
@@ -609,11 +613,36 @@ export interface Candidate {
   link: string
 }
 
-/** Releases is the answer of GET /api/releases. */
-export interface Releases {
-  query: string
-  /** What went wrong asking the indexers. */
-  errors: string[]
+/** ReleaseIndexer is how one indexer's part of a search stands. */
+export interface ReleaseIndexer {
+  name: string
+  /**
+   * "searching"; "answered", with Count and Millis; "failed", with Error
+   * and the Until it is left alone; or "skipped" for one that failed
+   * lately, with Error and Until from then.
+   */
+  state: ReleaseIndexerState
+  error?: string
+  /** When it is asked again by itself; for a failed or skipped indexer. */
+  until?: string
+  /**
+   * How long it took, and how many releases it found, for one that
+   * answered or failed.
+   */
+  millis: number
+  count: number
+}
+
+/** ReleasesEvent is one line of the answer of GET /api/releases. */
+export interface ReleasesEvent {
+  event: ReleasesEventKind
+  /** What is searched for; in the start. */
+  query?: string
+  /** Every indexer, in the order they are set up; in the start. */
+  indexers?: ReleaseIndexer[]
+  /** The indexer that has just answered; in an indexer event. */
+  indexer?: ReleaseIndexer
+  /** Everything found so far, ranked. */
   candidates: Candidate[]
 }
 

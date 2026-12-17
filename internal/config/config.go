@@ -432,8 +432,10 @@ func (n Naming) Or(d Naming) Naming {
 }
 
 // DefaultIndexerTimeout is how long an indexer may take to answer unless it
-// says otherwise.
-const DefaultIndexerTimeout = 90 * time.Second
+// says otherwise. A search asks the indexers at the same time, so it takes
+// as long as the slowest; sites behind FlareSolverr, whose first answer can
+// take a minute, set a longer timeout_seconds of their own.
+const DefaultIndexerTimeout = 20 * time.Second
 
 // Timeout is how long to wait for this indexer.
 func (ix Indexer) Timeout() time.Duration {

@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
+	"time"
 
 	"unified/internal/config"
 	"unified/internal/release"
@@ -306,60 +308,119 @@ func SceneWant(m store.Media, items []store.Item, season, episode int) release.W
 	return w
 }
 
-// Search searches every indexer for w, and reports whether any of them
-// answered. An indexer that can be searched by w's ids is, and by its
-// titles only when that finds nothing, as when the indexer doesn't know the
-// ids; and by its titles and the episode's absolute number only when that
-// finds nothing either. Indexers that health says are down are skipped, and those that fail
-// are recorded there.
-func Search(ctx context.Context, cfg *config.Config, w release.Want, warnf func(string, ...any), health *IndexerHealth) (all []torznab.Release, answered bool) {
+// Found is what one indexer answered a search with.
+type Found struct {
+	Indexer config.Indexer
+	// Releases are what it found, also when it failed part of the way.
+	Releases []torznab.Release
+	// Answered is whether it answered at least one request.
+	Answered bool
+	// Err is why it failed, if it did; Until is when it is asked again.
+	Err   error
+	Until time.Time
+	// Took is how long it took to answer, or to fail.
+	Took time.Duration
+}
+
+// SearchEach asks each of the indexers for w, all at the same time, and
+// calls done with what each answers as it does, one call at a time and in
+// the order they answer. Done may therefore use what it likes without a
+// lock, but it should be quick, as it holds the others' answers back. The
+// indexer's own queries are asked one at a time, as some sites limit how
+// fast they may be asked. An indexer that fails is recorded in health, but
+// not when ctx is done, as then it was not the indexer's fault. It returns
+// when every indexer has answered, or ctx is done.
+func SearchEach(ctx context.Context, indexers []config.Indexer, w release.Want, health *IndexerHealth, done func(i int, f Found)) {
 	category := torznab.Movies
 	if w.Show {
 		category = torznab.TV
 	}
 	ids := torznab.IDs{TMDB: w.TMDBID, TVDB: w.TVDBID, IMDB: w.IMDBID, Season: w.Season, Episode: w.Episode}
-	fail := func(ix config.Indexer, err error) {
-		until := health.Fail(ix.Name, err)
-		if health != nil {
-			warnf("  indexer error: %v (not asking it again until %s)", err, until.Format("15:04"))
-		} else {
-			warnf("  indexer error: %v", err)
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex // one done at a time
+	)
+	for i, ix := range indexers {
+		wg.Go(func() {
+			start := time.Now()
+			f := searchIndexer(ctx, ix, w, ids, category)
+			f.Took = time.Since(start)
+			if f.Err != nil && ctx.Err() == nil {
+				f.Until = health.Fail(ix.Name, f.Err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			done(i, f)
+		})
+	}
+	wg.Wait()
+}
+
+// searchIndexer asks one indexer. By its ids if it can be searched by w's,
+// and by w's titles only when that finds nothing, as when the indexer
+// doesn't know the ids; and by its titles and the episode's absolute number
+// only when that finds nothing either.
+func searchIndexer(ctx context.Context, ix config.Indexer, w release.Want, ids torznab.IDs, category int) (f Found) {
+	f.Indexer = ix
+	rels, byID, err := torznab.SearchByID(ctx, ix, ids, category)
+	if err != nil {
+		f.Err = err
+		return f
+	}
+	if byID {
+		f.Answered = true
+		if len(rels) > 0 {
+			f.Releases = rels
+			return f
 		}
 	}
-indexers:
+	// By absolute number last, as fansubs of anime are named.
+	for i, queries := range [][]string{w.Queries(), w.AbsoluteQueries()} {
+		found := 0
+		for _, q := range queries {
+			rels, err := torznab.Search(ctx, ix, q, category)
+			if err != nil {
+				f.Err = err
+				return f
+			}
+			f.Answered = true
+			found += len(rels)
+			f.Releases = append(f.Releases, rels...)
+		}
+		if found > 0 || i > 0 {
+			break
+		}
+	}
+	return f
+}
+
+// Search searches every indexer for w, all at the same time (see
+// SearchEach), and reports whether any of them answered. The releases are in
+// the order of the indexers, whichever answers first. Indexers that health
+// says are down are skipped, and those that fail are recorded there.
+// Warnf is told of each failure, one at a time.
+func Search(ctx context.Context, cfg *config.Config, w release.Want, warnf func(string, ...any), health *IndexerHealth) (all []torznab.Release, answered bool) {
+	var asking []config.Indexer
 	for _, ix := range cfg.Indexers {
-		if _, down := health.Down(ix.Name); down {
-			continue
+		if _, down := health.Down(ix.Name); !down {
+			asking = append(asking, ix)
 		}
-		rels, byID, err := torznab.SearchByID(ctx, ix, ids, category)
-		if err != nil {
-			fail(ix, err)
-			continue
+	}
+	found := make([]Found, len(asking))
+	SearchEach(ctx, asking, w, health, func(i int, f Found) {
+		found[i] = f
+		if f.Err == nil {
+			return
 		}
-		if byID {
-			answered = true
-			if len(rels) > 0 {
-				all = append(all, rels...)
-				continue
-			}
+		if health != nil {
+			warnf("  indexer error: %v (not asking it again until %s)", f.Err, f.Until.Format("15:04"))
+		} else {
+			warnf("  indexer error: %v", f.Err)
 		}
-		// By absolute number last, as fansubs of anime are named.
-		for i, queries := range [][]string{w.Queries(), w.AbsoluteQueries()} {
-			found := 0
-			for _, q := range queries {
-				rels, err := torznab.Search(ctx, ix, q, category)
-				if err != nil {
-					fail(ix, err)
-					continue indexers
-				}
-				answered = true
-				found += len(rels)
-				all = append(all, rels...)
-			}
-			if found > 0 || i > 0 {
-				break
-			}
-		}
+	})
+	for _, f := range found {
+		answered = answered || f.Answered
+		all = append(all, f.Releases...)
 	}
 	return all, answered
 }
