@@ -81,11 +81,14 @@ type SearchStatus struct {
 
 // Status is what the web UI shows about the runner.
 type Status struct {
-	Active   []Progress     `json:"active"`
-	Seeding  []Progress     `json:"seeding"`
-	Log      []string       `json:"log"` // newest first
-	VPN      string         `json:"vpn"`
-	VPNErr   string         `json:"vpnError"`
+	Active  []Progress `json:"active"`
+	Seeding []Progress `json:"seeding"`
+	Log     []string   `json:"log"` // newest first
+	VPN     string     `json:"vpn"`
+	VPNErr  string     `json:"vpnError"`
+	// The database's error while it fails, as when its disk is full; the
+	// loop goes on and tries again.
+	DBErr    string         `json:"dbError"`
 	Disk     DiskStatus     `json:"disk"`
 	Search   SearchStatus   `json:"search"`
 	Queued   []Progress     `json:"queued"` // downloads waiting for a slot, in order
@@ -124,7 +127,7 @@ func (r *Runner) Snapshot() Status {
 	return Status{
 		Active: append([]Progress(nil), r.snapshot...), Seeding: append([]Progress(nil), r.seeds...),
 		Queued: append([]Progress(nil), r.queued...), Limits: r.limits,
-		Log: lines, VPN: r.vpn, VPNErr: r.vpnErr, Disk: r.disk,
+		Log: lines, VPN: r.vpn, VPNErr: r.vpnErr, DBErr: r.dbErr, Disk: r.disk,
 		Search: SearchStatus{Current: r.searching, Queued: queued}, Transfer: r.transfer,
 	}
 }
@@ -183,13 +186,17 @@ func (r *Runner) saveTransfers() {
 		return
 	}
 	down, up := r.eng.Totals()
+	// A write every saveInterval, also when nothing moved: it tells soon
+	// when the database fails, and when it works again.
 	if err := r.st.AddCounters(map[string]int64{
 		store.TotalDownloaded: down - r.saved[0],
 		store.TotalUploaded:   up - r.saved[1],
 	}); err != nil {
-		r.Warnf("could not save transfer totals: %v", err)
+		r.dbFailed(kindTotals, err)
+		r.savedAt = time.Now() // tried again after another saveInterval
 		return
 	}
+	r.dbOK(kindTotals)
 	r.saved, r.savedAt = [2]int64{down, up}, time.Now()
 	for _, a := range r.active {
 		r.saveDownload(a)
@@ -202,7 +209,7 @@ func (r *Runner) saveTransfers() {
 func (r *Runner) saveDownload(a *activeDownload) {
 	down, up := a.transferred()
 	if err := r.st.SetTransferred(a.dl.ID, down, up); err != nil {
-		r.Warnf("[%d] could not save what it transferred: %v", a.dl.ID, err)
+		r.warnThrottled("transferred", "[%d] could not save what it transferred: %v", a.dl.ID, err)
 	}
 }
 

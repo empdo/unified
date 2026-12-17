@@ -180,7 +180,7 @@ func TestImportInBackground(t *testing.T) {
 	}
 	d := r.awaitImport(t)
 	delete(r.active, a.dl.ID)
-	if err := r.finishImport(d); err != nil {
+	if _, err := r.finishImport(d); err != nil {
 		t.Fatal(err)
 	}
 	it, _ := r.st.Item(item.ID)
@@ -270,7 +270,7 @@ func TestPackForPartOfASeason(t *testing.T) {
 	}
 	d := r.awaitImport(t)
 	delete(r.active, a.dl.ID)
-	if err := r.finishImport(d); err != nil {
+	if _, err := r.finishImport(d); err != nil {
 		t.Fatal(err)
 	}
 	for _, it := range items[1:] {
@@ -315,7 +315,7 @@ func TestImportCancelledMeanwhile(t *testing.T) {
 	d := r.awaitImport(t)
 	r.st.CancelItems([]int64{item.ID})
 	delete(r.active, a.dl.ID)
-	if err := r.finishImport(d); err != nil {
+	if _, err := r.finishImport(d); err != nil {
 		t.Fatal(err)
 	}
 	it, _ := r.st.Item(item.ID)

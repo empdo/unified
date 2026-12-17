@@ -197,6 +197,7 @@ func redactStatus(st runner.Status) runner.Status {
 		st.VPN = "a VPN"
 	}
 	st.VPNErr = redact(st.VPNErr)
+	st.DBErr = redact(st.DBErr)
 	st.Disk.Error = redact(st.Disk.Error)
 	vols := st.Disk.Volumes[:0:0]
 	for _, v := range st.Disk.Volumes {

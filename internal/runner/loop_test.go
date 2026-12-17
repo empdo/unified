@@ -131,7 +131,7 @@ func TestImportOfNothingWanted(t *testing.T) {
 	it, _ := r.st.Item(film.ID)
 	tor, _ := r.eng.Add(magnet(5))
 	a := &activeDownload{dl: dl, t: tor, mediaID: m.ID}
-	if err := r.finishImport(importDone{a: a, m: m, items: []store.Item{it}}); err != nil {
+	if _, err := r.finishImport(importDone{a: a, m: m, items: []store.Item{it}}); err != nil {
 		t.Fatal(err)
 	}
 	if !r.st.Blocked(dl.Name) {

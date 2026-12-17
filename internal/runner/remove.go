@@ -4,10 +4,10 @@ package runner
 // downloads, which the loop does on request from the web UI.
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"unified/internal/engine"
 	"unified/internal/importer"
@@ -70,10 +70,14 @@ func (r *Runner) request(ctx context.Context, req removeRequest) error {
 	}
 }
 
+// remove does a removeRequest. Each download is stopped only once the
+// database has it stopped: should the database fail, what was not stopped
+// yet runs on as the database has it, and the error is the answer.
 func (r *Runner) remove(req removeRequest) error {
 	if req.items != nil {
 		return r.removeItems(req)
 	}
+	defer r.publish()
 	var downloaded []string
 	stop := func(a *activeDownload) {
 		if req.deleteFiles && engine.HasInfo(a.t) {
@@ -83,30 +87,42 @@ func (r *Runner) remove(req removeRequest) error {
 		}
 		a.t.Drop()
 	}
+	// Should stopping one fail, the files of those stopped already go, as
+	// they were asked to.
+	stopped := func(err error) error {
+		if req.deleteFiles {
+			if err := importer.Delete(r.cfg(), nil, downloaded); err != nil {
+				r.Warnf("deleting what was downloaded: %v", err)
+			}
+		}
+		return err
+	}
 	for id, a := range r.active {
 		if a.mediaID == req.media {
+			if err := r.st.CancelDownload(id); err != nil {
+				return stopped(err)
+			}
 			stop(a)
 			delete(r.active, id)
-			if err := r.st.CancelDownload(id); err != nil {
-				return err
-			}
 		}
 	}
 	for id, a := range r.seeding {
 		if a.mediaID == req.media {
+			if err := r.st.SetSeeding(id, false); err != nil {
+				return stopped(err)
+			}
 			stop(a)
 			delete(r.seeding, id)
-			if err := r.st.SetSeeding(id, false); err != nil {
-				return err
+		}
+	}
+	for _, q := range slices.Clone(r.queue) { // unqueue changes r.queue in place
+		if q.mediaID == req.media {
+			if err := r.st.CancelDownload(q.dl.ID); err != nil {
+				return stopped(err)
 			}
+			r.unqueue(func(o queuedDownload) bool { return o.dl.ID == q.dl.ID })
 		}
 	}
-	for _, q := range r.unqueue(func(q queuedDownload) bool { return q.mediaID == req.media }) {
-		if err := r.st.CancelDownload(q.dl.ID); err != nil {
-			return err
-		}
-	}
-	defer r.publish()
 
 	m, err := r.st.Media(req.media)
 	if err != nil {
@@ -144,8 +160,10 @@ func (r *Runner) remove(req removeRequest) error {
 	return nil
 }
 
-// removeItems deletes the files of some items of a movie or show.
+// removeItems deletes the files of some items of a movie or show. As in
+// remove, a download is stopped only once the database has it stopped.
 func (r *Runner) removeItems(req removeRequest) error {
+	defer r.publish()
 	removing := map[int64]bool{}
 	for _, id := range req.items {
 		removing[id] = true
@@ -175,32 +193,37 @@ func (r *Runner) removeItems(req removeRequest) error {
 			}
 		}
 	}
+	// Should stopping one fail, the files of those stopped already go.
+	stopped := func(err error) error {
+		if err := importer.Delete(r.cfg(), nil, downloaded); err != nil {
+			r.Warnf("deleting what was downloaded: %v", err)
+		}
+		return err
+	}
 	for id, a := range r.active {
 		some, only, err := covers(id)
 		if err != nil {
-			return err
+			return stopped(err)
 		}
 		if some && only {
+			if err := r.st.CancelDownload(id); err != nil {
+				return stopped(err)
+			}
 			files(a)
 			a.t.Drop()
 			delete(r.active, id)
-			if err := r.st.CancelDownload(id); err != nil {
-				return err
-			}
 		}
 	}
-	var coverErr error
-	unqueued := r.unqueue(func(q queuedDownload) bool {
+	for _, q := range slices.Clone(r.queue) { // unqueue changes r.queue in place
 		some, only, err := covers(q.dl.ID)
-		coverErr = cmp.Or(coverErr, err)
-		return some && only
-	})
-	if coverErr != nil {
-		return coverErr
-	}
-	for _, q := range unqueued {
-		if err := r.st.CancelDownload(q.dl.ID); err != nil {
-			return err
+		if err != nil {
+			return stopped(err)
+		}
+		if some && only {
+			if err := r.st.CancelDownload(q.dl.ID); err != nil {
+				return stopped(err)
+			}
+			r.unqueue(func(o queuedDownload) bool { return o.dl.ID == q.dl.ID })
 		}
 	}
 	// A seeding torrent loses the files of the removed items, so it stops;
@@ -212,20 +235,19 @@ func (r *Runner) removeItems(req removeRequest) error {
 		}
 		some, only, err := covers(id)
 		if err != nil {
-			return err
+			return stopped(err)
 		}
 		if some {
+			if err := r.st.SetSeeding(id, false); err != nil {
+				return stopped(err)
+			}
 			if only {
 				files(a)
 			}
 			a.t.Drop()
 			delete(r.seeding, id)
-			if err := r.st.SetSeeding(id, false); err != nil {
-				return err
-			}
 		}
 	}
-	defer r.publish()
 
 	m, err := r.st.Media(req.media)
 	if err != nil {

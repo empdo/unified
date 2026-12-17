@@ -1,7 +1,8 @@
 /* Activity: what runs now, the history, the blocklist and the log, under one heading. */
 
 .activity-summary { font-variant-numeric: tabular-nums; }
-.activity-summary .vpn-alarm { color: var(--failed); font-weight: 700; }
+.activity-summary .vpn-alarm,
+.activity-summary .db-alarm { color: var(--failed); font-weight: 700; }
 .activity-summary .vpn-none { color: var(--warn-text); font-weight: 600; }
 .activity-search .error-text { max-width: 32ch; }
 

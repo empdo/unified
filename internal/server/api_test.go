@@ -102,6 +102,10 @@ func TestLoginAndHealth(t *testing.T) {
 	if code, msg := healthOf(runner.Status{VPNErr: `VPN interface "wg0" not found`}); code != 503 || msg != `VPN interface "wg0" not found` {
 		t.Errorf("health with VPN down: %d %q, want 503", code, msg)
 	}
+	if code, msg := healthOf(runner.Status{DBErr: "open /config/data/unified.db: database or disk is full"}); code != 503 ||
+		msg != "database: open unified.db: database or disk is full" {
+		t.Errorf("health with the database failing: %d %q, want 503 without the path", code, msg)
+	}
 }
 
 func TestServesApp(t *testing.T) {

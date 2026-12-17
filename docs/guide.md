@@ -29,6 +29,7 @@ short version is in the [README](../README.md).
 15. [After-import hooks and notifications](#after-import-hooks-and-notifications)
 16. [Logs and memory](#logs-and-memory)
 17. [Backups and restoring](#backups-and-restoring)
+    - [When the database can't be written](#when-the-database-cant-be-written)
 18. [Movies and shows you already have](#movies-and-shows-you-already-have)
 19. [The command line](#the-command-line)
 20. [Running in a container](#running-in-a-container)
@@ -377,6 +378,9 @@ One that is downloading, or waiting to, can't be grabbed twice.
 Downloads queue: only `max_active_downloads` download at once, the rest wait
 as queued (see [Sharing the network](#sharing-the-network)). Interrupted
 downloads go back in line on the next start.
+
+A finished download whose import fails, as when the library's disk is full,
+keeps its slot, and what was not imported is tried again five minutes later.
 
 **Season packs.** When two or more episodes of a season are wanted and all of
 the season has aired, a season pack is looked for first, also when the rest of
@@ -771,6 +775,21 @@ database they were made with, then start unified:
 A restored backup from an older version is brought up to date when unified
 starts. Backups hold the library and history, not the downloads, the library's
 files or `config.toml`.
+
+### When the database can't be written
+
+If writing to `unified.db` fails while unified runs, as when the disk that
+holds `data_dir` is full or another program keeps the database locked,
+unified keeps running: the web UI, the Seerr API and the torrents already
+running carry on. What failed is tried again every few seconds: nothing new
+is grabbed, finished downloads wait as importing, and a download given up on
+keeps running until each can be recorded. Grabbing or removing by hand
+answers with the error meanwhile. Activity shows an error, the dateline says
+"Database not saving", and `/health` answers 503, so the container shows as
+unhealthy after three failed checks in a row; the log says what fails at
+most once a minute for each kind of work. Once writes work again, all of it
+goes on by itself, from where it stopped. Make room on that disk, or stop
+whatever holds the database.
 
 ## Movies and shows you already have
 

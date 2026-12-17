@@ -277,8 +277,12 @@ func noListing(h http.Handler) http.Handler {
 	})
 }
 
-// health is for container health checks: 200 while torrents can run, 503
-// while the VPN is down.
+// health is for container health checks: 200 while unified does its work,
+// 503 while the VPN is down or the database fails. The database failing
+// counts, as nothing is grabbed or imported meanwhile, though the web UI
+// and the downloads go on. Docker marks a container unhealthy only after
+// three failed checks in a row, so a moment's lock does not count, and it
+// does not restart an unhealthy container by itself.
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
 	code, msg := healthOf(s.run.Snapshot())
 	if code != http.StatusOK {
@@ -292,6 +296,10 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 func healthOf(st runner.Status) (code int, msg string) {
 	if st.VPNErr != "" {
 		return http.StatusServiceUnavailable, st.VPNErr
+	}
+	if st.DBErr != "" {
+		// Anyone may ask, so without paths.
+		return http.StatusServiceUnavailable, "database: " + redact(st.DBErr)
 	}
 	return http.StatusOK, "ok"
 }

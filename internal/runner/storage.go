@@ -137,10 +137,14 @@ func (r *Runner) makeRoom(bytes uint64) bool {
 			break
 		}
 		if c.seed != nil {
+			// A seed that cannot be stopped keeps its files.
+			if err := r.stopSeed(c.seed); err != nil {
+				r.warnThrottled("make room", "could not stop seeding to make room in the download folder: %v", err)
+				continue
+			}
 			r.Logf("[%d] stopped seeding early at ratio %.2f, to make room in the download folder", c.dl.ID, c.ratio)
 			r.record(store.EventSeeded, c.seed.mediaID, r.mediaTitle(c.seed.mediaID, c.dl.Name),
 				fmt.Sprintf("%s: stopped early at ratio %.2f to make room for a new download", c.dl.Name, c.ratio))
-			r.stopSeed(c.seed)
 		}
 		freed += r.dropCopy(c.dl, c.files)
 	}

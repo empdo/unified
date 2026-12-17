@@ -38,7 +38,8 @@ func (r *Runner) resume(seed bool) error {
 	if !r.checkVPN() {
 		return nil // they start once the VPN is up
 	}
-	return r.fillSlots()
+	r.fillSlots()
+	return nil
 }
 
 func (r *Runner) track(dl store.Download, mediaID int64, t *torrent.Torrent) {
@@ -84,10 +85,10 @@ func (r *Runner) start(ids []int64, title, link, indexer string, size int64, byH
 		}
 		dl.Indexer = indexer
 	}
+	// Recorded, it is grabbed, whatever happens next: starting it is the
+	// queue's to do, and tried again should it fail.
 	r.enqueue(dl, size)
-	if err := r.fillSlots(); err != nil {
-		return store.Download{}, err
-	}
+	r.fillSlots()
 	if _, running := r.active[dl.ID]; !running {
 		r.Logf("[%d] queued; %d downloads are running", dl.ID, len(r.active))
 	}
@@ -108,37 +109,48 @@ func (r *Runner) regrab(hash string, ids []int64, title, source string) (store.D
 	if old.State == store.Active {
 		return store.Download{}, store.ErrDownloading
 	}
-	if a, ok := r.seeding[old.ID]; ok {
+	// What a seed uploaded is saved first, as the restarted download carries
+	// it on, but the seed stops only once the restart is recorded: should
+	// that fail, it seeds on as the database has it.
+	a, seeding := r.seeding[old.ID]
+	if seeding {
 		r.saveDownload(a)
-		a.t.Drop()
-		delete(r.seeding, old.ID)
 	}
 	dl, err := r.st.RestartDownload(old.ID, title, source, ids)
 	if err != nil {
 		return store.Download{}, err
+	}
+	if seeding {
+		a.t.Drop()
+		delete(r.seeding, old.ID)
 	}
 	r.Logf("[%d] downloading again, as chosen by hand (it was %s)", dl.ID, old.State)
 	return dl, nil
 }
 
 // step advances one download and reports whether it left the active set.
-func (r *Runner) step(a *activeDownload) (finished bool, err error) {
+// When the database fails it returns the error, and the download is as it
+// was, to be stepped again on the next tick.
+func (r *Runner) step(a *activeDownload) (left bool, err error) {
 	if r.PrintProgress {
 		fmt.Printf("[%d] %-50s %s\n", a.dl.ID, library.Clip(a.dl.Name, 50), engine.Status(a.t, a.skip))
 	}
 	if a.importing {
+		if a.imported != nil {
+			return r.recordImport(a)
+		}
 		return false, nil
 	}
 	if !engine.HasInfo(a.t) {
 		if time.Since(a.added) > metadataTimeout {
-			return true, r.fail(a, "no metadata from peers", false)
+			return r.failed(a, "no metadata from peers", false)
 		}
 		return false, nil
 	}
 	if !a.started {
 		// The files are known before any is downloaded: turn down fakes.
 		if why := importer.Check(torrentFiles(a.t)); why != "" {
-			return true, r.fail(a, "not downloaded: "+why, true)
+			return r.failed(a, "not downloaded: "+why, true)
 		}
 		a.skip = r.skipFiles(a, false)
 		if a.skip != nil {
@@ -163,10 +175,13 @@ func (r *Runner) step(a *activeDownload) (finished bool, err error) {
 		a.seedSeen = time.Now()
 	}
 	if engine.Complete(a.t, a.skip) {
+		if time.Now().Before(a.importAgain) {
+			return false, nil // its import failed lately
+		}
 		return r.startImport(a)
 	}
 	if at, why := giveUpAt(a.progress, a.seedSeen, a.lastDone); time.Now().After(at) {
-		return true, r.fail(a, why, false)
+		return r.failed(a, why, false)
 	}
 	return false, nil
 }
@@ -216,18 +231,69 @@ func giveUpAt(progress, seedSeen time.Time, done int64) (time.Time, string) {
 
 // fail gives up on a download and blocklists its release: for good when the
 // release itself is to blame or someone marked it as failed, else for
-// swarmBlock, as peers may have it later.
+// swarmBlock, as peers may have it later. The failure is recorded before
+// the torrent stops: should the database fail, the download runs on as the
+// database has it, and giving up on it is tried again.
 func (r *Runner) fail(a *activeDownload, why string, forGood bool) error {
 	until, howLong := time.Time{}, ""
 	if !forGood {
 		until, howLong = time.Now().Add(swarmBlock), " for a week"
 	}
+	mediaID, title := r.aboutDownload(a.dl.ID)
+	r.saveDownload(a)
+	if err := r.st.FailDownload(a.dl.ID, why, until); err != nil {
+		return err
+	}
+	a.t.Drop()
 	r.Warnf("[%d] failed (%s), blocklisting%s and looking for another release", a.dl.ID, why, howLong)
 	r.notify("Download failed", fmt.Sprintf("%s failed (%s). Looking for another release.", a.dl.Name, why))
-	r.recordDownload(store.EventFailed, a.dl.ID, a.dl.Name+": "+why)
-	r.saveDownload(a)
-	a.t.Drop()
-	return r.st.FailDownload(a.dl.ID, why, until)
+	r.record(store.EventFailed, mediaID, title, a.dl.Name+": "+why)
+	return nil
+}
+
+// failed is fail for step: whether the download left the active set, and
+// the database's error when it did not.
+func (r *Runner) failed(a *activeDownload, why string, forGood bool) (bool, error) {
+	err := r.fail(a, why, forGood)
+	return err == nil, err
+}
+
+// failMarked gives up on the downloads marked as failed by hand (see Fail).
+// One whose failure could not be recorded stays marked, running or queued
+// as it was, and is tried again on the next tick.
+func (r *Runner) failMarked() {
+	var failErr error
+	for id := range r.toFail {
+		if err := r.failByHand(id); err != nil {
+			failErr = fmt.Errorf("[%d] %w", id, err)
+			continue
+		}
+		delete(r.toFail, id)
+	}
+	if failErr != nil {
+		r.dbFailed(kindFail, failErr)
+	} else {
+		r.dbOK(kindFail)
+	}
+}
+
+func (r *Runner) failByHand(id int64) error {
+	const why = "marked as failed"
+	if a, ok := r.active[id]; ok {
+		if err := r.fail(a, why, true); err != nil {
+			return err
+		}
+		delete(r.active, id)
+		return nil
+	}
+	mediaID, title := r.aboutDownload(id)
+	if err := r.st.FailDownload(id, why, time.Time{}); err != nil {
+		return err
+	}
+	for _, q := range r.unqueue(func(q queuedDownload) bool { return q.dl.ID == id }) {
+		r.record(store.EventFailed, mediaID, title, q.dl.Name+": "+why)
+	}
+	return nil
 }
 
 // swarmBlock is how long a release that failed for want of peers (no
@@ -240,17 +306,22 @@ const swarmBlock = 7 * 24 * time.Hour
 // in the background, as copying to another disk can take minutes. The
 // download keeps its slot, shown as importing, until finishImport. It
 // reports whether the download is done already, having nothing to import.
+// Should the database fail, it is as it was, and started again on the next
+// tick.
 func (r *Runner) startImport(a *activeDownload) (bool, error) {
 	items, err := r.st.DownloadItems(a.dl.ID)
 	if err != nil {
-		return true, err
+		return false, err
 	}
 	if len(items) == 0 {
-		return true, r.done(a)
+		if err := r.done(a); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	m, err := r.st.Media(items[0].MediaID)
 	if err != nil {
-		return true, err
+		return false, err
 	}
 	files := torrentFiles(a.t)
 	cfg, name := r.cfg(), a.t.Name()
@@ -258,7 +329,7 @@ func (r *Runner) startImport(a *activeDownload) (bool, error) {
 	go func() {
 		results, err := importer.Import(cfg, m, items, name, files)
 		select {
-		case r.imports <- importDone{a, m, items, results, err}:
+		case r.imports <- importDone{a: a, m: m, items: items, results: results, err: err}:
 		case <-r.ctx.Done():
 		}
 	}()
@@ -267,13 +338,16 @@ func (r *Runner) startImport(a *activeDownload) (bool, error) {
 
 // stillAwaited keeps the results of an import whose items still await this
 // download: not removed, cancelled or given another download while it was
-// copied. The files placed for the others are deleted again, unless one is
+// copied. An item recorded as imported from it already, by an earlier try
+// to record the import that the database failed halfway through, is still
+// awaited. The files placed for the others are deleted again, unless one is
 // an item's file now, as when an upgrade was called off under the same name.
 func (r *Runner) stillAwaited(d importDone) []importer.Result {
 	var keep []importer.Result
 	for _, res := range d.results {
 		cur, err := r.st.Item(res.ItemID)
-		if err == nil && cur.State == store.Downloading && cur.Download.Valid && cur.Download.Int64 == d.a.dl.ID {
+		ours := err == nil && cur.Download.Valid && cur.Download.Int64 == d.a.dl.ID
+		if ours && (cur.State == store.Downloading || cur.State == store.Imported && cur.Path == res.Dest) {
 			keep = append(keep, res)
 			continue
 		}
@@ -296,30 +370,88 @@ type importDone struct {
 	items   []store.Item
 	results []importer.Result
 	err     error
+	// How many files the import placed, before any was found unwanted.
+	placed int
 }
 
-// finishImport records an import: the items in the library, the files they
-// replaced gone, and the download seeding, or failed when none of its files
-// was wanted.
-func (r *Runner) finishImport(d importDone) error {
-	a, m, items, results, err := d.a, d.m, d.items, r.stillAwaited(d), d.err
-	if len(d.results) > 0 && len(results) == 0 && err == nil {
-		// All it brought was cancelled meanwhile: it is not a failure.
-		r.Logf("[%d] imported, but nothing of it is wanted any more", a.dl.ID)
-		return r.done(a)
-	}
-	var imported []store.Item
-	var dests []string
+// finishImport records an import that finished, as recordImport, and
+// reports whether the download left the active set. Should the database
+// fail, the download keeps the result and is shown as importing until it is
+// recorded on a later tick.
+func (r *Runner) finishImport(d importDone) (left bool, err error) {
+	d.placed = len(d.results)
+	d.a.imported = &d
+	return r.recordImport(d.a)
+}
+
+// recordImport records the import a download finished: the items in the
+// library, the files they replaced gone, and the download seeding, or
+// failed when none of its files was wanted. When the import itself failed,
+// what it placed is recorded, and the rest is imported again after
+// importRetry.
+//
+// Everything is written to the database first, each write one that can be
+// made again, and only then are the files replaced, the history and hooks
+// told, and the download moved on: should a write fail, the whole is tried
+// again on the next tick, and none of that happens twice.
+func (r *Runner) recordImport(a *activeDownload) (left bool, err error) {
+	d := a.imported
+	// Sorted out again on each try, as items may be cancelled in between;
+	// the files of those no longer wanted go, and are not looked at again.
+	d.results = r.stillAwaited(*d)
+	m, items, results := d.m, d.items, d.results
 	if m.Folder == "" && len(results) > 0 && results[0].Root != "" {
 		// Its folder from now on, whatever the naming says later.
 		if err := r.st.SetFolder(m.ID, results[0].Root); err == nil {
 			m.Folder = results[0].Root
+			d.m.Folder = m.Folder
 		}
 	}
 	for _, res := range results {
 		if err := r.st.SetImported(res.ItemID, res.Dest); err != nil {
-			return err
+			return false, err
 		}
+	}
+	switch {
+	case d.err != nil:
+		// What was not placed is imported again later; until then the
+		// download keeps its slot.
+	case d.placed > 0 && len(results) == 0:
+		// All it brought was cancelled meanwhile: it is not a failure.
+		if err := r.done(a); err != nil {
+			return false, err
+		}
+		a.imported = nil
+		r.Logf("[%d] imported, but nothing of it is wanted any more", a.dl.ID)
+		return true, nil
+	case len(results) == 0:
+		if err := r.fail(a, "no file matched what was wanted", true); err != nil {
+			return false, err
+		}
+		a.imported = nil
+		return true, nil
+	default:
+		if err := r.done(a); err != nil {
+			return false, err
+		}
+	}
+	a.imported = nil
+	r.announceImport(a, m, items, results)
+	if d.err != nil {
+		a.importing, a.importAgain = false, time.Now().Add(importRetry)
+		r.Warnf("[%d] could not import all of it, trying again in %s: %v", a.dl.ID, importRetry, d.err)
+		return false, nil
+	}
+	return true, nil
+}
+
+// announceImport does what follows from items imported, once they are
+// recorded: the files they replace go, and the history, the after-import
+// hooks, Jellyfin, subtitles and notifications are told.
+func (r *Runner) announceImport(a *activeDownload, m store.Media, items []store.Item, results []importer.Result) {
+	var imported []store.Item
+	var dests []string
+	for _, res := range results {
 		dests = append(dests, res.Dest)
 		// An upgrade under another name, as .mkv for .mp4: the old file goes.
 		for _, it := range items {
@@ -358,15 +490,10 @@ func (r *Runner) finishImport(d importDone) error {
 			r.OnImported(ids)
 		}
 	}
-	if err != nil {
-		return err
-	}
-	if len(results) == 0 {
-		return r.fail(a, "no file matched what was wanted", true)
-	}
-	return r.done(a)
 }
 
+// done records a download as finished and has it seed. Should the database
+// fail, it can be called again: every write is one that can be made twice.
 func (r *Runner) done(a *activeDownload) error {
 	if err := r.st.FinishDownload(a.dl.ID); err != nil {
 		return err

@@ -72,7 +72,7 @@ function Summary() {
   const status = useStatus()
   const member = useMember()
   if (!status) return <p className="muted activity-summary">&nbsp;</p>
-  const { active, queued, seeding, vpn, vpnError, search } = status.status
+  const { active, queued, seeding, vpn, vpnError, dbError, search } = status.status
   const parts = [
     active.length > 0 ? `${num(active.length)} downloading` : search.current ? (member ? 'Looking for something' : 'Searching') : 'Nothing downloading',
     queued.length > 0 && `${num(queued.length)} ${member ? 'waiting their turn' : 'queued'}`,
@@ -95,6 +95,12 @@ function Summary() {
         <span>VPN connected</span>
       ) : (
         <span className="vpn-none">No VPN</span>
+      )}
+      {dbError && (
+        <>
+          {' · '}
+          <span className="db-alarm">Database not saving</span>
+        </>
       )}
     </p>
   )

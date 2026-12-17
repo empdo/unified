@@ -69,6 +69,13 @@ export default function NowView() {
           </Notice>
         )
       )}
+      {!member && s.dbError && (
+        <Notice kind="error">
+          unified can't save to its database: {s.dbError}. Downloads keep running, but nothing new is grabbed and
+          finished downloads wait to be imported until it can; it keeps trying by itself. Check that the disk with the
+          data folder has free space.
+        </Notice>
+      )}
       {action.error && <Notice kind="error">{action.error}</Notice>}
       {!member && <Wire />}
 
