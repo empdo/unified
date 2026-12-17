@@ -81,6 +81,21 @@ func (s *server) askForSeason(u store.User, m store.Media, items []store.Item, n
 	return nil
 }
 
+// signInOptionsView is how people sign in here, for the sign-in page.
+type signInOptionsView struct {
+	// Jellyfin accounts are the way in to all of unified.
+	Front bool `json:"front"`
+	// Single sign-on, as the Jellyfin account of the same user name.
+	OIDC bool `json:"oidc"`
+	// unified's own password, for whoever runs it.
+	Password bool `json:"password"`
+	// Single sign-on for whoever runs it, while it signs in only them.
+	OwnerSSO bool `json:"ownerSSO"`
+	// The single sign-on provider's name for its button, such as Pocket ID;
+	// empty for "single sign-on".
+	OIDCName string `json:"oidcName"`
+}
+
 // memberSignInOptions tells the sign-in page how people sign in: whether
 // Jellyfin accounts are the way in to all of unified (front), whether OIDC
 // signs in as the Jellyfin account of the same name, and the owner's own
@@ -99,13 +114,12 @@ func (s *server) memberSignInOptions(w http.ResponseWriter, r *http.Request) {
 	if oidc {
 		name = c.Name
 	}
-	writeJSON(w, map[string]any{
-		"front":    front,
-		"oidc":     front && oidc,
-		"password": s.passwordUsable(login),
-		"ownerSSO": !front && oidc,
-		// The provider's name for its button; "" for "single sign-on".
-		"oidcName": name,
+	writeJSON(w, signInOptionsView{
+		Front:    front,
+		OIDC:     front && oidc,
+		Password: s.passwordUsable(login),
+		OwnerSSO: !front && oidc,
+		OIDCName: name,
 	})
 }
 
@@ -382,7 +396,7 @@ func (s *server) withdrawSeason(w http.ResponseWriter, r *http.Request) {
 // season), so the UI can't mistake one for the other.
 type withdrawnView struct {
 	// Always "withdrawn": the request went, the files stay for the others.
-	Done string `json:"done"`
+	Done string `json:"done" ts:"'withdrawn'"`
 }
 
 func (s *server) withdrawFrom(w http.ResponseWriter, r *http.Request, n int) {

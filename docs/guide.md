@@ -912,6 +912,31 @@ to build the UI in place of the app. The API and the downloads run as usual.
 While working on the UI, run `./unified serve` and `pnpm -C ui dev`, and open
 the address Vite prints; API calls are forwarded to the running server.
 
+### The UI's API types
+
+The TypeScript types of what the web UI's API answers and reads are not
+written by hand: `ui/src/api.gen.ts` is generated from the Go structs the
+handlers encode, so a field renamed or retyped in Go changes the types and
+`tsc` points at what in the UI used the old one. After changing a struct that
+the API answers with or reads (the list is `APITypes` in
+`internal/server/api_types.go`, with the name each has in TypeScript), run
+
+    go generate ./internal/server     # or: pnpm -C ui generate
+
+and commit the file. `ui/src/api.ts` re-exports the types and holds the
+calls, which are written by hand. A field is optional in TypeScript when its
+json tag has `omitempty` or `omitzero`, and a pointer is `T | null`. A slice
+or map is typed as one, so a handler must never encode a nil one (that is
+`null`): make it empty, as `nonNil` does. The `ts:"..."` tag on a field names
+its TypeScript type, for one of a few strings (a union listed in `APITypes`).
+`internal/tsgen` is the generator, which reads the structs by reflection and
+their comments from the source. A new handler's answer gets a named struct, not
+a `map[string]any`, and an entry in `APITypes`. CI runs `go generate` and
+fails if the file differs from what is committed; `go test` fails the same
+way, and checks that answers have the shape of their structs
+(`internal/server/api_types_test.go`). The Seerr API, which answers apps, is
+not covered.
+
 ### Tests
 
 Go: `go vet ./... && go test ./...` (CI runs it with `-race`).
@@ -958,6 +983,7 @@ Layout:
     ui/                    the web UI (React, TypeScript, Vite), its unit tests
                            (src/*.test.ts) and browser tests (e2e/)
     testdata/e2e/seed      fills the browser tests' scratch library
+    cmd/apitypes           writes ui/src/api.gen.ts, the UI's API types
     Dockerfile, docker/    container image and its startup script
     compose.yaml           unified and Prowlarr for Docker Compose
     internal/config        TOML config
@@ -969,6 +995,7 @@ Layout:
                            Seerr-compatible API, OIDC and password sign-in,
                            members' rights. Serve wires the services below
                            to it and to the runner
+    internal/tsgen         TypeScript types from Go structs, for cmd/apitypes
     internal/subfinder     finding and saving subtitles, after imports and in
                            a sweep of the library
     internal/jellysync     telling Jellyfin about files that changed, and

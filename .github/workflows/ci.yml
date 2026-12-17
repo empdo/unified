@@ -41,6 +41,12 @@ jobs:
 
       - name: gofmt
         run: test -z "$(gofmt -l .)"
+      # The UI's API types come from the Go structs; see "The UI's API
+      # types" in docs/guide.md.
+      - name: API types are generated
+        run: |
+          go generate ./internal/server
+          git diff --exit-code -- ui/src/api.gen.ts
       - run: go vet ./...
       - run: go test -race ./...
 

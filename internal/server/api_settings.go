@@ -62,6 +62,78 @@ type qualityView struct {
 	AllowUnverified4K bool     `json:"allowUnverified4K"`
 }
 
+// settingsResponse is everything of the settings page, as GET /api/settings
+// answers; saveSettings reads settingsRequest.
+type settingsResponse struct {
+	Profiles      []profileView `json:"profiles"`
+	TMDBKey       string        `json:"tmdbKey"`
+	TraktClientID string        `json:"traktClientId"`
+	Indexers      []indexerView `json:"indexers"`
+	Quality       qualityView   `json:"quality"`
+	// 0 means no limit.
+	SeedRatio          float64 `json:"seedRatio"`
+	SeedWhileInLibrary bool    `json:"seedWhileInLibrary"`
+	// 0 means no limit.
+	SeedDays float64 `json:"seedDays"`
+	// 0 means no minimum.
+	MinSeedHours float64 `json:"minSeedHours"`
+	// 0 turns the free space check off.
+	MinFreeGB      float64            `json:"minFreeGB"`
+	DownloadFolder downloadFolderView `json:"downloadFolder"`
+	Transfer       transferView       `json:"transfer"`
+	NotifyURL      string             `json:"notifyURL"`
+	// Shell command run after each import; set in the config file only, so
+	// read-only here.
+	OnImportCommand string `json:"onImportCommand"`
+	// Receives a JSON POST about each imported file; empty: none.
+	OnImportURL string `json:"onImportUrl"`
+	// Jellyfin server whose users may request through the Seerr API; empty:
+	// off.
+	JellyfinURL string `json:"jellyfinUrl"`
+	// Lets unified tell Jellyfin about new and deleted files; empty: it
+	// doesn't.
+	JellyfinAPIKey string `json:"jellyfinApiKey"`
+	// Web apps on other sites that may call the Seerr API from a browser,
+	// such as "https://mako.example.com".
+	SeerrOrigins []string `json:"seerrOrigins"`
+	// How episode files are numbered: as TMDB (Jellyfin's default) or
+	// TheTVDB.
+	EpisodeNumbering string `json:"episodeNumbering" ts:"EpisodeNumbering"`
+	// unified's address as Jellyfin and its apps reach it, for .strm files
+	// of what is downloading; empty: none.
+	StrmURL         string           `json:"strmUrl"`
+	Naming          namingView       `json:"naming"`
+	PasswordSet     bool             `json:"passwordSet"`
+	JellyfinSignIn  bool             `json:"jellyfinSignIn"`
+	OIDCIssuer      string           `json:"oidcIssuer"`
+	OIDC            oidcView         `json:"oidc"`
+	Subtitles       subtitleSettings `json:"subtitles"`
+	PasswordFromEnv bool             `json:"passwordFromEnv"`
+	// Shown for reference; these change in the config file and need a
+	// restart.
+	Fixed fixedView `json:"fixed"`
+}
+
+// fixedView is the settings that only the config file changes.
+type fixedView struct {
+	// How many daily backups of the database are kept; 0: backups are off.
+	BackupKeep int `json:"backupKeep"`
+	// Events older than this many days are deleted from the history; 0:
+	// kept for good.
+	HistoryDays int `json:"historyDays"`
+	// When the newest backup was made, RFC 3339; empty: none yet.
+	LastBackup      string `json:"lastBackup"`
+	DataDir         string `json:"dataDir"`
+	DownloadDir     string `json:"downloadDir"`
+	MoviesDir       string `json:"moviesDir"`
+	TVDir           string `json:"tvDir"`
+	ListenPort      int    `json:"listenPort"`
+	VPNInterface    string `json:"vpnInterface"`
+	VPNFromEnv      bool   `json:"vpnFromEnv"`
+	ConfigPath      string `json:"configPath"`
+	RestartRequired string `json:"restartRequired"`
+}
+
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	c := s.conf.File()
 	live := s.conf.Get()
@@ -73,64 +145,63 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	if t := s.st.LastBackup(); !t.IsZero() {
 		lastBackup = t.Format(time.RFC3339)
 	}
-	writeJSON(w, map[string]any{
-		"tmdbKey":       c.TMDBKey,
-		"traktClientId": c.TraktClientID,
-		"indexers":      indexers,
-		"quality": qualityView{
+	writeJSON(w, settingsResponse{
+		TMDBKey:       c.TMDBKey,
+		TraktClientID: c.TraktClientID,
+		Indexers:      indexers,
+		Quality: qualityView{
 			Resolutions: nonNil(c.Quality.Resolutions), PreferCodecs: nonNil(c.Quality.PreferCodecs),
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
 			PreferLanguages: nonNil(c.Quality.PreferLanguages), AvoidDubbed: c.Quality.AvoidDubbed,
 			BlockedGroups: nonNil(c.Quality.BlockedGroups), AllowUnverified4K: c.Quality.AllowUnverified4K,
 		},
-		"profiles":           profileViews(c.Profiles),
-		"seedRatio":          c.SeedRatio,
-		"seedWhileInLibrary": c.SeedWhileInLibrary,
-		"seedDays":           c.SeedDays,
-		"minSeedHours":       c.MinSeedHours,
-		"minFreeGB":          c.MinFreeGB,
-		"downloadFolder":     downloadFolderView{c.MaxDownloadGB, c.WaitWhenDownloadsFull},
-		"transfer": transferView{
+		Profiles:           profileViews(c.Profiles),
+		SeedRatio:          c.SeedRatio,
+		SeedWhileInLibrary: c.SeedWhileInLibrary,
+		SeedDays:           c.SeedDays,
+		MinSeedHours:       c.MinSeedHours,
+		MinFreeGB:          c.MinFreeGB,
+		DownloadFolder:     downloadFolderView{c.MaxDownloadGB, c.WaitWhenDownloadsFull},
+		Transfer: transferView{
 			c.MaxDownloadKBps, c.MaxUploadKBps, c.AltDownloadKBps, c.AltUploadKBps, c.AltSchedule,
 			c.MaxActiveDownloads, c.MaxActiveSeeds, c.MaxConnections,
 		},
-		"notifyURL":        c.NotifyURL,
-		"onImportCommand":  c.OnImportCommand, // read-only: only the config file sets it
-		"onImportUrl":      c.OnImportURL,
-		"jellyfinUrl":      c.JellyfinURL,
-		"jellyfinApiKey":   c.JellyfinAPIKey,
-		"seerrOrigins":     nonNil(c.SeerrOrigins),
-		"episodeNumbering": c.EpisodeNumbering,
-		"strmUrl":          c.StrmURL,
-		"naming":           namingView(c.Naming.Or(config.DefaultNaming)),
-		"passwordSet":      s.passwordSet(),
-		"jellyfinSignIn":   s.jellyfinSignIn(),
-		"oidcIssuer":       oidcIssuer(live),
-		"oidc": oidcView{
+		NotifyURL:        c.NotifyURL,
+		OnImportCommand:  c.OnImportCommand, // read-only: only the config file sets it
+		OnImportURL:      c.OnImportURL,
+		JellyfinURL:      c.JellyfinURL,
+		JellyfinAPIKey:   c.JellyfinAPIKey,
+		SeerrOrigins:     nonNil(c.SeerrOrigins),
+		EpisodeNumbering: c.EpisodeNumbering,
+		StrmURL:          c.StrmURL,
+		Naming:           namingView(c.Naming.Or(config.DefaultNaming)),
+		PasswordSet:      s.passwordSet(),
+		JellyfinSignIn:   s.jellyfinSignIn(),
+		OIDCIssuer:       oidcIssuer(live),
+		OIDC: oidcView{
 			Issuer: c.OIDC.Issuer, ClientID: c.OIDC.ClientID, ClientSecret: c.OIDC.ClientSecret,
 			Users: nonNil(c.OIDC.Users), RedirectURL: c.OIDC.RedirectURL, Name: c.OIDC.Name,
 			JellyfinNames: nameMatches(c.OIDC.JellyfinNames),
 		},
-		"subtitles": subtitleSettings{
+		Subtitles: subtitleSettings{
 			Languages: nonNil(c.Subtitles.Languages), OpenSubtitlesKey: c.Subtitles.OpenSubtitlesKey,
 			OpenSubtitlesUser: c.Subtitles.OpenSubtitlesUser, OpenSubtitlesPassword: c.Subtitles.OpenSubtitlesPassword,
 			SubdlKey: c.Subtitles.SubdlKey,
 		},
-		"passwordFromEnv": config.FromEnv("password"),
-		// Shown for reference; these change in the config file and need a restart.
-		"fixed": map[string]any{
-			"backupKeep":      c.BackupKeep,
-			"historyDays":     c.HistoryDays,
-			"lastBackup":      lastBackup,
-			"dataDir":         c.DataDir,
-			"downloadDir":     c.DownloadDir,
-			"moviesDir":       c.MoviesDir,
-			"tvDir":           c.TVDir,
-			"listenPort":      c.ListenPort,
-			"vpnInterface":    live.VPNInterface,
-			"vpnFromEnv":      config.FromEnv("vpn_interface"),
-			"configPath":      config.DefaultPath(),
-			"restartRequired": "Changes to these need an edit of the config file and a restart.",
+		PasswordFromEnv: config.FromEnv("password"),
+		Fixed: fixedView{
+			BackupKeep:      c.BackupKeep,
+			HistoryDays:     c.HistoryDays,
+			LastBackup:      lastBackup,
+			DataDir:         c.DataDir,
+			DownloadDir:     c.DownloadDir,
+			MoviesDir:       c.MoviesDir,
+			TVDir:           c.TVDir,
+			ListenPort:      c.ListenPort,
+			VPNInterface:    live.VPNInterface,
+			VPNFromEnv:      config.FromEnv("vpn_interface"),
+			ConfigPath:      config.DefaultPath(),
+			RestartRequired: "Changes to these need an edit of the config file and a restart.",
 		},
 	})
 }
@@ -142,38 +213,43 @@ func nonNil(s []string) []string {
 	return s
 }
 
+// settingsRequest is what the settings page saves, and PUT /api/settings
+// reads. Of what is a pointer or may be left out, nil leaves things as
+// they are.
+type settingsRequest struct {
+	TMDBKey  string        `json:"tmdbKey"`
+	Indexers []indexerView `json:"indexers"`
+	Quality  qualityView   `json:"quality"`
+	// nil leaves these as they are.
+	TraktClientID *string             `json:"traktClientId"`
+	SeedRatio     *float64            `json:"seedRatio"`
+	SeedInLibrary *bool               `json:"seedWhileInLibrary"`
+	SeedDays      *float64            `json:"seedDays"`
+	MinSeedHours  *float64            `json:"minSeedHours"`
+	MinFreeGB     *float64            `json:"minFreeGB"`
+	Folder        *downloadFolderView `json:"downloadFolder"`
+	NotifyURL     *string             `json:"notifyURL"`
+	OnImportURL   *string             `json:"onImportUrl"`
+	JellyfinURL   *string             `json:"jellyfinUrl"`
+	JellyfinKey   *string             `json:"jellyfinApiKey"`
+	SeerrOrigins  *[]string           `json:"seerrOrigins"`
+	Numbering     *string             `json:"episodeNumbering" ts:"EpisodeNumbering | null"`
+	StrmURL       *string             `json:"strmUrl"`
+	Naming        *namingView         `json:"naming"`
+	Subtitles     *subtitleSettings   `json:"subtitles"`
+	Transfer      *transferView       `json:"transfer"`
+	// nil leaves the password as it is; "" removes it.
+	Password *string `json:"password"`
+	// nil leaves the OIDC sign-in as it is; an empty issuer and client
+	// ID turn it off.
+	OIDC *oidcView `json:"oidc"`
+	// nil leaves the profiles as they are, but for the default one's
+	// resolutions and sizes, which Quality then sets.
+	Profiles []profileView `json:"profiles,omitempty"`
+}
+
 func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TMDBKey  string        `json:"tmdbKey"`
-		Indexers []indexerView `json:"indexers"`
-		Quality  qualityView   `json:"quality"`
-		// nil leaves these as they are.
-		TraktClientID *string             `json:"traktClientId"`
-		SeedRatio     *float64            `json:"seedRatio"`
-		SeedInLibrary *bool               `json:"seedWhileInLibrary"`
-		SeedDays      *float64            `json:"seedDays"`
-		MinSeedHours  *float64            `json:"minSeedHours"`
-		MinFreeGB     *float64            `json:"minFreeGB"`
-		Folder        *downloadFolderView `json:"downloadFolder"`
-		NotifyURL     *string             `json:"notifyURL"`
-		OnImportURL   *string             `json:"onImportUrl"`
-		JellyfinURL   *string             `json:"jellyfinUrl"`
-		JellyfinKey   *string             `json:"jellyfinApiKey"`
-		SeerrOrigins  *[]string           `json:"seerrOrigins"`
-		Numbering     *string             `json:"episodeNumbering"`
-		StrmURL       *string             `json:"strmUrl"`
-		Naming        *namingView         `json:"naming"`
-		Subtitles     *subtitleSettings   `json:"subtitles"`
-		Transfer      *transferView       `json:"transfer"`
-		// nil leaves the password as it is; "" removes it.
-		Password *string `json:"password"`
-		// nil leaves the OIDC sign-in as it is; an empty issuer and client
-		// ID turn it off.
-		OIDC *oidcView `json:"oidc"`
-		// nil leaves the profiles as they are, but for the default one's
-		// resolutions and sizes, which Quality then sets.
-		Profiles []profileView `json:"profiles"`
-	}
+	var req settingsRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -374,6 +450,13 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// testResult is whether an indexer or notification address works, and if
+// not, why.
+type testResult struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
 func (s *server) testIndexer(w http.ResponseWriter, r *http.Request) {
 	var ix indexerView
 	if !readJSON(w, r, &ix) {
@@ -384,31 +467,37 @@ func (s *server) testIndexer(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), test.Timeout()+5*time.Second)
 	defer cancel()
 	if err := torznab.Test(ctx, test); err != nil {
-		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		writeJSON(w, testResult{Error: err.Error()})
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true})
+	writeJSON(w, testResult{OK: true})
+}
+
+// notifyTestRequest is the address to send a test notification to.
+type notifyTestRequest struct {
+	URL string `json:"url"`
 }
 
 func (s *server) testNotify(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		URL string `json:"url"`
-	}
+	var req notifyTestRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
 	if err := notify.Send(r.Context(), req.URL, "unified", "Notifications work."); err != nil {
-		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		writeJSON(w, testResult{Error: err.Error()})
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true})
+	writeJSON(w, testResult{OK: true})
+}
+
+// jellyfinSignInRequest turns signing in with Jellyfin accounts on or off.
+type jellyfinSignInRequest struct {
+	On bool `json:"on"`
 }
 
 // putJellyfinSignIn turns signing in with Jellyfin accounts on or off.
 func (s *server) putJellyfinSignIn(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		On bool `json:"on"`
-	}
+	var req jellyfinSignInRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -457,13 +546,16 @@ type subtitleSettings struct {
 	SubdlKey              string   `json:"subdlKey"`
 }
 
+// jellyfinTestRequest is a Jellyfin address and API key to check.
+type jellyfinTestRequest struct {
+	URL    string `json:"url"`
+	APIKey string `json:"apiKey"`
+}
+
 // testJellyfin checks a Jellyfin address and API key, as entered in the
 // settings, and says where Jellyfin has unified's folders.
 func (s *server) testJellyfin(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		URL    string `json:"url"`
-		APIKey string `json:"apiKey"`
-	}
+	var req jellyfinTestRequest
 	if !readJSON(w, r, &req) {
 		return
 	}

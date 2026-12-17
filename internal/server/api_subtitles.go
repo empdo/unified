@@ -18,8 +18,9 @@ import (
 
 // subtitleView is where a movie's or episode's subtitles stand.
 type subtitleView struct {
-	Tracks  []subtitles.Track `json:"tracks"`
-	Missing []string          `json:"missing"`
+	Tracks []subtitles.Track `json:"tracks"`
+	// Wanted languages it has no subtitle in.
+	Missing []string `json:"missing"`
 }
 
 func (s *server) subtitleView(it store.Item) *subtitleView {
@@ -60,6 +61,22 @@ func (s *server) subtitleItem(w http.ResponseWriter, r *http.Request) (store.Med
 	return m, it, true
 }
 
+// itemSubtitlesView is the answer of GET /api/items/{id}/subtitles: a movie's or
+// episode's subtitles, and what to find more with.
+type itemSubtitlesView struct {
+	Title   string `json:"title"`
+	MediaID int64  `json:"mediaId"`
+	File    string `json:"file"`
+	// Where the library expects the video when it is not there; empty when
+	// it is.
+	FileGone string `json:"fileGone"`
+	subtitleView
+	// The wanted languages.
+	Languages []string `json:"languages"`
+	// The subtitle sites set up, in the order they are tried.
+	Providers []string `json:"providers"`
+}
+
 func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
 	m, it, ok := s.subtitleItem(w, r)
 	if !ok {
@@ -74,12 +91,18 @@ func (s *server) itemSubtitles(w http.ResponseWriter, r *http.Request) {
 	if gone != "" && viewerOf(r).member() {
 		gone = filepath.Base(gone)
 	}
-	writeJSON(w, map[string]any{
-		"title": library.Describe(m, []store.Item{it}), "mediaId": m.ID, "file": filepath.Base(it.Path),
-		"fileGone": gone,
-		"tracks":   v.Tracks, "missing": v.Missing,
-		"languages": nonNil(s.subs.Languages()), "providers": providers,
+	writeJSON(w, itemSubtitlesView{
+		Title: library.Describe(m, []store.Item{it}), MediaID: m.ID, File: filepath.Base(it.Path),
+		FileGone: gone, subtitleView: *v,
+		Languages: nonNil(s.subs.Languages()), Providers: providers,
 	})
+}
+
+// subtitleSearch is the subtitles the sites have, and what went wrong asking
+// them.
+type subtitleSearch struct {
+	Results []subtitles.Result `json:"results"`
+	Errors  []string           `json:"errors"`
 }
 
 func (s *server) searchSubtitles(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +130,12 @@ func (s *server) searchSubtitles(w http.ResponseWriter, r *http.Request) {
 			errs[i] = redact(errs[i])
 		}
 	}
-	writeJSON(w, map[string]any{"results": results, "errors": nonNil(errs)})
+	writeJSON(w, subtitleSearch{Results: results, Errors: nonNil(errs)})
+}
+
+// savedSubtitle is the file a subtitle was saved as.
+type savedSubtitle struct {
+	File string `json:"file"`
 }
 
 // downloadSubtitle saves a subtitle picked from a search, replacing one of
@@ -128,7 +156,7 @@ func (s *server) downloadSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, redactError(r, err))
 		return
 	}
-	writeJSON(w, map[string]string{"file": file})
+	writeJSON(w, savedSubtitle{File: file})
 }
 
 func (s *server) deleteSubtitle(w http.ResponseWriter, r *http.Request) {
@@ -157,6 +185,13 @@ func (s *server) deleteSubtitle(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// foundSubtitles are the languages a search found subtitles in, and those it
+// did not.
+type foundSubtitles struct {
+	Found   []string `json:"found"`
+	Missing []string `json:"missing"`
+}
+
 // findSubtitles looks for the missing subtitles of one movie or episode now.
 func (s *server) findSubtitles(w http.ResponseWriter, r *http.Request) {
 	m, it, ok := s.subtitleItem(w, r)
@@ -170,7 +205,20 @@ func (s *server) findSubtitles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, redactError(r, err))
 		return
 	}
-	writeJSON(w, map[string]any{"found": nonNil(found), "missing": nonNil(s.subs.Missing(it))})
+	writeJSON(w, foundSubtitles{Found: nonNil(found), Missing: nonNil(s.subs.Missing(it))})
+}
+
+// subtitleJobStart is the search for missing subtitles that started, or
+// that ran already; with none to look for, a message says so.
+type subtitleJobStart struct {
+	Job     *subfinder.Job `json:"job"`
+	Message string         `json:"message,omitempty"`
+}
+
+// subtitleJobResponse is the latest search for a movie's or show's
+// subtitles, if there is one.
+type subtitleJobResponse struct {
+	Job *subfinder.Job `json:"job"`
 }
 
 // findMediaSubtitles looks for the missing subtitles of a movie, of every
@@ -219,7 +267,7 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(lacking) == 0 {
-		writeJSON(w, map[string]any{"job": nil, "message": "Nothing is missing subtitles in " + what + "."})
+		writeJSON(w, subtitleJobStart{Message: "Nothing is missing subtitles in " + what + "."})
 		return
 	}
 	job, started := s.subs.Start(m, lacking, what)
@@ -230,7 +278,7 @@ func (s *server) findMediaSubtitles(w http.ResponseWriter, r *http.Request) {
 	if viewerOf(r).member() {
 		job = redactJob(job)
 	}
-	writeJSONStatus(w, code, map[string]any{"job": job})
+	writeJSONStatus(w, code, subtitleJobStart{Job: job})
 }
 
 func (s *server) subtitleJob(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +290,7 @@ func (s *server) subtitleJob(w http.ResponseWriter, r *http.Request) {
 	if viewerOf(r).member() {
 		job = redactJob(job)
 	}
-	writeJSON(w, map[string]any{"job": job})
+	writeJSON(w, subtitleJobResponse{Job: job})
 }
 
 // goneFrom is where the library expects a video that is not there, or "".

@@ -2,32 +2,12 @@
 // (seerr.go and members.go), which needs no sign-in, and asks the app's API
 // only whether someone is signed in already.
 
-export interface Me {
-  id: number
-  displayName: string
-  permissions: number
-}
+import type { Person, SeerrUser, SignInOptions } from '../api.gen'
 
-/** How people sign in here. */
-export interface SignInOptions {
-  /** Jellyfin accounts are the way in to all of unified. */
-  front: boolean
-  /** Single sign-on, as the Jellyfin account of the same user name. */
-  oidc: boolean
-  /** unified's own password, for whoever runs it. */
-  password: boolean
-  /** Single sign-on for whoever runs it, while it signs in only them. */
-  ownerSSO: boolean
-  /** The single sign-on provider's name, such as Pocket ID; empty when it has none. */
-  oidcName?: string
-}
+export type { Person, SignInOptions }
 
-/** Someone Jellyfin shows on its login screen. */
-export interface Person {
-  id: string
-  name: string
-  hasImage: boolean
-}
+/** The user the Seerr API answers a sign-in with; the page uses only these. */
+export type Me = Pick<SeerrUser, 'id' | 'displayName' | 'permissions'>
 
 /** The request failed: message is what unified said, in its own words. */
 export class ApiError extends Error {

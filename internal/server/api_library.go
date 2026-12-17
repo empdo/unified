@@ -18,6 +18,20 @@ import (
 
 // History.
 
+// eventView is an event of the history, and whether what it was about is
+// still in the library.
+type eventView struct {
+	store.Event
+	InLibrary bool `json:"inLibrary"`
+}
+
+// historyResponse is the answer of GET /api/history.
+type historyResponse struct {
+	Events []eventView `json:"events"`
+	// There are older events than these.
+	More bool `json:"more"`
+}
+
 // history lists events, newest first: ?media= for one movie or show,
 // ?events=grabbed,failed for some kinds, ?before= an event id to page back.
 func (s *server) history(w http.ResponseWriter, r *http.Request) {
@@ -41,10 +55,6 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 	if more {
 		events = events[:q.Limit-1]
 	}
-	type eventView struct {
-		store.Event
-		InLibrary bool `json:"inLibrary"`
-	}
 	out := []eventView{}
 	inLibrary := map[int64]bool{}
 	if media, err := s.st.AllMedia(); err == nil {
@@ -59,7 +69,28 @@ func (s *server) history(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, eventView{e, inLibrary[e.MediaID]})
 	}
-	writeJSON(w, map[string]any{"events": out, "more": more})
+	writeJSON(w, historyResponse{Events: out, More: more})
+}
+
+// calendarShow is the show an episode of the calendar belongs to.
+type calendarShow struct {
+	ID     int64  `json:"id"`
+	Title  string `json:"title"`
+	Poster string `json:"poster"`
+}
+
+// calendarEpisode is an episode of a show in the library, with the show.
+type calendarEpisode struct {
+	itemView
+	Show calendarShow `json:"show"`
+}
+
+// calendarResponse is the answer of GET /api/calendar: the episodes airing
+// in the window, which is from and to, in the order they air.
+type calendarResponse struct {
+	From     string            `json:"from"`
+	To       string            `json:"to"`
+	Episodes []calendarEpisode `json:"episodes"`
 }
 
 // calendar lists the episodes airing from ?from= to ?to= (both "2006-01-02",
@@ -99,22 +130,13 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	type show struct {
-		ID     int64  `json:"id"`
-		Title  string `json:"title"`
-		Poster string `json:"poster"`
-	}
-	shows := map[int64]show{}
+	shows := map[int64]calendarShow{}
 	for _, m := range media {
-		shows[m.ID] = show{m.ID, m.Title, tmdb.ImageURL(m.Poster, "w342")}
-	}
-	type episode struct {
-		itemView
-		Show show `json:"show"`
+		shows[m.ID] = calendarShow{m.ID, m.Title, tmdb.ImageURL(m.Poster, "w342")}
 	}
 	searches := s.run.Searches()
 	member := viewerOf(r).member()
-	out := []episode{}
+	out := []calendarEpisode{}
 	for _, it := range items {
 		sh, ok := shows[it.MediaID]
 		if !ok {
@@ -127,9 +149,18 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 		if member {
 			redactItem(&iv)
 		}
-		out = append(out, episode{iv, sh})
+		out = append(out, calendarEpisode{iv, sh})
 	}
-	writeJSON(w, map[string]any{"from": from, "to": to, "episodes": out})
+	writeJSON(w, calendarResponse{From: from, To: to, Episodes: out})
+}
+
+// frontStory is a movie or show that arrived recently, with what arrived.
+type frontStory struct {
+	mediaView
+	At time.Time `json:"at"` // when the newest of it arrived
+	// What arrived, newest first, as the history names it; for a show,
+	// the episodes that arrived within a week of the newest.
+	Arrived []string `json:"arrived"`
 }
 
 // frontPage returns the movies and shows that arrived most recently, newest
@@ -141,15 +172,8 @@ func (s *server) frontPage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	type story struct {
-		mediaView
-		At time.Time `json:"at"` // when the newest of it arrived
-		// What arrived, newest first, as the history names it; for a show,
-		// the episodes that arrived within a week of the newest.
-		Arrived []string `json:"arrived"`
-	}
-	stories := []*story{}
-	byMedia := map[int64]*story{}
+	stories := []*frontStory{}
+	byMedia := map[int64]*frontStory{}
 	for _, e := range events {
 		if st, ok := byMedia[e.MediaID]; ok {
 			if st.At.Sub(e.At) < 7*24*time.Hour && !slices.Contains(st.Arrived, e.Title) {
@@ -171,7 +195,7 @@ func (s *server) frontPage(w http.ResponseWriter, r *http.Request) {
 		}
 		v := newMediaView(m, items)
 		v.Overview, v.Poster = m.Overview, tmdb.ImageURL(m.Poster, "w500")
-		st := &story{mediaView: v, At: e.At, Arrived: []string{e.Title}}
+		st := &frontStory{mediaView: v, At: e.At, Arrived: []string{e.Title}}
 		byMedia[m.ID] = st
 		stories = append(stories, st)
 	}
@@ -179,6 +203,14 @@ func (s *server) frontPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // Scanning the library folders.
+
+// scanResponse is the answer of POST /api/scan: what the movie and TV
+// folders hold, and where they are.
+type scanResponse struct {
+	Entries   []library.ScanEntry `json:"entries"`
+	MoviesDir string              `json:"moviesDir"`
+	TVDir     string              `json:"tvDir"`
+}
 
 func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 	if !s.scanMu.TryLock() {
@@ -201,14 +233,17 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 	if entries == nil {
 		entries = []library.ScanEntry{}
 	}
-	writeJSON(w, map[string]any{"entries": entries, "moviesDir": cfg.MoviesDir, "tvDir": cfg.TVDir})
+	writeJSON(w, scanResponse{Entries: entries, MoviesDir: cfg.MoviesDir, TVDir: cfg.TVDir})
+}
+
+// scanImportRequest is what to take into the library of what a scan found.
+type scanImportRequest struct {
+	Choices     []library.ScanChoice `json:"choices"`
+	WantMissing bool                 `json:"wantMissing"`
 }
 
 func (s *server) scanImport(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Choices     []library.ScanChoice `json:"choices"`
-		WantMissing bool                 `json:"wantMissing"`
-	}
+	var req scanImportRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -234,6 +269,12 @@ func (s *server) scanImport(w http.ResponseWriter, r *http.Request) {
 
 // Discovering movies and shows.
 
+// discoverResponse is a page of one of TMDB's lists, and how many there are.
+type discoverResponse struct {
+	Results []resultView `json:"results"`
+	Pages   int          `json:"pages"`
+}
+
 // discover pages through one of TMDB's lists: ?kind=movie|show,
 // ?list=trending|popular|top_rated|upcoming, ?page= from 1.
 func (s *server) discover(w http.ResponseWriter, r *http.Request) {
@@ -251,10 +292,17 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, map[string]any{"results": s.resultViews(kind, results), "pages": pages})
+	writeJSON(w, discoverResponse{Results: s.resultViews(kind, results), Pages: pages})
 }
 
 // Lists.
+
+// listsResponse is the answer of GET /api/lists.
+type listsResponse struct {
+	Lists []store.List `json:"lists"`
+	// A Trakt client ID is set, which Trakt's lists need.
+	Trakt bool `json:"trakt"`
+}
 
 func (s *server) lists(w http.ResponseWriter, r *http.Request) {
 	lists, err := s.st.Lists()
@@ -262,17 +310,20 @@ func (s *server) lists(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, map[string]any{"lists": lists, "trakt": s.conf.Get().TraktClientID != ""})
+	writeJSON(w, listsResponse{Lists: lists, Trakt: s.conf.Get().TraktClientID != ""})
+}
+
+// addListRequest is a list to add.
+type addListRequest struct {
+	Kind   string `json:"kind" ts:"ListKind"`
+	Source string `json:"source"`
+	Want   string `json:"want" ts:"ListWant"`
 }
 
 // addList adds a list and syncs it at once, so its movies and shows are in
 // the library when it answers.
 func (s *server) addList(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Kind   string `json:"kind"`
-		Source string `json:"source"`
-		Want   string `json:"want"`
-	}
+	var req addListRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -337,6 +388,13 @@ func (s *server) syncListNow(w http.ResponseWriter, r *http.Request) {
 	s.syncOne(w, r, l)
 }
 
+// syncResult is how syncing a list went: the titles it added.
+type syncResult struct {
+	ID    int64    `json:"id"`
+	Added []string `json:"added"`
+	Error string   `json:"error,omitempty"`
+}
+
 // syncOne syncs a list and answers with the titles it added.
 func (s *server) syncOne(w http.ResponseWriter, r *http.Request, l store.List) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
@@ -345,9 +403,9 @@ func (s *server) syncOne(w http.ResponseWriter, r *http.Request, l store.List) {
 	if added == nil {
 		added = []string{}
 	}
-	out := map[string]any{"id": l.ID, "added": added}
+	out := syncResult{ID: l.ID, Added: added}
 	if err != nil {
-		out["error"] = err.Error()
+		out.Error = err.Error()
 	}
 	writeJSON(w, out)
 }

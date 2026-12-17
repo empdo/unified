@@ -53,7 +53,7 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var l store.Limits
+	var l store.Limits // as the UI sends it, with SpaceGB
 	if !readJSON(w, r, &l) {
 		return
 	}

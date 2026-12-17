@@ -24,6 +24,22 @@ type downloadView struct {
 	State string `json:"state"`
 }
 
+// statusResponse is the answer of GET /api/status.
+type statusResponse struct {
+	Status runner.Status `json:"status"`
+	// The latest downloads that are no longer running.
+	Recent []downloadView `json:"recent"`
+	// Whether a TMDB key is set.
+	TMDB bool `json:"tmdb"`
+	// How many indexers are set up.
+	Indexers  int     `json:"indexers"`
+	SeedRatio float64 `json:"seedRatio"`
+	// Movies and episodes imported since midnight, for the dateline.
+	ArrivedToday int `json:"arrivedToday"`
+	// Who is signed in with OIDC or Jellyfin; empty with the password or none.
+	User string `json:"user"`
+}
+
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	st := s.run.Snapshot()
 	st.Log = st.Log[:min(len(st.Log), 50)]
@@ -36,31 +52,17 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	for _, d := range dls {
 		recent = append(recent, downloadView{d.ID, d.Name, d.State})
 	}
-	if st.Active == nil {
-		st.Active = []runner.Progress{}
-	}
-	if st.Seeding == nil {
-		st.Seeding = []runner.Progress{}
-	}
-	if st.Queued == nil {
-		st.Queued = []runner.Progress{}
-	}
-	if st.Log == nil {
-		st.Log = []string{}
-	}
 	if viewerOf(r).member() {
 		st = redactStatus(st)
 	}
-	writeJSON(w, map[string]any{
-		"status": st,
-		"recent": recent,
-		"tmdb":   s.conf.Get().TMDBKey != "",
-		// Who is signed in with OIDC or Jellyfin, "" otherwise.
-		"user":      s.signedInAs(r),
-		"indexers":  len(s.conf.Get().Indexers),
-		"seedRatio": s.conf.Get().SeedRatio,
-		// Movies and episodes imported since midnight, for the dateline.
-		"arrivedToday": s.st.CountEvents(store.EventImported, midnight(time.Now())),
+	writeJSON(w, statusResponse{
+		Status:       st,
+		Recent:       recent,
+		TMDB:         s.conf.Get().TMDBKey != "",
+		User:         s.signedInAs(r),
+		Indexers:     len(s.conf.Get().Indexers),
+		SeedRatio:    s.conf.Get().SeedRatio,
+		ArrivedToday: s.st.CountEvents(store.EventImported, midnight(time.Now())),
 	})
 }
 
@@ -104,12 +106,15 @@ func (s *server) blocklist(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// unblockRequest names the releases to take off the blocklist.
+type unblockRequest struct {
+	Names []string `json:"names"`
+}
+
 // unblock takes releases off the blocklist. The items they were for are
 // looked for again when their turn comes, or at once with Search now.
 func (s *server) unblock(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Names []string `json:"names"`
-	}
+	var req unblockRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -121,6 +126,32 @@ func (s *server) unblock(w http.ResponseWriter, r *http.Request) {
 		s.run.Logf("took %s off the blocklist", n)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// candidateView is a release found for a movie, episode or season.
+type candidateView struct {
+	Title      string `json:"title"`
+	Indexer    string `json:"indexer"`
+	Size       int64  `json:"size"`
+	Seeders    int    `json:"seeders"`
+	Resolution string `json:"resolution"`
+	Source     string `json:"source"`
+	Codec      string `json:"codec"`
+	Group      string `json:"group"`
+	// "HDR", "DV HDR" or "DV"; "" for neither.
+	HDR string `json:"hdr,omitempty"`
+	// Languages it names, DUBBED and PROPER, for the list to show.
+	Tags   []string `json:"tags"`
+	Reject string   `json:"reject,omitempty"`
+	Link   string   `json:"link"`
+}
+
+// releasesResponse is the answer of GET /api/releases.
+type releasesResponse struct {
+	Query string `json:"query"`
+	// What went wrong asking the indexers.
+	Errors     []string        `json:"errors"`
+	Candidates []candidateView `json:"candidates"`
 }
 
 func (s *server) releases(w http.ResponseWriter, r *http.Request) {
@@ -143,22 +174,6 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 	if len(cfg.Indexers) == 0 {
 		collect("No indexers are configured.")
 	}
-	type candidateView struct {
-		Title      string `json:"title"`
-		Indexer    string `json:"indexer"`
-		Size       int64  `json:"size"`
-		Seeders    int    `json:"seeders"`
-		Resolution string `json:"resolution"`
-		Source     string `json:"source"`
-		Codec      string `json:"codec"`
-		Group      string `json:"group"`
-		// "HDR", "DV HDR" or "DV"; "" for neither.
-		HDR string `json:"hdr,omitempty"`
-		// Languages it names, DUBBED and PROPER, for the list to show.
-		Tags   []string `json:"tags"`
-		Reject string   `json:"reject,omitempty"`
-		Link   string   `json:"link"`
-	}
 	out := []candidateView{}
 	rels, _ := library.Search(r.Context(), cfg, want, collect, nil)
 	for _, c := range release.Rank(cfg.QualityFor(m.Profile), want, rels, s.st.Blocked) {
@@ -178,7 +193,18 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 			c.Info.Resolution, c.Info.Source, c.Info.Codec, c.Info.Group, hdr, tags, c.Reject, c.Link,
 		})
 	}
-	writeJSON(w, map[string]any{"query": want.Query(), "errors": errs, "candidates": out})
+	writeJSON(w, releasesResponse{Query: want.Query(), Errors: errs, Candidates: out})
+}
+
+// grabRequest is the release to download, and what for.
+type grabRequest struct {
+	Media   int64  `json:"media"`
+	Season  int    `json:"season"`
+	Episode int    `json:"episode"`
+	Title   string `json:"title"`
+	Link    string `json:"link"`
+	// The indexer the release came from, if the page knows.
+	Indexer string `json:"indexer"`
 }
 
 // grabRelease downloads a release picked on the releases page, even one the
@@ -186,15 +212,7 @@ func (s *server) releases(w http.ResponseWriter, r *http.Request) {
 // the page searched for, and covers those items that are not downloading
 // already. For a season, that is the episodes aired so far.
 func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Media   int64  `json:"media"`
-		Season  int    `json:"season"`
-		Episode int    `json:"episode"`
-		Title   string `json:"title"`
-		Link    string `json:"link"`
-		// The indexer the release came from, if the page knows.
-		Indexer string `json:"indexer"`
-	}
+	var req grabRequest
 	if !readJSON(w, r, &req) {
 		return
 	}

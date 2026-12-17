@@ -24,14 +24,14 @@ import (
 
 type mediaView struct {
 	ID       int64          `json:"id"`
-	Kind     string         `json:"kind"`
+	Kind     string         `json:"kind" ts:"Kind"`
 	TMDBID   int            `json:"tmdbId"`
 	Title    string         `json:"title"`
 	Year     int            `json:"year"`
 	Poster   string         `json:"poster"` // full image URL, "" when unknown
 	Overview string         `json:"overview,omitempty"`
-	Profile  string         `json:"profile"` // quality profile id
-	Counts   map[string]int `json:"counts"`  // items per state
+	Profile  string         `json:"profile"`                                        // quality profile id
+	Counts   map[string]int `json:"counts" ts:"Partial<Record<ItemState, number>>"` // items per state
 	// When something of it was last imported, if within newFor.
 	ArrivedAt time.Time `json:"arrivedAt,omitzero"`
 }
@@ -48,6 +48,12 @@ func newMediaView(m store.Media, items []store.Item) mediaView {
 		v.Counts[it.State]++
 	}
 	return v
+}
+
+// libraryItem is a movie or show as the library lists it.
+type libraryItem struct {
+	mediaView
+	yoursView
 }
 
 func (s *server) library(w http.ResponseWriter, r *http.Request) {
@@ -72,11 +78,7 @@ func (s *server) library(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	type entry struct {
-		mediaView
-		yoursView
-	}
-	out := []entry{}
+	out := []libraryItem{}
 	for i := len(media) - 1; i >= 0; i-- {
 		items, err := s.st.Items(media[i].ID)
 		if err != nil {
@@ -85,7 +87,7 @@ func (s *server) library(w http.ResponseWriter, r *http.Request) {
 		}
 		v := newMediaView(media[i], items)
 		v.ArrivedAt = arrived[media[i].ID]
-		out = append(out, entry{v, yoursOf(who, reqs, media[i], items, names)})
+		out = append(out, libraryItem{v, yoursOf(who, reqs, media[i], items, names)})
 	}
 	writeJSON(w, out)
 }
@@ -100,7 +102,7 @@ type itemView struct {
 	TMDB    string `json:"tmdb,omitempty"`
 	Title   string `json:"title"`
 	AirDate string `json:"airDate"`
-	State   string `json:"state"`
+	State   string `json:"state" ts:"ItemState"`
 	Path    string `json:"path,omitempty"`
 	// The download bringing it, while it is downloading.
 	DownloadID int64 `json:"downloadId,omitempty"`
@@ -127,6 +129,22 @@ func newItemView(it store.Item) itemView {
 		iv.DownloadID = it.Download.Int64
 	}
 	return iv
+}
+
+// mediaDetail is a movie or show with its items, as GET /api/media/{id}
+// answers.
+type mediaDetail struct {
+	mediaView
+	yoursView
+	Movie   *itemView    `json:"movie,omitempty"`
+	Seasons []seasonView `json:"seasons"`
+	// The latest search for its missing subtitles, while running and a
+	// while after.
+	SubtitleJob *subfinder.Job `json:"subtitleJob"`
+	// Files in the library not in the resolution its profile prefers
+	// most, which Upgrade would replace, by season (0 for a movie).
+	Upgradable     map[int]int `json:"upgradable"`
+	BestResolution string      `json:"bestResolution"`
 }
 
 func (s *server) media(w http.ResponseWriter, r *http.Request) {
@@ -157,19 +175,7 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	}
 	v := newMediaView(m, items)
 	v.Overview = m.Overview
-	out := struct {
-		mediaView
-		yoursView
-		Movie   *itemView    `json:"movie,omitempty"`
-		Seasons []seasonView `json:"seasons"`
-		// The latest search for its missing subtitles, while running and a
-		// while after.
-		SubtitleJob *subfinder.Job `json:"subtitleJob"`
-		// Files in the library not in the resolution its profile prefers
-		// most, which Upgrade would replace, by season (0 for a movie).
-		Upgradable     map[int]int `json:"upgradable"`
-		BestResolution string      `json:"bestResolution"`
-	}{
+	out := mediaDetail{
 		mediaView: v, yoursView: yoursOf(who, reqs, m, items, names),
 		Seasons: []seasonView{}, SubtitleJob: s.subs.Job(id), Upgradable: map[int]int{},
 	}
@@ -213,19 +219,27 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// addMediaRequest is a movie or show to add, or for a member to ask for.
+type addMediaRequest struct {
+	Kind    string `json:"kind" ts:"Kind"`
+	TMDBID  int    `json:"tmdbId"`
+	WantAll bool   `json:"wantAll"`
+	// A quality profile id; "" keeps the default, or what it had.
+	Profile string `json:"profile,omitempty"`
+	// For members, a show's seasons to ask for instead of all, as the
+	// Seerr API numbers them.
+	Seasons []int `json:"seasons,omitempty"`
+}
+
+// addedResponse is the id of the movie or show added, or asked for.
+type addedResponse struct {
+	ID int64 `json:"id"`
+}
+
 // addMedia adds a movie or show to the library, wanting all of it with
 // wantAll. For members, adding is asking (memberAdd).
 func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Kind    string `json:"kind"`
-		TMDBID  int    `json:"tmdbId"`
-		WantAll bool   `json:"wantAll"`
-		// A quality profile id; "" keeps the default, or what it had.
-		Profile string `json:"profile"`
-		// For members, a show's seasons to ask for instead of all, as the
-		// Seerr API numbers them.
-		Seasons []int `json:"seasons"`
-	}
+	var req addMediaRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -273,7 +287,7 @@ func (s *server) addMedia(w http.ResponseWriter, r *http.Request) {
 	s.record(store.EventAdded, id, library.Describe(m, nil), detail)
 	s.wantedBy(who, m, store.WholeTitle)
 	s.run.Wake()
-	writeJSON(w, map[string]int64{"id": id})
+	writeJSON(w, addedResponse{ID: id})
 }
 
 // memberAdd is a member adding a movie or show: asking for it as through
@@ -300,7 +314,7 @@ func (s *server) memberAdd(w http.ResponseWriter, who viewer, kind string, tmdbI
 		fail(w, err)
 		return
 	}
-	writeJSON(w, map[string]int64{"id": m.ID})
+	writeJSON(w, addedResponse{ID: m.ID})
 }
 
 // removeMedia removes a movie or show from the library, and with ?files=1
@@ -582,6 +596,16 @@ func (s *server) profiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, profileViews(s.conf.Get().Profiles))
 }
 
+// setProfileRequest is the quality profile to give a movie or show.
+type setProfileRequest struct {
+	Profile string `json:"profile"`
+}
+
+// upgradedResponse is how many items upgrading wants again.
+type upgradedResponse struct {
+	Items int `json:"items"`
+}
+
 // setProfile gives a movie or show another quality profile, for what it
 // downloads from now on; files it has stay.
 func (s *server) setProfile(w http.ResponseWriter, r *http.Request) {
@@ -589,9 +613,7 @@ func (s *server) setProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Profile string `json:"profile"`
-	}
+	var req setProfileRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -646,7 +668,7 @@ func (s *server) upgradeMedia(w http.ResponseWriter, r *http.Request) {
 		s.run.Logf("%s: looking for better quality for %d files", m.Title, len(ids))
 		s.run.Wake()
 	}
-	writeJSON(w, map[string]int{"items": len(ids)})
+	writeJSON(w, upgradedResponse{Items: len(ids)})
 }
 
 // inSeason reports whether an item is in a season as the web UI shows

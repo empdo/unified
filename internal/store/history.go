@@ -24,7 +24,7 @@ const (
 type Event struct {
 	ID      int64     `json:"id"`
 	At      time.Time `json:"at"`
-	Event   string    `json:"event"`
+	Event   string    `json:"event" ts:"HistoryEventKind"`
 	MediaID int64     `json:"mediaId,omitempty"`
 	Title   string    `json:"title"`
 	Detail  string    `json:"detail,omitempty"`

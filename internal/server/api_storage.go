@@ -16,6 +16,7 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/disk"
+	"unified/internal/runner"
 )
 
 // How much space the folders take, and what the process itself is using.
@@ -31,6 +32,13 @@ type folderView struct {
 	Total      uint64   `json:"total"`
 	SameDiskAs []string `json:"sameDiskAs"`
 	Error      string   `json:"error,omitempty"`
+}
+
+// storageReport is the answer of GET /api/storage.
+type storageReport struct {
+	Folders    []folderView      `json:"folders"`
+	Disk       runner.DiskStatus `json:"disk"`
+	MeasuredAt time.Time         `json:"measuredAt"`
 }
 
 // storageCache is how long a storage report is reused.
@@ -51,11 +59,7 @@ func (s *server) storage(w http.ResponseWriter, r *http.Request) {
 		}
 		s.storageAt, s.storageLast = time.Now(), folders
 	}
-	writeJSON(w, map[string]any{
-		"folders":    s.storageLast,
-		"disk":       s.run.Snapshot().Disk,
-		"measuredAt": s.storageAt,
-	})
+	writeJSON(w, storageReport{Folders: s.storageLast, Disk: s.run.Snapshot().Disk, MeasuredAt: s.storageAt})
 }
 
 func measureFolders(ctx context.Context, c *config.Config) ([]folderView, error) {

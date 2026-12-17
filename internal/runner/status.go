@@ -62,7 +62,7 @@ type TransferStatus struct {
 
 // ItemSearch is where the search for a wanted item stands.
 type ItemSearch struct {
-	State string    `json:"state"` // queued, searching or notFound
+	State string    `json:"state" ts:"SearchState"` // queued, searching or notFound
 	At    time.Time `json:"at"`
 	Note  string    `json:"note,omitempty"` // why nothing was grabbed
 }
@@ -124,10 +124,16 @@ func (r *Runner) Snapshot() Status {
 	for i, l := range r.lines {
 		lines[len(lines)-1-i] = l
 	}
+	// The lists are empty, not nil, for the JSON, which has no null for
+	// them; so are the disks' before the first look at them.
+	dsk := r.disk
+	if dsk.Volumes == nil {
+		dsk.Volumes = []disk.Volume{}
+	}
 	return Status{
-		Active: append([]Progress(nil), r.snapshot...), Seeding: append([]Progress(nil), r.seeds...),
-		Queued: append([]Progress(nil), r.queued...), Limits: r.limits,
-		Log: lines, VPN: r.vpn, VPNErr: r.vpnErr, DBErr: r.dbErr, Disk: r.disk,
+		Active: append([]Progress{}, r.snapshot...), Seeding: append([]Progress{}, r.seeds...),
+		Queued: append([]Progress{}, r.queued...), Limits: r.limits,
+		Log: lines, VPN: r.vpn, VPNErr: r.vpnErr, DBErr: r.dbErr, Disk: dsk,
 		Search: SearchStatus{Current: r.searching, Queued: queued}, Transfer: r.transfer,
 	}
 }

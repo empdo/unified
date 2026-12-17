@@ -23,10 +23,10 @@ const (
 // library as they appear on it.
 type List struct {
 	ID        int64     `json:"id"`
-	Kind      string    `json:"kind"`
+	Kind      string    `json:"kind" ts:"ListKind"`
 	Source    string    `json:"source"`
 	Name      string    `json:"name"`
-	Want      string    `json:"want"`
+	Want      string    `json:"want" ts:"ListWant"`
 	SyncedAt  time.Time `json:"syncedAt,omitzero"`
 	LastError string    `json:"lastError,omitempty"`
 }

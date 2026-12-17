@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"unified/internal/disk"
 	"unified/internal/runner"
 	"unified/internal/space"
 	"unified/internal/store"
@@ -138,7 +139,7 @@ type meView struct {
 	// Everything is theirs to use; members only what apiRoutes lets them.
 	Admin bool `json:"admin"`
 	// How they signed in: "jellyfin", "password", "oidc", or "" for none.
-	Via string `json:"via"`
+	Via string `json:"via" ts:"SignedInVia"`
 	// For those signed in with Jellyfin, the space the files of what they
 	// asked for take, and their limit, in bytes (0 for none, as for
 	// admins); null for the owner.
@@ -201,7 +202,7 @@ func redactStatus(st runner.Status) runner.Status {
 	st.VPNErr = redact(st.VPNErr)
 	st.DBErr = redact(st.DBErr)
 	st.Disk.Error = redact(st.Disk.Error)
-	vols := st.Disk.Volumes[:0:0]
+	vols := make([]disk.Volume, 0, len(st.Disk.Volumes))
 	for _, v := range st.Disk.Volumes {
 		v.Error = redact(v.Error)
 		vols = append(vols, v)

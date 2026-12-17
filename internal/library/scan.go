@@ -30,7 +30,7 @@ import (
 // ScanEntry is a movie or show found in the library folders, with the TMDB
 // matches proposed for it.
 type ScanEntry struct {
-	Kind  string `json:"kind"`
+	Kind  string `json:"kind" ts:"Kind"`
 	Path  string `json:"path"`
 	Name  string `json:"name"`
 	Title string `json:"title"` // as read from the name
@@ -228,7 +228,7 @@ func rankMatches(results []tmdb.Result, year int) []tmdb.Result {
 // ScanChoice is a scanned movie or show to take into the library, as the
 // TMDB movie or show chosen for it.
 type ScanChoice struct {
-	Kind   string `json:"kind"`
+	Kind   string `json:"kind" ts:"Kind"`
 	Path   string `json:"path"`
 	TMDBID int    `json:"tmdbId"`
 }
