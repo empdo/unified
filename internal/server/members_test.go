@@ -12,6 +12,7 @@ import (
 
 	"unified/internal/config"
 	"unified/internal/jellyfin"
+	"unified/internal/space"
 	"unified/internal/store"
 )
 
@@ -241,13 +242,13 @@ func TestMemberSeasons(t *testing.T) {
 func TestMemberSpace(t *testing.T) {
 	s, h, _, bob, alice := membersServer(t)
 	bobID := sessionUser(t, s, bob).ID
-	space := func() spaceUse {
+	spaceNow := func() space.Use {
 		t.Helper()
 		var me meView
 		webJSON(t, bob, "GET", "/api/me", "", 200, &me)
 		return *me.Space
 	}
-	if got := space(); got != (spaceUse{}) {
+	if got := spaceNow(); got != (space.Use{}) {
 		t.Errorf("nothing asked for: %+v", got)
 	}
 
@@ -261,7 +262,7 @@ func TestMemberSpace(t *testing.T) {
 	if w := do(h, "PUT", "/api/users/"+strconv.FormatInt(bobID, 10), `{"spaceGB":1}`, "hunter2"); w.Code != 204 {
 		t.Fatalf("setting the limit: %d %s", w.Code, w.Body)
 	}
-	if got := space(); got.Used != 2<<30 || got.Limit != 1<<30 {
+	if got := spaceNow(); got.Used != 2<<30 || got.Limit != 1<<30 {
 		t.Errorf("space: %+v", got)
 	}
 
@@ -291,12 +292,12 @@ func TestMemberSpace(t *testing.T) {
 			s.st.SetImported(it.ID, episode)
 		}
 	}
-	if got := space(); got.Used != 2<<30+1000 {
+	if got := spaceNow(); got.Used != 2<<30+1000 {
 		t.Errorf("with alice's season 1: %+v", got)
 	}
 	items, _ = s.st.Items(show.ID)
 	for _, it := range items {
-		why := s.holdBack(it)
+		why := s.space.Hold(it)
 		switch {
 		case it.Season == 2 && it.State == store.Wanted && why == "":
 			t.Errorf("bob's season 2 doesn't wait: %+v", it)
@@ -311,7 +312,7 @@ func TestMemberSpace(t *testing.T) {
 			waiting = it
 		}
 	}
-	s.spaceChanged()
+	s.space.Changed()
 	s.run.Wake()
 	note := ""
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -326,15 +327,15 @@ func TestMemberSpace(t *testing.T) {
 	// Withdrawing from season 1, which alice wants, makes room for its
 	// file; removing his movie for the rest, and season 2 goes ahead.
 	webJSON(t, bob, "DELETE", "/api/media/"+strconv.FormatInt(show.ID, 10)+"/seasons/1/request", "", 200, nil)
-	if got := space(); got.Used != 2<<30 {
+	if got := spaceNow(); got.Used != 2<<30 {
 		t.Errorf("after withdrawing: %+v", got)
 	}
 	webJSON(t, bob, "DELETE", "/api/media/"+strconv.FormatInt(movie.ID, 10), "", 204, nil)
-	if got := space(); got.Used != 0 {
+	if got := spaceNow(); got.Used != 0 {
 		t.Errorf("after removing: %+v", got)
 	}
 	for _, it := range items {
-		if why := s.holdBack(it); why != "" {
+		if why := s.space.Hold(it); why != "" {
 			t.Errorf("still waits after making room: %+v", it)
 		}
 	}

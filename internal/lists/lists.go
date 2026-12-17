@@ -1,4 +1,8 @@
-package server
+// Package lists keeps the library up to date with watchlists and lists on
+// Trakt and TMDB. Whatever appears on one is added to the library, and with
+// the list's want setting, downloaded. An entry is handled once: removed from
+// the library, it is not added again.
+package lists
 
 import (
 	"context"
@@ -7,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"unified/internal/config"
@@ -16,12 +21,8 @@ import (
 	"unified/internal/trakt"
 )
 
-// Lists are watchlists and lists on Trakt or TMDB. Whatever appears on one is
-// added to the library, and with the list's want setting, downloaded. An
-// entry is handled once: removed from the library, it is not added again.
-
-// listInterval is how often lists are synced while unified serves.
-const listInterval = 6 * time.Hour
+// Interval is how often lists are synced while unified serves.
+const Interval = 6 * time.Hour
 
 // listEntry is a movie or show on a list.
 type listEntry struct {
@@ -30,9 +31,9 @@ type listEntry struct {
 	Title  string
 }
 
-// normalizeList checks a list's kind and source and returns the source in
+// Normalize checks a list's kind and source and returns the source in
 // the form it is stored in, so the same list is not added twice.
-func normalizeList(kind, source string) (string, error) {
+func Normalize(kind, source string) (string, error) {
 	source = strings.TrimSpace(source)
 	switch kind {
 	case store.TraktWatchlist:
@@ -170,10 +171,57 @@ func syncList(ctx context.Context, cfg *config.Config, st *store.Store, l store.
 	return added, st.ListSynced(l.ID, "")
 }
 
-// syncLists syncs every list, and has the runner search for what was added.
-func (s *server) syncLists(ctx context.Context) {
-	s.listsMu.Lock()
-	defer s.listsMu.Unlock()
+// Runner is the part of the download loop that lists report to.
+type Runner interface {
+	Logf(format string, args ...any)
+	Warnf(format string, args ...any)
+	// Wake has the loop search for what was added at once.
+	Wake()
+}
+
+// Syncer syncs the lists, one sync at a time.
+type Syncer struct {
+	cfg func() *config.Config
+	st  *store.Store
+	run Runner
+	mu  sync.Mutex
+}
+
+func New(cfg func() *config.Config, st *store.Store, run Runner) *Syncer {
+	return &Syncer{cfg: cfg, st: st, run: run}
+}
+
+// Fetch reads a list as it is now, for its name and how many movies and
+// shows are on it. Nothing is added.
+func (s *Syncer) Fetch(ctx context.Context, l store.List) (name string, entries int, err error) {
+	name, es, err := listEntries(ctx, s.cfg(), l)
+	return name, len(es), err
+}
+
+// Sync syncs one list and returns the titles it added, waking the loop when
+// there are some.
+func (s *Syncer) Sync(ctx context.Context, l store.List) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	added, err := s.syncOne(ctx, l)
+	if len(added) > 0 {
+		s.run.Wake()
+	}
+	return added, err
+}
+
+func (s *Syncer) syncOne(ctx context.Context, l store.List) ([]string, error) {
+	added, err := syncList(ctx, s.cfg(), s.st, l, s.run.Warnf)
+	if len(added) > 0 {
+		s.run.Logf("added %s from %s", strings.Join(added, ", "), l.Name)
+	}
+	return added, err
+}
+
+// SyncAll syncs every list, and has the runner search for what was added.
+func (s *Syncer) SyncAll(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	lists, err := s.st.Lists()
 	if err != nil {
 		s.run.Warnf("could not read the lists: %v", err)
@@ -181,12 +229,9 @@ func (s *server) syncLists(ctx context.Context) {
 	}
 	total := 0
 	for _, l := range lists {
-		added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.Warnf)
+		added, err := s.syncOne(ctx, l)
 		if err != nil {
 			s.run.Warnf("could not sync %s: %v", l.Name, err)
-		}
-		if len(added) > 0 {
-			s.run.Logf("added %s from %s", strings.Join(added, ", "), l.Name)
 		}
 		total += len(added)
 	}
@@ -195,8 +240,8 @@ func (s *server) syncLists(ctx context.Context) {
 	}
 }
 
-// syncListsEvery syncs the lists soon after starting, then every interval.
-func (s *server) syncListsEvery(ctx context.Context, interval time.Duration) {
+// Every syncs the lists soon after starting, then every interval.
+func (s *Syncer) Every(ctx context.Context, interval time.Duration) {
 	timer := time.NewTimer(time.Minute)
 	defer timer.Stop()
 	for {
@@ -204,7 +249,7 @@ func (s *server) syncListsEvery(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			s.syncLists(ctx)
+			s.SyncAll(ctx)
 			timer.Reset(interval)
 		}
 	}

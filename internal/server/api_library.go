@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"unified/internal/library"
+	"unified/internal/lists"
 	"unified/internal/store"
 	"unified/internal/tmdb"
 )
@@ -275,7 +276,7 @@ func (s *server) addList(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	source, err := normalizeList(req.Kind, req.Source)
+	source, err := lists.Normalize(req.Kind, req.Source)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -290,7 +291,7 @@ func (s *server) addList(w http.ResponseWriter, r *http.Request) {
 	// Fetched once first, so a list that cannot be read is not added.
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	name, entries, err := listEntries(ctx, s.conf.Get(), l)
+	name, entries, err := s.listSync.Fetch(ctx, l)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
@@ -303,7 +304,7 @@ func (s *server) addList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err)
 		return
 	}
-	s.run.Logf("added the list %s (%d movies and shows)", l.Name, len(entries))
+	s.run.Logf("added the list %s (%d movies and shows)", l.Name, entries)
 	s.syncOne(w, r, l)
 }
 
@@ -338,15 +339,9 @@ func (s *server) syncListNow(w http.ResponseWriter, r *http.Request) {
 
 // syncOne syncs a list and answers with the titles it added.
 func (s *server) syncOne(w http.ResponseWriter, r *http.Request, l store.List) {
-	s.listsMu.Lock()
-	defer s.listsMu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	added, err := syncList(ctx, s.conf.Get(), s.st, l, s.run.Warnf)
-	if len(added) > 0 {
-		s.run.Logf("added %s from %s", strings.Join(added, ", "), l.Name)
-		s.run.Wake()
-	}
+	added, err := s.listSync.Sync(ctx, l)
 	if added == nil {
 		added = []string{}
 	}

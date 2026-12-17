@@ -1,4 +1,4 @@
-package server
+package lists
 
 import (
 	"testing"
@@ -14,15 +14,15 @@ func TestNormalizeList(t *testing.T) {
 		{store.TMDBList, "8123", "8123"},
 		{store.TMDBList, "https://www.themoviedb.org/list/8123-best-films?language=en", "8123"},
 	} {
-		if got, err := normalizeList(c.kind, c.in); err != nil || got != c.want {
-			t.Errorf("normalizeList(%s, %q) = %q, %v, want %q", c.kind, c.in, got, err, c.want)
+		if got, err := Normalize(c.kind, c.in); err != nil || got != c.want {
+			t.Errorf("Normalize(%s, %q) = %q, %v, want %q", c.kind, c.in, got, err, c.want)
 		}
 	}
 	for _, c := range []struct{ kind, in string }{
 		{store.TraktWatchlist, ""}, {store.TraktWatchlist, "a/b"}, {store.TMDBList, "best-films"}, {"imdb", "x"},
 	} {
-		if got, err := normalizeList(c.kind, c.in); err == nil {
-			t.Errorf("normalizeList(%s, %q) = %q, want an error", c.kind, c.in, got)
+		if got, err := Normalize(c.kind, c.in); err == nil {
+			t.Errorf("Normalize(%s, %q) = %q, want an error", c.kind, c.in, got)
 		}
 	}
 }

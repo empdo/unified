@@ -1,7 +1,8 @@
 // Package server is unified's web side: the API the web UI uses, the part
-// of Seerr's API that request apps use, signing in, and what runs beside
-// the download loop (list syncs, subtitles, Jellyfin updates). Serve runs it
-// all.
+// of Seerr's API that request apps use, and signing in. It translates HTTP
+// and holds nothing else. What runs beside the download loop (list syncs,
+// subtitles, Jellyfin updates, poster art, space) lives in its own packages,
+// which Serve wires together.
 package server
 
 import (
@@ -28,15 +29,20 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
+	"unified/internal/art"
 	"unified/internal/config"
 	"unified/internal/disk"
 	"unified/internal/importer"
+	"unified/internal/jellysync"
 	"unified/internal/library"
+	"unified/internal/lists"
 	"unified/internal/notify"
 	"unified/internal/password"
 	"unified/internal/release"
 	"unified/internal/runner"
+	"unified/internal/space"
 	"unified/internal/store"
+	"unified/internal/subfinder"
 	"unified/internal/tmdb"
 	"unified/internal/torznab"
 )
@@ -48,16 +54,20 @@ type server struct {
 	// The web UI's files: index.html and its assets.
 	ui fs.FS
 
-	// One list sync, and one scan of the library folders, at a time.
-	listsMu sync.Mutex
-	scanMu  sync.Mutex
+	// One scan of the library folders at a time.
+	scanMu sync.Mutex
+
+	// What runs beside the download loop, which the handlers ask or tell.
+	subs     *subfinder.Finder
+	jelly    *jellysync.Sync
+	listSync *lists.Syncer
+	// How much space the people who request take; see the space package.
+	space *space.Tracker
+
+	// Sign-ins to the web UI with OIDC.
+	oidc oidcAuth
 
 	// The last storage report; walking the library takes a moment.
-	// Sign-ins to the web UI with OIDC.
-	oidc  oidcAuth
-	subs  *subtitler
-	jelly *jellyfinSync
-
 	storageMu   sync.Mutex
 	storageAt   time.Time
 	storageLast []folderView
@@ -66,8 +76,6 @@ type server struct {
 	splits splitCache
 	// When Seerr API users were last checked with Jellyfin; see checkUser.
 	checks userChecks
-	// How much space the people who request take; see space.go.
-	space spaceCache
 
 	// Whether the web UI listens on more than this machine's loopback
 	// address, so that others on the network can reach it.
@@ -76,6 +84,16 @@ type server struct {
 	guesses guessLimiter
 	// Passwords found right, by digest; see checkPassword.
 	passwordsRight sync.Map
+}
+
+// wireServices makes the services that run beside the download loop, and
+// joins them: the subtitles the finder saves are reported to Jellyfin.
+func (s *server) wireServices() {
+	s.subs = subfinder.New(s.conf.Get, s.st, s.run.Logf, s.run.Warnf)
+	s.jelly = jellysync.New(s.conf.Get, s.run.Warnf)
+	s.listSync = lists.New(s.conf.Get, s.st, s.run)
+	s.space = space.New(s.st, s.downloads, s.run.Warnf)
+	s.subs.Changed = s.jelly.Changed
 }
 
 // Serve runs unified as a service until ctx ends: the download loop, the
@@ -95,20 +113,20 @@ func Serve(ctx context.Context, st *store.Store, addr string, ui fs.FS) error {
 		return err
 	}
 	defer r.Close()
-	s := &server{conf: conf, st: st, run: r, ui: ui, subs: newSubtitler(conf.Get, st, r.Logf, r.Warnf), jelly: newJellyfinSync(conf.Get, r.Warnf)}
+	s := &server{conf: conf, st: st, run: r, ui: ui}
+	s.wireServices()
 	s.exposed = !loopbackOnly(ln.Addr())
-	r.OnImported = func(ids []int64) { go s.subs.findForItems(ctx, ids) }
+	r.OnImported = func(ids []int64) { go s.subs.FindForItems(ctx, ids) }
 	r.OnChanged = s.jelly.Changed
-	r.SetHold(s.holdBack)
-	s.subs.changed = s.jelly.Changed
+	r.SetHold(s.space.Hold)
 	// Only the header read and idle keep-alive connections are limited. A whole-
 	// request ReadTimeout or a WriteTimeout would cut off the handlers that run
 	// for a long time (release search, scan, subtitle search, indexer tests).
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go srv.Serve(ln)
-	go s.fillArt(ctx)
-	go s.syncListsEvery(ctx, listInterval)
-	go s.subs.sweepEvery(ctx, subtitleSweep)
+	go art.Fill(ctx, conf.Get, st, r.Warnf)
+	go s.listSync.Every(ctx, lists.Interval)
+	go s.subs.SweepEvery(ctx, subfinder.SweepInterval)
 	r.Logf("web UI at http://%s", ln.Addr())
 	if err := s.adoptConfigPassword(); err != nil {
 		r.Warnf("could not take over the password from the config: %v", err)
@@ -626,7 +644,7 @@ func (s *server) media(w http.ResponseWriter, r *http.Request) {
 		Seasons []seasonView `json:"seasons"`
 		// The latest search for its missing subtitles, while running and a
 		// while after.
-		SubtitleJob *subtitleJob `json:"subtitleJob"`
+		SubtitleJob *subfinder.Job `json:"subtitleJob"`
 		// Files in the library not in the resolution its profile prefers
 		// most, which Upgrade would replace, by season (0 for a movie).
 		Upgradable     map[int]int `json:"upgradable"`
@@ -1007,29 +1025,6 @@ func (s *server) wantItem(w http.ResponseWriter, r *http.Request) {
 		s.run.Wake()
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// fillArt looks up posters and overviews for media added before they were
-// stored.
-func (s *server) fillArt(ctx context.Context) {
-	media, err := s.st.AllMedia()
-	if err != nil {
-		return
-	}
-	for _, m := range media {
-		key := s.conf.Get().TMDBKey
-		if m.Poster != "" || key == "" || ctx.Err() != nil {
-			continue
-		}
-		d, err := tmdb.New(key).Details(m.Kind, m.TMDBID)
-		if err != nil {
-			s.run.Warnf("could not fetch poster for %s: %v", m.Title, err)
-			continue
-		}
-		if err := s.st.SetArt(m.ID, d.Poster, d.Overview); err != nil {
-			s.run.Warnf("could not save the poster of %s: %v", m.Title, err)
-		}
-	}
 }
 
 // Search.
@@ -1532,7 +1527,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.run.Logf("settings saved")
 	s.run.Wake()
-	go s.fillArt(context.Background())
+	go art.Fill(context.Background(), s.conf.Get, s.st, s.run.Warnf)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1714,7 +1709,7 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	use, _, err := s.spaceOf()
+	use, _, err := s.space.Of()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1752,7 +1747,7 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.spaceChanged()
+	s.space.Changed()
 	s.run.Wake()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1779,7 +1774,7 @@ func (s *server) testJellyfin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("enter the Jellyfin address and an API key"))
 		return
 	}
-	writeJSON(w, checkJellyfin(s.conf.Get(), strings.TrimRight(strings.TrimSpace(req.URL), "/"), strings.TrimSpace(req.APIKey)))
+	writeJSON(w, jellysync.Check(s.conf.Get(), strings.TrimRight(strings.TrimSpace(req.URL), "/"), strings.TrimSpace(req.APIKey)))
 }
 
 // profileView is a quality profile as the web UI and the Seerr API show it.

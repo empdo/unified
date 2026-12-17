@@ -1,13 +1,12 @@
-package server
-
-// Telling Jellyfin about files unified adds, changes and deletes (imports,
-// subtitles, deletions), as Radarr and Sonarr do, so they show up at once
-// instead of at Jellyfin's next scan.
+// Package jellysync tells Jellyfin about files unified adds, changes and
+// deletes (imports, subtitles, deletions), as Radarr and Sonarr do, so they
+// show up at once instead of at Jellyfin's next scan.
 //
 // Jellyfin must be given paths as it sees them, which inside its container
 // often differ from unified's. Unified asks Jellyfin for its movie and TV
 // library folders and matches them to its own movies_dir and tv_dir; when it
 // can't tell where a change is, Jellyfin scans all its libraries instead.
+package jellysync
 
 import (
 	"errors"
@@ -22,12 +21,13 @@ import (
 )
 
 // How long Jellyfin's library folders are trusted before being asked again.
-const jellyfinMapLife = 10 * time.Minute
+const mapLife = 10 * time.Minute
 
 // pathMap turns one of unified's folders into the same folder in Jellyfin.
 type pathMap struct{ from, to string }
 
-type jellyfinSync struct {
+// Sync reports changed files to Jellyfin, in the background.
+type Sync struct {
 	cfg   func() *config.Config
 	warnf func(format string, args ...any)
 
@@ -40,13 +40,13 @@ type jellyfinSync struct {
 	lastErrAt time.Time
 }
 
-func newJellyfinSync(cfg func() *config.Config, warnf func(string, ...any)) *jellyfinSync {
-	return &jellyfinSync{cfg: cfg, warnf: warnf}
+func New(cfg func() *config.Config, warnf func(string, ...any)) *Sync {
+	return &Sync{cfg: cfg, warnf: warnf}
 }
 
 // Changed tells Jellyfin, in the background, that files changed: added,
 // replaced or deleted. It does nothing without an API key.
-func (j *jellyfinSync) Changed(paths []string) {
+func (j *Sync) Changed(paths []string) {
 	if j == nil {
 		return
 	}
@@ -61,7 +61,7 @@ func (j *jellyfinSync) Changed(paths []string) {
 	}()
 }
 
-func (j *jellyfinSync) logError(err error) {
+func (j *Sync) logError(err error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	msg := err.Error()
@@ -72,7 +72,7 @@ func (j *jellyfinSync) logError(err error) {
 	j.warnf("jellyfin: could not report changed files: %s", msg)
 }
 
-func (j *jellyfinSync) send(c *config.Config, paths []string) error {
+func (j *Sync) send(c *config.Config, paths []string) error {
 	client := jellyfin.New(c.JellyfinURL)
 	maps, err := j.mappings(c, client)
 	if err != nil {
@@ -96,10 +96,10 @@ func (j *jellyfinSync) send(c *config.Config, paths []string) error {
 
 // mappings matches unified's movie and TV folders to Jellyfin's, asking
 // Jellyfin now and then.
-func (j *jellyfinSync) mappings(c *config.Config, client *jellyfin.Client) ([]pathMap, error) {
+func (j *Sync) mappings(c *config.Config, client *jellyfin.Client) ([]pathMap, error) {
 	key := strings.Join([]string{c.JellyfinURL, c.JellyfinAPIKey, c.MoviesDir, c.TVDir}, "\x00")
 	j.mu.Lock()
-	if j.mapsFor == key && time.Since(j.mapsAt) < jellyfinMapLife {
+	if j.mapsFor == key && time.Since(j.mapsAt) < mapLife {
 		defer j.mu.Unlock()
 		return j.maps, nil
 	}
@@ -199,9 +199,9 @@ func translate(maps []pathMap, p string) (string, bool) {
 	return "", false
 }
 
-// jellyfinCheck is what the settings page shows about a Jellyfin server and
+// CheckResult is what the settings page shows about a Jellyfin server and
 // API key: whether they work, and where Jellyfin has unified's folders.
-type jellyfinCheck struct {
+type CheckResult struct {
 	OK      bool   `json:"ok"`
 	Error   string `json:"error,omitempty"`
 	Server  string `json:"server,omitempty"`
@@ -211,19 +211,21 @@ type jellyfinCheck struct {
 	TV     string `json:"tv"`
 }
 
-func checkJellyfin(c *config.Config, url, apiKey string) jellyfinCheck {
+// Check asks the Jellyfin server at url, with apiKey, what the settings page
+// shows.
+func Check(c *config.Config, url, apiKey string) CheckResult {
 	client := jellyfin.New(url)
 	name, version, err := client.ServerInfo(apiKey)
 	if errors.Is(err, jellyfin.ErrDenied) {
-		return jellyfinCheck{Error: "Jellyfin did not accept the API key"}
+		return CheckResult{Error: "Jellyfin did not accept the API key"}
 	}
 	if err != nil {
-		return jellyfinCheck{Error: "could not reach Jellyfin at " + url + ": " + err.Error()}
+		return CheckResult{Error: "could not reach Jellyfin at " + url + ": " + err.Error()}
 	}
-	out := jellyfinCheck{OK: true, Server: name, Version: version}
+	out := CheckResult{OK: true, Server: name, Version: version}
 	libs, err := client.Libraries(apiKey)
 	if err != nil {
-		return jellyfinCheck{Error: "could not list Jellyfin's libraries: " + err.Error()}
+		return CheckResult{Error: "could not list Jellyfin's libraries: " + err.Error()}
 	}
 	for _, m := range matchLibraries(c, libs) {
 		switch m.from {

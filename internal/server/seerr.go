@@ -1169,7 +1169,7 @@ func (s *server) requestTitle(u store.User, kind string, tmdbID int, all bool, s
 	if err := s.st.AddSeasonRequests(id, u.ID, asked); err != nil {
 		s.run.Warnf("could not record what %s requested of %s: %v", u.Name, m.Title, err)
 	}
-	s.spaceChanged()
+	s.space.Changed()
 	if len(upgradeIDs) > 0 {
 		s.record(store.EventAdded, id, library.Describe(m, nil),
 			fmt.Sprintf("requested by %s in %s: %d files to replace", u.Name, cfg.Profile(profile).Name, len(upgradeIDs)))

@@ -76,7 +76,7 @@ func (s *server) askForSeason(u store.User, m store.Media, items []store.Item, n
 	}
 	s.record(store.EventAdded, m.ID, library.Describe(m, get), "requested by "+u.Name)
 	s.run.Logf("%s requested %s", u.Name, library.Describe(m, get))
-	s.spaceChanged()
+	s.space.Changed()
 	s.run.Wake()
 	return nil
 }
@@ -206,7 +206,7 @@ func (s *server) removeTitle(ctx context.Context, u store.User, m store.Media, i
 	if err := s.run.Remove(ctx, m.ID, true, true); err != nil {
 		return err
 	}
-	s.spaceChanged()
+	s.space.Changed()
 	s.run.Logf("%s removed %s from the library, with its files", u.Name, m.Title)
 	return nil
 }
@@ -257,7 +257,7 @@ func (s *server) removeSeason(ctx context.Context, u store.User, m store.Media, 
 			s.run.Warnf("could not remove %s, with nothing left of it, from the library: %v", m.Title, err)
 		}
 	}
-	s.spaceChanged()
+	s.space.Changed()
 	s.run.Logf("%s removed season %d of %s, with its files", u.Name, n, m.Title)
 	return nil
 }
@@ -292,7 +292,7 @@ func (s *server) wantedBy(v viewer, m store.Media, season int) {
 			s.run.Warnf("could not log the request of %s: %v", m.Title, err)
 		}
 	}
-	s.spaceChanged()
+	s.space.Changed()
 }
 
 // seasonsWithSomething are the seasons of a title, as season_requests
@@ -351,7 +351,7 @@ func (s *server) withdraw(u store.User, m store.Media, items []store.Item, reqs 
 	if err := s.st.Withdraw(m.ID, u.ID, n, seasons); err != nil {
 		return err
 	}
-	s.spaceChanged()
+	s.space.Changed()
 	title := library.Describe(m, nil)
 	if n != store.WholeTitle {
 		title = fmt.Sprintf("%s season %d", m.Title, n)
