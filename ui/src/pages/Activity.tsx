@@ -96,7 +96,7 @@ function Summary() {
       ) : (
         <span className="vpn-none">No VPN</span>
       )}
-      {dbError && (
+      {dbError && !member && (
         <>
           {' · '}
           <span className="db-alarm">Database not saving</span>
