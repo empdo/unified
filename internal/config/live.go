@@ -109,7 +109,18 @@ func Open(f *File, db DB) (*Live, error) {
 }
 
 func (l *Live) publish() {
-	l.cur.Store(&Config{Startup: l.startup, Settings: *l.settings.clone()})
+	c := &Config{Startup: l.startup, Settings: *l.settings.clone()}
+	// An indexer from Prowlarr searches with the connection's key, so that
+	// changing the key is one change. It is resolved here, not copied into
+	// each indexer's settings, so that the searching code reads the key
+	// where it always did and a changed key applies at once, without
+	// waiting for a sync.
+	for i := range c.Indexers {
+		if c.Indexers[i].ProwlarrID != 0 {
+			c.Indexers[i].APIKey = c.ProwlarrAPIKey
+		}
+	}
+	l.cur.Store(c)
 }
 
 // Get returns the current config, including environment overrides. Callers
@@ -270,6 +281,11 @@ func (c *Settings) normalize() error {
 		if strings.ContainsAny(p, `/\`) || strings.Contains(p, "..") {
 			return fmt.Errorf("naming.%s is a name, without / or ..", name)
 		}
+	}
+	c.ProwlarrURL = strings.TrimRight(strings.TrimSpace(c.ProwlarrURL), "/")
+	c.ProwlarrAPIKey = strings.TrimSpace(c.ProwlarrAPIKey)
+	if c.ProwlarrURL != "" && !strings.HasPrefix(c.ProwlarrURL, "http://") && !strings.HasPrefix(c.ProwlarrURL, "https://") {
+		return fmt.Errorf("prowlarr_url must start with http:// or https://")
 	}
 	c.StrmURL = strings.TrimRight(strings.TrimSpace(c.StrmURL), "/")
 	if c.StrmURL != "" && !strings.HasPrefix(c.StrmURL, "http://") && !strings.HasPrefix(c.StrmURL, "https://") {

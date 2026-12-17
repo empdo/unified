@@ -17,6 +17,7 @@ import (
 	"unified/internal/jellysync"
 	"unified/internal/notify"
 	"unified/internal/password"
+	"unified/internal/prowlarr"
 	"unified/internal/store"
 	"unified/internal/torznab"
 )
@@ -34,6 +35,21 @@ type indexerView struct {
 	// Seeding rules of its own; null uses the global settings.
 	SeedRatio    *float64 `json:"seedRatio"`
 	MinSeedHours *float64 `json:"minSeedHours"`
+	// Prowlarr's id of an indexer that comes from Prowlarr, 0 for one added
+	// by hand. Its URL and key follow the Prowlarr connection; the server
+	// keeps them whatever a save says.
+	ProwlarrID int `json:"prowlarrId"`
+	// Until when Prowlarr has paused it after failures, RFC 3339; empty:
+	// it has not. Read-only.
+	PausedUntil string `json:"pausedUntil"`
+}
+
+// prowlarrStatusView is how the last sync with Prowlarr went.
+type prowlarrStatusView struct {
+	// When it ended, RFC 3339; empty: none yet.
+	SyncedAt string `json:"syncedAt"`
+	// Why it failed; empty: it worked.
+	Error string `json:"error"`
 }
 
 // transferView is how much bandwidth and how many connections torrents use.
@@ -70,6 +86,10 @@ type settingsResponse struct {
 	TraktClientID string        `json:"traktClientId"`
 	Indexers      []indexerView `json:"indexers"`
 	Quality       qualityView   `json:"quality"`
+	// Prowlarr's address and API key; both empty: no connection.
+	ProwlarrURL    string             `json:"prowlarrUrl"`
+	ProwlarrAPIKey string             `json:"prowlarrApiKey"`
+	Prowlarr       prowlarrStatusView `json:"prowlarr"`
 	// 0 means no limit.
 	SeedRatio          float64 `json:"seedRatio"`
 	SeedWhileInLibrary bool    `json:"seedWhileInLibrary"`
@@ -139,17 +159,29 @@ type fixedView struct {
 func (s *server) settings(w http.ResponseWriter, r *http.Request) {
 	c := s.conf.Get()
 	indexers := []indexerView{}
+	ps := s.prowlarr.Status()
 	for _, ix := range c.Indexers {
-		indexers = append(indexers, indexerView{ix.Name, ix.URL, ix.APIKey, ix.TimeoutSeconds, ix.SeedRatio, ix.MinSeedHours})
+		v := indexerView{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds, SeedRatio: ix.SeedRatio, MinSeedHours: ix.MinSeedHours, ProwlarrID: ix.ProwlarrID}
+		if t, ok := ps.Paused[ix.ProwlarrID]; ok && ix.ProwlarrID != 0 {
+			v.PausedUntil = t.Format(time.RFC3339)
+		}
+		indexers = append(indexers, v)
+	}
+	prowlarrStatus := prowlarrStatusView{Error: ps.Error}
+	if !ps.At.IsZero() {
+		prowlarrStatus.SyncedAt = ps.At.Format(time.RFC3339)
 	}
 	lastBackup := ""
 	if t := s.st.LastBackup(); !t.IsZero() {
 		lastBackup = t.Format(time.RFC3339)
 	}
 	writeJSON(w, settingsResponse{
-		TMDBKey:       c.TMDBKey,
-		TraktClientID: c.TraktClientID,
-		Indexers:      indexers,
+		TMDBKey:        c.TMDBKey,
+		TraktClientID:  c.TraktClientID,
+		Indexers:       indexers,
+		ProwlarrURL:    c.ProwlarrURL,
+		ProwlarrAPIKey: c.ProwlarrAPIKey,
+		Prowlarr:       prowlarrStatus,
 		Quality: qualityView{
 			Resolutions: nonNil(c.Quality.Resolutions), PreferCodecs: nonNil(c.Quality.PreferCodecs),
 			MaxMovieGB: c.Quality.MaxMovieGB, MaxEpisodeGB: c.Quality.MaxEpisodeGB, MinSeeders: c.Quality.MinSeeders,
@@ -223,6 +255,8 @@ type settingsRequest struct {
 	Quality  qualityView   `json:"quality"`
 	// nil leaves these as they are.
 	TraktClientID *string             `json:"traktClientId"`
+	ProwlarrURL   *string             `json:"prowlarrUrl"`
+	ProwlarrKey   *string             `json:"prowlarrApiKey"`
 	SeedRatio     *float64            `json:"seedRatio"`
 	SeedInLibrary *bool               `json:"seedWhileInLibrary"`
 	SeedDays      *float64            `json:"seedDays"`
@@ -283,10 +317,41 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	before := s.conf.Get()
 	err := s.conf.Update(func(c *config.Settings) error {
 		c.TMDBKey = req.TMDBKey
+		old := c.Indexers
 		c.Indexers = nil
+		wasOn, oldKey := c.ProwlarrURL != "" && c.ProwlarrAPIKey != "", c.ProwlarrAPIKey
+		if req.ProwlarrURL != nil {
+			c.ProwlarrURL = *req.ProwlarrURL
+		}
+		if req.ProwlarrKey != nil {
+			c.ProwlarrAPIKey = *req.ProwlarrKey
+		}
 		for _, ix := range req.Indexers {
+			if ix.ProwlarrID != 0 {
+				// One from Prowlarr: only its name, timeout and seeding rules
+				// are the web UI's to change. One Prowlarr's sync removed
+				// meanwhile is not brought back by an old page.
+				i := slices.IndexFunc(old, func(o config.Indexer) bool { return o.ProwlarrID == ix.ProwlarrID })
+				if i < 0 {
+					continue
+				}
+				if strings.TrimSpace(ix.Name) == "" {
+					return fmt.Errorf("an indexer from Prowlarr needs a name")
+				}
+				kept := old[i]
+				kept.Name, kept.TimeoutSeconds, kept.SeedRatio, kept.MinSeedHours = ix.Name, ix.TimeoutSeconds, ix.SeedRatio, ix.MinSeedHours
+				if kept.TimeoutSeconds < 0 {
+					return fmt.Errorf("indexer %q: the timeout cannot be negative", ix.Name)
+				}
+				if ix.SeedRatio != nil && *ix.SeedRatio < 0 || ix.MinSeedHours != nil && *ix.MinSeedHours < 0 {
+					return fmt.Errorf("indexer %q: the seed ratio and hours cannot be negative", ix.Name)
+				}
+				c.Indexers = append(c.Indexers, kept)
+				continue
+			}
 			if ix.URL == "" {
 				return fmt.Errorf("indexer %q has no URL", ix.Name)
 			}
@@ -297,6 +362,15 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("indexer %q: the seed ratio and hours cannot be negative", ix.Name)
 			}
 			c.Indexers = append(c.Indexers, config.Indexer{Name: ix.Name, URL: ix.URL, APIKey: ix.APIKey, TimeoutSeconds: ix.TimeoutSeconds, SeedRatio: ix.SeedRatio, MinSeedHours: ix.MinSeedHours})
+		}
+		if wasOn && (c.ProwlarrURL == "" || c.ProwlarrAPIKey == "") {
+			// The connection was taken away: what came from Prowlarr stays,
+			// as if added by hand, with the key it searched with.
+			for i := range c.Indexers {
+				if c.Indexers[i].ProwlarrID != 0 {
+					c.Indexers[i].ProwlarrID, c.Indexers[i].APIKey = 0, oldKey
+				}
+			}
 		}
 		c.Quality = config.Quality{
 			Resolutions: req.Quality.Resolutions, PreferCodecs: req.Quality.PreferCodecs,
@@ -446,6 +520,13 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.run.Logf("settings saved")
+	if now := s.conf.Get(); now.ProwlarrURL != before.ProwlarrURL || now.ProwlarrAPIKey != before.ProwlarrAPIKey {
+		// At once, so that the page that reloads shows the indexers; a
+		// failure is not the save's, and shows in Settings and the log.
+		ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+		s.prowlarr.Sync(ctx)
+		cancel()
+	}
 	s.run.Wake()
 	go art.Fill(context.Background(), s.conf.Get, s.st, s.run.Warnf)
 	w.WriteHeader(http.StatusNoContent)
@@ -472,6 +553,65 @@ func (s *server) testIndexer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, testResult{OK: true})
+}
+
+// prowlarrTestRequest is a Prowlarr address and API key to check.
+type prowlarrTestRequest struct {
+	URL    string `json:"url"`
+	APIKey string `json:"apiKey"`
+}
+
+// prowlarrTestResult says whether Prowlarr answered, and how many of its
+// indexers unified would use.
+type prowlarrTestResult struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// Enabled torrent indexers.
+	Indexers int `json:"indexers"`
+}
+
+func (s *server) testProwlarr(w http.ResponseWriter, r *http.Request) {
+	var req prowlarrTestRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	ixs, err := prowlarr.New(req.URL, req.APIKey).Indexers(ctx)
+	if err != nil {
+		writeJSON(w, prowlarrTestResult{Error: err.Error()})
+		return
+	}
+	n := 0
+	for _, ix := range ixs {
+		if ix.Enable && ix.Torrent() {
+			n++
+		}
+	}
+	writeJSON(w, prowlarrTestResult{OK: true, Indexers: n})
+}
+
+// prowlarrSyncResult is what a sync with Prowlarr did.
+type prowlarrSyncResult struct {
+	// Why it failed; empty: it worked.
+	Error   string   `json:"error,omitempty"`
+	Added   []string `json:"added"`
+	Linked  []string `json:"linked"`
+	Removed []string `json:"removed"`
+}
+
+// syncProwlarr syncs the indexers with the Prowlarr connection that is saved.
+func (s *server) syncProwlarr(w http.ResponseWriter, r *http.Request) {
+	if c := s.conf.Get(); c.ProwlarrURL == "" || c.ProwlarrAPIKey == "" {
+		writeError(w, http.StatusBadRequest, errors.New("save Prowlarr's address and API key first"))
+		return
+	}
+	res, err := s.prowlarr.Sync(r.Context())
+	if err != nil {
+		writeJSON(w, prowlarrSyncResult{Error: err.Error(), Added: []string{}, Linked: []string{}, Removed: []string{}})
+		return
+	}
+	writeJSON(w, prowlarrSyncResult{Added: nonNil(res.Added), Linked: nonNil(res.Linked), Removed: nonNil(res.Removed)})
 }
 
 // notifyTestRequest is the address to send a test notification to.

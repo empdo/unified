@@ -89,6 +89,29 @@ test('Settings opens, with its sections', async ({ page }) => {
   await expect(page).toHaveURL(/#\/settings\/login/)
 })
 
+test('Settings → Sources has the Prowlarr connection above the indexers', async ({ page }) => {
+  await page.goto('./#/settings/sources')
+  const prowlarr = page.getByRole('heading', { name: 'Prowlarr', level: 2 })
+  await expect(prowlarr).toBeVisible()
+  const indexers = page.getByRole('heading', { name: 'Indexers', level: 2 })
+  await expect(indexers).toBeVisible()
+  const [p, i] = await Promise.all([prowlarr.boundingBox(), indexers.boundingBox()])
+  expect(p!.y).toBeLessThan(i!.y)
+  await expect(page.getByLabel('Address')).toBeVisible()
+  await expect(page.getByLabel('Prowlarr API key')).toBeVisible()
+  // Nothing to test or sync until there is an address and a key, saved for the sync.
+  const section = page.locator('section', { has: prowlarr })
+  await expect(section.getByRole('button', { name: 'Test' })).toBeDisabled()
+  await expect(section.getByRole('button', { name: 'Sync now' })).toBeDisabled()
+  await section.getByLabel('Address').fill('http://127.0.0.1:1')
+  await section.getByLabel('Prowlarr API key').fill('not-a-real-key')
+  await expect(section.getByRole('button', { name: 'Test' })).toBeEnabled()
+  // Nothing listens there, and the answer says so without showing the key.
+  await section.getByRole('button', { name: 'Test' }).click()
+  await expect(section.locator('.error-text')).toContainText('could not reach Prowlarr')
+  await expect(section).not.toContainText('not-a-real-key')
+})
+
 test.describe('signing out', () => {
   // Its own sign-in, so that ending the session leaves the others' alone.
   test.use({ storageState: { cookies: [], origins: [] } })

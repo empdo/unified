@@ -20,6 +20,7 @@ import (
 	"unified/internal/config"
 	"unified/internal/jellysync"
 	"unified/internal/lists"
+	"unified/internal/prowlarr"
 	"unified/internal/runner"
 	"unified/internal/space"
 	"unified/internal/store"
@@ -40,6 +41,8 @@ type server struct {
 	subs     *subfinder.Finder
 	jelly    *jellysync.Sync
 	listSync *lists.Syncer
+	// Keeps the indexers in step with Prowlarr's.
+	prowlarr *prowlarr.Syncer
 	// How much space the people who request take; see the space package.
 	space *space.Tracker
 
@@ -71,6 +74,7 @@ func (s *server) wireServices() {
 	s.subs = subfinder.New(s.conf.Get, s.st, s.run.Logf, s.run.Warnf)
 	s.jelly = jellysync.New(s.conf.Get, s.run.Warnf)
 	s.listSync = lists.New(s.conf.Get, s.st, s.run)
+	s.prowlarr = prowlarr.NewSyncer(s.conf, s.st, s.run)
 	s.space = space.New(s.st, s.downloads, s.run.Warnf)
 	s.subs.Changed = s.jelly.Changed
 }
@@ -108,6 +112,7 @@ func Serve(ctx context.Context, conf *config.Live, st *store.Store, addr string,
 	// off, apply within seconds.
 	go conf.Watch(ctx, settingsReload)
 	go s.listSync.Every(ctx, lists.Interval)
+	go s.prowlarr.Every(ctx, prowlarr.Interval)
 	go s.subs.SweepEvery(ctx, subfinder.SweepInterval)
 	r.Logf("web UI at http://%s", ln.Addr())
 	if err := s.adoptConfigPassword(); err != nil {
@@ -184,6 +189,8 @@ func (s *server) apiRoutes() []apiRoute {
 		{"GET /api/users", f(s.users), forAdmins},
 		{"PUT /api/users/{id}", f(s.saveUser), forAdmins},
 		{"POST /api/indexers/test", f(s.testIndexer), forAdmins},
+		{"POST /api/prowlarr/test", f(s.testProwlarr), forAdmins},
+		{"POST /api/prowlarr/sync", f(s.syncProwlarr), forAdmins},
 		{"POST /api/notify/test", f(s.testNotify), forAdmins},
 		{"POST /api/jellyfin/test", f(s.testJellyfin), forAdmins},
 		{"PUT /api/login/jellyfin", f(s.putJellyfinSignIn), forAdmins},

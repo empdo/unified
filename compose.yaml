@@ -33,9 +33,9 @@ services:
     ports:
       - "8080:8080"
 
-  # Indexer manager. Add trackers in its UI (port 9696), then add each one to
-  # unified under Settings → Indexers as http://prowlarr:9696/<id>/api with
-  # Prowlarr's API key (Prowlarr: Settings → General).
+  # Indexer manager. Add trackers in its UI (port 9696), then give unified
+  # Prowlarr's address, http://prowlarr:9696, and its API key (Prowlarr:
+  # Settings → General) under Settings → Sources. It takes the indexers from there.
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
     container_name: prowlarr

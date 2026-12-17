@@ -237,12 +237,46 @@ admins get it, and everyone else what members may do.
 ## Indexers and searching
 
 unified searches Torznab indexers: Prowlarr, Jackett, or trackers directly.
-Add one under Settings → Sources, with a name, url and API key as in Sonarr
-and Radarr. For Prowlarr the url looks like
-`http://localhost:9696/1/api`, in the container
-`http://prowlarr:9696/<id>/api`. `timeout_seconds` is how long to wait
-for an answer (90 by default); sites behind FlareSolverr can take a minute the
-first time.
+
+**From Prowlarr.** Under Settings → Sources, give Prowlarr's address (in the
+container `http://prowlarr:9696`, otherwise such as `http://localhost:9696`) and
+its API key (Prowlarr: Settings → General). "Test" checks them. unified then
+keeps its indexers in step with Prowlarr's, when the settings are saved, with
+"Sync now", and every 15 minutes:
+
+- Only enabled torrent indexers are taken. Usenet indexers are skipped, as
+  unified is for torrents.
+- A new one comes in under Prowlarr's name, made different (Name (2)) if
+  another indexer has that name. Its address is `<Prowlarr's address>/<id>/api`.
+- An indexer is linked to Prowlarr's by Prowlarr's id (`prowlarr_id`). It keeps
+  its name in unified once it is there, with its timeout and seeding rules, so a
+  rename in Prowlarr changes nothing here: downloads and seeding rules follow an
+  indexer by name. Its address and key are not editable; they follow Prowlarr's
+  address and the key given for Prowlarr, so changing that key is one change, and
+  applies at once. (The key is not copied into each indexer's settings, but
+  taken from the connection when searching, so the searching code is the same
+  for every indexer.)
+- One that Prowlarr deleted or disabled is removed, logged as "removed the
+  indexer X, which Prowlarr no longer has", and shown in Activity → History.
+  Enabling it again in Prowlarr brings it back, as a new indexer.
+- When Prowlarr can't be reached, says the key is wrong, or lists no indexers
+  at all (as one starting up, or another Prowlarr the address points at by
+  mistake), nothing is removed: the indexers already there keep working. The error shows in Settings →
+  Sources, and in the log, once an hour for the same one.
+- Where Prowlarr has paused an indexer after failures, Settings shows until
+  when.
+- An indexer added by hand, with no Prowlarr id, is never touched. One added by
+  hand before, at that address (`<Prowlarr's address>/<id>/api`, the scheme, host,
+  port and a trailing slash not mattering), is linked at the first sync rather
+  than added twice, and keeps its name and settings.
+- Taking Prowlarr's address or key away from the settings keeps the indexers,
+  as ones added by hand, with the key they searched with.
+
+**By hand.** Any Torznab indexer can still be added under Settings → Sources,
+with a name, url and API key as in Sonarr and Radarr; for Prowlarr's the url is
+`http://prowlarr:9696/<id>/api`. This is also how Jackett and trackers are
+added. `timeout_seconds` is how long to wait for an answer (90 by default);
+sites behind FlareSolverr can take a minute the first time.
 
 **RSS.** Every 5 minutes unified reads each indexer's RSS feed, its newest
 releases (often only the last 20), and grabs from it what is wanted.
@@ -867,9 +901,9 @@ right away: it asks you to set a password, or to go without one (see
 [Password](#password)). Then add your TMDB key and indexers in the settings.
 
 Prowlarr runs alongside it, on port 9696, with its data in `prowlarr/`. Add
-trackers there, then add each one to unified as an indexer with the url
-`http://prowlarr:9696/<id>/api` and Prowlarr's API key (Prowlarr: Settings →
-General). For trackers behind Cloudflare, `compose.yaml` has a commented-out
+trackers there, then give unified Prowlarr's address, `http://prowlarr:9696`,
+and its API key (Prowlarr: Settings → General) under Settings → Sources; see
+[Indexers and searching](#indexers-and-searching). For trackers behind Cloudflare, `compose.yaml` has a commented-out
 FlareSolverr service; add it in Prowlarr under Settings → Indexers → Proxies as
 `http://flaresolverr:8191` and tag the trackers that need it.
 
@@ -1088,6 +1122,8 @@ until they are deleted from the file. unified doesn't change the file itself.
 |---|---|---|
 | `tmdb_api_key` | `""` | Free TMDB key; the "API Key" or the "API Read Access Token" works. |
 | `trakt_client_id` | `""` | Client ID of a Trakt API app; only needed for Trakt lists. |
+| `prowlarr_url` | `""` | Prowlarr's address, such as `http://prowlarr:9696`. With the key, unified keeps its indexers in step with Prowlarr's; empty turns that off. |
+| `prowlarr_api_key` | `""` | Prowlarr's API key. Indexers from Prowlarr search with it. |
 | `seed_ratio` | `1.0` | Stop seeding once this many times the size is uploaded; 0 seeds as long as unified runs. |
 | `seed_while_in_library` | `false` | Seed without limit while the files are hardlinked into the library. |
 | `seed_days` | `0` | Also stop seeding after this many days; 0 is no limit. |
@@ -1217,9 +1253,10 @@ One per Torznab indexer, under Settings → Sources. One with an empty `url` is 
 | Key | Default | What it does |
 |---|---|---|
 | `name` | none | Shown in the UI and history, and what a download remembers its indexer by. |
-| `url` | none | The Torznab url, for Prowlarr `http://host:9696/<id>/api`. |
-| `api_key` | none | The indexer's API key. |
+| `url` | none | The Torznab url, for Prowlarr `http://host:9696/<id>/api`. Kept in step by the sync for an indexer with a `prowlarr_id`. |
+| `api_key` | none | The indexer's API key. Not kept for an indexer with a `prowlarr_id`, which uses `prowlarr_api_key`. |
 | `timeout_seconds` | `0` (90 seconds) | How long to wait for an answer. |
+| `prowlarr_id` | `0` (added by hand) | Prowlarr's id of an indexer that comes from Prowlarr. Set by the sync, which never touches an indexer without one. |
 | `seed_ratio` | not set | Replaces the global `seed_ratio` for what is grabbed here. 0 with `min_seed_hours` set stops when the hours are up. |
 | `min_seed_hours` | not set | Replaces the global `min_seed_hours` for what is grabbed here. |
 

@@ -66,9 +66,9 @@ You need Docker with Compose, and a Mullvad WireGuard config file.
 4. Open http://localhost:8080 right away. The first visit asks you to set a
    password, or to go without one. Whoever opens it first chooses.
 5. In Settings, add your TMDB key (free, from themoviedb.org).
-6. Prowlarr runs alongside it, on port 9696. Add your trackers there, then
-   add each one to unified under Settings → Indexers with the url
-   `http://prowlarr:9696/<id>/api` and Prowlarr's API key.
+6. Prowlarr runs alongside it, on port 9696. Add your trackers there, then in
+   unified's Settings → Sources give Prowlarr's address
+   (`http://prowlarr:9696`) and its API key. The indexers follow from there.
 7. Add a movie or a show, or follow a list. unified does the rest.
 
 Without `wg0.conf` the container refuses to start, unless `VPN=off` is set.

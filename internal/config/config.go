@@ -148,6 +148,11 @@ type Settings struct {
 	// Quality apply to all.
 	Profiles []Profile `toml:"profile"`
 	Indexers []Indexer `toml:"indexer"`
+	// Prowlarr's address, such as "http://prowlarr:9696", and its API key.
+	// With both, unified keeps the indexers in step with Prowlarr's (see
+	// package prowlarr and the Indexer's ProwlarrID). Empty: none.
+	ProwlarrURL    string `toml:"prowlarr_url"`
+	ProwlarrAPIKey string `toml:"prowlarr_api_key"`
 }
 
 // Defaults for settings left out, as a config file written before the
@@ -340,6 +345,11 @@ type Indexer struct {
 	// seeding once it has seeded that long, whatever its ratio.
 	SeedRatio    *float64 `toml:"seed_ratio"`
 	MinSeedHours *float64 `toml:"min_seed_hours"`
+	// Prowlarr's id of the indexer, for one that comes from Prowlarr; 0 for
+	// one added by hand, which syncing never touches. Of a linked indexer
+	// only the name, timeout and seeding rules are its own: the URL follows
+	// Prowlarr's address, and the key (see Live.publish) the connection's.
+	ProwlarrID int `toml:"prowlarr_id,omitempty"`
 }
 
 // SeedRules are the rules a finished download follows to stop seeding.
