@@ -534,13 +534,42 @@ func (s *Store) CreateDownload(infohash, name, source string, itemIDs []int64) (
 		return Download{}, err
 	}
 	id, _ := res.LastInsertId()
-	for _, item := range itemIDs {
-		// Should it fail, the next release is looked for at once.
-		if _, err := tx.Exec(`UPDATE items SET state = ?, download_id = ?, search_misses = 0 WHERE id = ?`, Downloading, id, item); err != nil {
-			return Download{}, err
-		}
+	if err := takeItems(tx, id, itemIDs); err != nil {
+		return Download{}, err
 	}
 	return Download{ID: id, InfoHash: infohash, Name: name, Source: source, State: Active}, tx.Commit()
+}
+
+// ErrItemDownloading is returned when a grab is for an item that another
+// download has taken already: an item downloads one release at a time.
+var ErrItemDownloading = errors.New("already downloading; mark that download as failed first")
+
+// takeItems moves items to downloading, for download id. Should one be
+// downloading already, from another release, it returns ErrItemDownloading,
+// and the caller rolls back the whole grab. An item that is gone, removed
+// from the library meanwhile, is passed over.
+func takeItems(tx *sql.Tx, id int64, itemIDs []int64) error {
+	for _, item := range itemIDs {
+		// Should it fail, the next release is looked for at once.
+		res, err := tx.Exec(`UPDATE items SET state = ?, download_id = ?, search_misses = 0 WHERE id = ? AND state != ?`,
+			Downloading, id, item, Downloading)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n > 0 {
+			continue
+		}
+		var taken bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM items WHERE id = ? AND state = ?)`, item, Downloading).Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			return ErrItemDownloading
+		}
+	}
+	return nil
 }
 
 // ErrDownloading is returned by RestartDownload for a download that is
@@ -569,10 +598,8 @@ func (s *Store) RestartDownload(id int64, name, source string, itemIDs []int64) 
 	} else if n == 0 {
 		return Download{}, ErrDownloading
 	}
-	for _, item := range itemIDs {
-		if _, err := tx.Exec(`UPDATE items SET state = ?, download_id = ?, search_misses = 0 WHERE id = ?`, Downloading, id, item); err != nil {
-			return Download{}, err
-		}
+	if err := takeItems(tx, id, itemIDs); err != nil {
+		return Download{}, err
 	}
 	rows, err := tx.Query(downloadColumns+` WHERE id = ?`, id)
 	if err != nil {

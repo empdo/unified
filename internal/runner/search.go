@@ -21,12 +21,43 @@ func (r *Runner) grabByHand(g grabRequest, up bool) {
 		g.reply <- errors.New("the VPN is down, torrents are paused")
 		return
 	}
-	dl, err := r.start(g.items, g.title, g.link, g.indexer, 0, true)
+	// The page checked the items when it asked, but a search round, or
+	// someone else, may have grabbed for them since: what is downloading now
+	// is left out, as the page leaves it out.
+	ids, err := r.notDownloading(g.items)
+	if err != nil {
+		g.reply <- err
+		return
+	}
+	if len(ids) == 0 {
+		g.reply <- store.ErrItemDownloading
+		return
+	}
+	dl, err := r.start(ids, g.title, g.link, g.indexer, 0, true)
 	if err == nil {
 		r.Logf("grabbed [%d] %s (chosen by hand)", dl.ID, dl.Name)
 		r.recordDownload(store.EventGrabbed, dl.ID, dl.Name+" (chosen by hand)")
 	}
 	g.reply <- err
+}
+
+// notDownloading returns those of ids that are in the library and not
+// downloading.
+func (r *Runner) notDownloading(ids []int64) ([]int64, error) {
+	var out []int64
+	for _, id := range ids {
+		it, err := r.st.Item(id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // removed from the library
+		}
+		if err != nil {
+			return nil, err
+		}
+		if it.State != store.Downloading {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // stillWanted returns the items that are still wanted, which a request or

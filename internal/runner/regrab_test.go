@@ -58,7 +58,7 @@ func TestRegrabAfterDeleting(t *testing.T) {
 		t.Error("not downloading")
 	}
 
-	if err := grab(r, []int64{film.ID}, "Film.2020.1080p.WEB-DL-GRP", magnet(7)); !errors.Is(err, store.ErrDownloading) {
+	if err := grab(r, []int64{film.ID}, "Film.2020.1080p.WEB-DL-GRP", magnet(7)); !errors.Is(err, store.ErrItemDownloading) {
 		t.Errorf("grabbing it while it downloads: %v", err)
 	}
 }
@@ -90,5 +90,60 @@ func TestRegrabWhileSeeding(t *testing.T) {
 	}
 	if d, _ := r.st.DownloadByInfoHash(dls[0].InfoHash); d.State != store.Active || d.Seeding {
 		t.Errorf("download %+v", d)
+	}
+}
+
+// A grab by hand waits its turn on the loop, and a search round may grab
+// for the same items meanwhile: the page saw them wanted, but by the time
+// the loop gets to the grab they are downloading. It is turned down, and
+// they keep the one download.
+func TestHandGrabAfterSearchGrabbed(t *testing.T) {
+	r := loopRunner(t)
+	film := wantedMovie(t, r, "Film", 2020)
+	// The page asks for a grab while the movie is wanted...
+	g := grabRequest{items: []int64{film.ID}, title: "Film.2020.2160p.BRRip-GRP", link: magnet(2), reply: make(chan error, 1)}
+	// ...and the search round's grab gets to the loop first.
+	auto, err := r.start([]int64{film.ID}, "Film.2020.1080p.WEB-DL-GRP", magnet(1), "", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.grabByHand(g, true)
+	if err := <-g.reply; !errors.Is(err, store.ErrItemDownloading) {
+		t.Errorf("hand grab after the search's: %v, want ErrItemDownloading", err)
+	}
+	if dls, _ := r.st.Downloads(false); len(dls) != 1 || dls[0].ID != auto.ID {
+		t.Errorf("downloads %+v, want the search's only", dls)
+	}
+	if len(r.active)+len(r.queue) != 1 {
+		t.Errorf("%d running and %d queued, want one in all", len(r.active), len(r.queue))
+	}
+
+	// Should a grab get past the loop's check, the database turns it down.
+	if _, err := r.start([]int64{film.ID}, "Film.2020.2160p.BRRip-GRP", magnet(2), "", 0, true); !errors.Is(err, store.ErrItemDownloading) {
+		t.Errorf("second grab past the check: %v, want ErrItemDownloading", err)
+	}
+	if got, _ := r.st.Item(film.ID); got.Download.Int64 != auto.ID {
+		t.Errorf("film's download is %d, want %d", got.Download.Int64, auto.ID)
+	}
+}
+
+// A season pack grabbed by hand while one of its episodes downloads takes
+// the others.
+func TestHandGrabLeavesOutWhatDownloads(t *testing.T) {
+	r := loopRunner(t)
+	id, _ := r.st.AddMedia(store.Media{Kind: "show", TMDBID: 1, Title: "Show", Year: 2020})
+	r.st.UpsertItem(id, 1, 1, "", "2020-01-01", true)
+	r.st.UpsertItem(id, 1, 2, "", "2020-01-08", true)
+	items, _ := r.st.Items(id)
+	ep1, err := r.start([]int64{items[0].ID}, "Show.S01E01.1080p-GRP", magnet(1), "", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := grab(r, []int64{items[0].ID, items[1].ID}, "Show.S01.1080p-GRP", magnet(2)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.st.Items(id)
+	if got[0].Download.Int64 != ep1.ID || got[1].State != store.Downloading || got[1].Download.Int64 == ep1.ID {
+		t.Errorf("items %+v / %+v", got[0], got[1])
 	}
 }

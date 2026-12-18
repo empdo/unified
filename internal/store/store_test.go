@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -434,4 +435,46 @@ func TestSaveSettings(t *testing.T) {
 		t.Errorf("an existing database is created: %v", err)
 	}
 	st.Close()
+}
+
+// An item downloads one release at a time: a second grab for it, new or a
+// torrent grabbed before, is turned down whole, and records nothing.
+func TestOneDownloadPerItem(t *testing.T) {
+	s := open(t)
+	id, _ := s.AddMedia(Media{Kind: "show", TMDBID: 1, Title: "Show"})
+	s.UpsertItem(id, 1, 1, "", "", true)
+	s.UpsertItem(id, 1, 2, "", "", true)
+	items, _ := s.Items(id)
+	first, err := s.CreateDownload("a", "Show.S01E01.1080p", "magnet:", []int64{items[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := s.CreateDownload("b", "Show.S01E02.720p", "magnet:", []int64{items[1].ID})
+	s.FailDownload(old.ID, "stalled", time.Time{})
+
+	// A season pack for both episodes, as a new torrent and as the one that
+	// failed: S01E01 is taken.
+	both := []int64{items[0].ID, items[1].ID}
+	if _, err := s.CreateDownload("c", "Show.S01.2160p", "magnet:", both); !errors.Is(err, ErrItemDownloading) {
+		t.Errorf("new torrent: %v, want ErrItemDownloading", err)
+	}
+	if _, err := s.RestartDownload(old.ID, "Show.S01.2160p", "magnet:", both); !errors.Is(err, ErrItemDownloading) {
+		t.Errorf("torrent grabbed before: %v, want ErrItemDownloading", err)
+	}
+	if s.HasInfoHash("c") {
+		t.Error("the turned down grab was recorded")
+	}
+	if d, _ := s.DownloadByInfoHash("b"); d.State != Failed {
+		t.Errorf("the failed download is %s, want it left failed", d.State)
+	}
+	got, _ := s.Items(id)
+	if got[0].State != Downloading || got[0].Download.Int64 != first.ID || got[1].State != Wanted {
+		t.Errorf("items %+v / %+v", got[0], got[1])
+	}
+
+	// Once that download fails, the pack may take both.
+	s.FailDownload(first.ID, "stalled", time.Time{})
+	if _, err := s.CreateDownload("c", "Show.S01.2160p", "magnet:", both); err != nil {
+		t.Errorf("after the first failed: %v", err)
+	}
 }
