@@ -309,7 +309,8 @@ type grabRequest struct {
 // grabRelease downloads a release picked on the releases page, even one the
 // ranking rejected. It is for the same movie, episode or season (episode 0)
 // the page searched for, and covers those items that are not downloading
-// already. For a season, that is the episodes aired so far.
+// already, which the runner loop picks just before it grabs, as a search
+// round may grab meanwhile. For a season, that is the episodes aired so far.
 func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
 	var req grabRequest
 	if !readJSON(w, r, &req) {
@@ -343,15 +344,18 @@ func (s *server) grabRelease(w http.ResponseWriter, r *http.Request) {
 		covered := !m.IsShow() ||
 			season == want.Season && (episode == want.Episode ||
 				want.Episode == 0 && it.AirDate != "" && it.AirDate <= today)
-		if covered && it.State != store.Downloading {
+		if covered {
 			ids = append(ids, it.ID)
 		}
 	}
 	if len(ids) == 0 {
-		writeError(w, http.StatusConflict, errors.New("already downloading; mark that download as failed first"))
+		writeError(w, http.StatusNotFound, errors.New("no such episode in the library, or none aired yet"))
 		return
 	}
-	if err := s.run.Grab(r.Context(), ids, req.Title, req.Link, req.Indexer); err != nil {
+	if err := s.run.Grab(r.Context(), ids, req.Title, req.Link, req.Indexer); errors.Is(err, store.ErrItemDownloading) {
+		writeError(w, http.StatusConflict, err)
+		return
+	} else if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
